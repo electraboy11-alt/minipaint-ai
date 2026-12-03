@@ -38,3 +38,27 @@ Her `/api/generate` ve `/api/edit` çağrısı OpenAI hesabından ücret düşer
 pip install -r requirements-dev.txt
 python -m pytest -q
 ```
+
+## Editörde kullanım
+
+İki terminal aç:
+
+```bash
+cd backend && source .venv/bin/activate && uvicorn app:app --port 8787
+```
+
+```bash
+npm install && npm run server     # editör http://localhost:8080 adresinde açılır
+```
+
+Menü çubuğundaki **AI** menüsü:
+
+- **Generate Image…**: yazdığın açıklamadan resim üretir, yeni katman olarak tuvale sığdırır.
+- **Edit Selection with AI…**: önce Seçim aracıyla (Selection) bir alan seç. Görünen resim ve seçimden
+  üretilen maske backend'e gider. Sonuç yeni katman olarak eklenir ve bu katman **yalnızca seçim içindeki
+  pikselleri** içerir; seçim dışında orijinal resim değişmeden görünür.
+- **AI Settings…**: backend adresi (varsayılan `http://localhost:8787`). Adresi değiştirirsen
+  `backend/.env` içindeki `ALLOWED_ORIGINS`'e editörün adresini ekle.
+
+Meme için: resmi aç, **Generate Image…** ya da **Edit Selection with AI…** ile görseli hazırla,
+sonra Text aracıyla yazıyı ekle.
