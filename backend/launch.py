@@ -122,7 +122,16 @@ def start_server():
 
     sys.path.insert(0, HERE)
     server = uvicorn.Server(uvicorn.Config("app:app", host=HOST, port=PORT, log_level="warning"))
-    thread = threading.Thread(target=server.run, daemon=True)
+
+    def serve() -> None:
+        try:
+            server.run()
+        except BaseException:
+            with open(LOG, "a", encoding="utf-8") as f:
+                f.write(time.strftime("%Y-%m-%d %H:%M:%S ") + "server failed\n" + traceback.format_exc() + "\n")
+            raise
+
+    thread = threading.Thread(target=serve, daemon=True)
     thread.start()
     return server, thread
 
@@ -339,7 +348,23 @@ def report(message: str) -> None:
         pass
 
 
+def give_streams() -> None:
+    """Without a console (pythonw on Windows, the macOS .app) sys.stdout/stderr are None, and
+    libraries that write to them or ask isatty() fail; send them to the log file instead."""
+    if sys.stdout is not None and sys.stderr is not None:
+        return
+    try:
+        log = open(LOG, "a", encoding="utf-8", buffering=1)
+    except OSError:
+        log = open(os.devnull, "w", encoding="utf-8")
+    if sys.stdout is None:
+        sys.stdout = log
+    if sys.stderr is None:
+        sys.stderr = log
+
+
 def main() -> None:
+    give_streams()
     args = sys.argv[1:]
     try:
         if "--install-shortcut" in args:
