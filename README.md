@@ -18,6 +18,11 @@ Orijinal miniPaint belgeleri aşağıdadır.
    `OPENAI_API_KEY=` satırına anahtarını yaz, kaydet ve uygulamayı kapatıp yeniden aç.
    Meme yazısı (Aa) anahtar olmadan da çalışır. Her yapay zekâ isteği OpenAI hesabından ücret düşer.
 
+**Opera GX ile açmak için:** `backend/.env` dosyasındaki `APP_BROWSER=auto` satırını `APP_BROWSER=opera` yap
+(satır yoksa ekle), kaydet, uygulamayı yeniden aç. Uygulama Opera GX'te açılır; yanında çıkan küçük
+pencereden **Uygulamayı kapat** ile kapatılır. Varsayılan tarayıcın için: `APP_BROWSER=default`.
+Uygulama açıkken herhangi bir tarayıcıya `http://localhost:8787` yazarak da açabilirsin.
+
 Klasörü taşırsan simge çalışmaz: başlatıcıya yeniden çift tıkla (`backend/.venv` klasörünü silip) ki kurulum ve simge yenilensin.
 Bir sorun olursa ayrıntılar `backend/launch.log` dosyasındadır.
 

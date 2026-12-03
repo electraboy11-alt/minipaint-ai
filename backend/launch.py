@@ -4,6 +4,9 @@
     python launch.py --app              server + its own app window; closing the window quits
     python launch.py --install-shortcut put a "Meme Atölyesi" icon on the desktop
 
+APP_BROWSER in backend/.env picks the browser: auto (default), opera (Opera GX or Opera, in an
+ordinary window) or default (the system's default browser).
+
 The app window is Chrome's, Edge's or Chromium's app mode (no address bar or tabs) with its
 own profile in backend/.app-profile, so it runs as a separate app and its process ends when
 the window closes. Without such a browser the default browser opens instead, with a small
@@ -84,8 +87,42 @@ def app_browser() -> str | None:
     return next((c for c in candidates if os.path.isfile(c)), None)
 
 
+def opera_browser() -> str | None:
+    """Opera GX (or Opera), if installed."""
+    candidates: list[str] = []
+    if SYSTEM == "Windows":
+        for base in filter(None, [os.environ.get("LOCALAPPDATA"), os.environ.get("PROGRAMFILES"), os.environ.get("PROGRAMFILES(X86)")]):
+            for name in ["Opera GX", "Opera"]:
+                candidates += [os.path.join(base, "Programs", name, "opera.exe"), os.path.join(base, name, "opera.exe")]
+    elif SYSTEM == "Darwin":
+        for app in ["Opera GX", "Opera"]:
+            candidates.append(f"/Applications/{app}.app/Contents/MacOS/Opera")
+    else:
+        candidates += [p for p in (shutil.which("opera"),) if p]
+    return next((c for c in candidates if os.path.isfile(c)), None)
+
+
+def browser_choice() -> str:
+    """APP_BROWSER in backend/.env: auto (app window), opera, or default (the system browser)."""
+    return os.environ.get("APP_BROWSER", "auto").strip().lower() or "auto"
+
+
+def open_page() -> None:
+    """Opens the page in the chosen ordinary browser window."""
+    if browser_choice() == "opera":
+        exe = opera_browser()
+        if exe:
+            subprocess.Popen([exe, URL], stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+            return
+        print("Opera GX bulunamadı; varsayılan tarayıcı açılıyor.")
+    webbrowser.open(URL)
+
+
 def open_app_window() -> subprocess.Popen | None:
-    """Opens the app window; returns its process, or None without an app-mode browser."""
+    """Opens the app window; returns its process, or None without an app-mode browser or when
+    APP_BROWSER asks for an ordinary browser window."""
+    if browser_choice() != "auto":
+        return None
     exe = app_browser()
     if exe is None:
         return None
@@ -110,7 +147,7 @@ def quit_window(on_quit) -> bool:
     root.title(NAME)
     root.resizable(False, False)
     tk.Label(root, text=f"{NAME} çalışıyor.\nTarayıcıda açıldı: {URL}", padx=24, pady=16, justify="center").pack()
-    tk.Button(root, text="Tarayıcıda yeniden aç", command=lambda: webbrowser.open(URL)).pack(pady=(0, 6))
+    tk.Button(root, text="Tarayıcıda yeniden aç", command=open_page).pack(pady=(0, 6))
     tk.Button(root, text="Uygulamayı kapat", command=root.destroy).pack(pady=(0, 16))
     root.mainloop()
     on_quit()
@@ -136,14 +173,23 @@ def start_server():
     return server, thread
 
 
+def load_settings() -> None:
+    try:
+        from dotenv import load_dotenv
+    except ImportError:
+        return
+    load_dotenv(os.path.join(HERE, ".env"))
+
+
 def run(app_mode: bool) -> None:
     os.chdir(HERE)
+    ensure_env()
+    load_settings()
     if port_open():
         # Already running: just bring up a window.
         if not (app_mode and open_app_window()):
-            webbrowser.open(URL)
+            open_page()
         return
-    ensure_env()
     server, thread = start_server()
     if not wait_for_server():
         raise RuntimeError(f"Sunucu {PORT} portunda açılamadı. Başka bir program bu portu kullanıyor olabilir.")
@@ -162,7 +208,7 @@ def run(app_mode: bool) -> None:
                 time.sleep(1)
             stop()
             return
-    webbrowser.open(URL)
+    open_page()
     if app_mode and quit_window(stop):
         return
     print(f"{NAME} çalışıyor: {URL}")
