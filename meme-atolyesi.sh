@@ -16,4 +16,10 @@ if ! cmp -s requirements.txt .venv/installed.txt; then
   .venv/bin/python -m pip install --disable-pip-version-check -q -r requirements.txt
   cp requirements.txt .venv/installed.txt
 fi
-exec .venv/bin/python launch.py
+if [ ! -f .venv/shortcut-done.txt ]; then
+  if .venv/bin/python launch.py --install-shortcut; then
+    echo ok > .venv/shortcut-done.txt
+    echo "Masaüstüne \"Meme Atölyesi\" eklendi. Bundan sonra uygulamayı oradan aç."
+  fi
+fi
+exec .venv/bin/python launch.py --app

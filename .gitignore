@@ -21,3 +21,6 @@ nbproject/
 .venv/
 __pycache__/
 .pytest_cache/
+backend/.app-profile/
+backend/.app-icon.*
+backend/launch.log

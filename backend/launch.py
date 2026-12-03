@@ -1,29 +1,54 @@
-"""Starts the app on this computer and opens it in the browser.
+"""Starts Meme Atölyesi on this computer.
 
-The desktop launchers (Meme-Atolyesi-*.bat/.command/.sh) run this after setting up .venv.
-If the app is already running, it only opens the browser.
+    python launch.py                    server + the page in the default browser (console stays)
+    python launch.py --app              server + its own app window; closing the window quits
+    python launch.py --install-shortcut put a "Meme Atölyesi" icon on the desktop
+
+The app window is Chrome's, Edge's or Chromium's app mode (no address bar or tabs) with its
+own profile in backend/.app-profile, so it runs as a separate app and its process ends when
+the window closes. Without such a browser the default browser opens instead, with a small
+window to quit the app. If the app already runs, only a window is opened.
+
+The desktop launchers (Meme-Atolyesi-*.bat/.command/.sh) set up .venv and call this.
 """
 
 from __future__ import annotations
 
 import os
+import platform
 import shutil
 import socket
+import subprocess
 import sys
 import threading
 import time
+import traceback
 import webbrowser
 
 HOST = "127.0.0.1"
 PORT = int(os.environ.get("PORT", "8787"))
 URL = f"http://localhost:{PORT}/meme.html"
 HERE = os.path.dirname(os.path.abspath(__file__))
+ROOT = os.path.dirname(HERE)
+NAME = "Meme Atölyesi"
+PROFILE = os.path.join(HERE, ".app-profile")
+LOG = os.path.join(HERE, "launch.log")
+SYSTEM = platform.system()
 
 
 def port_open() -> bool:
     with socket.socket(socket.AF_INET, socket.SOCK_STREAM) as s:
         s.settimeout(0.3)
         return s.connect_ex((HOST, PORT)) == 0
+
+
+def wait_for_server(seconds: float = 15.0) -> bool:
+    end = time.time() + seconds
+    while time.time() < end:
+        if port_open():
+            return True
+        time.sleep(0.1)
+    return False
 
 
 def ensure_env() -> None:
@@ -34,29 +59,302 @@ def ensure_env() -> None:
         print("Meme yazısı anahtar olmadan da çalışır.\n")
 
 
-def open_when_ready() -> None:
-    for _ in range(100):
-        if port_open():
+def app_browser() -> str | None:
+    """A Chromium-family browser that can open an app window, or None.
+
+    MEME_APP_BROWSER can name one installed somewhere else.
+    """
+    candidates: list[str] = [os.environ["MEME_APP_BROWSER"]] if os.environ.get("MEME_APP_BROWSER") else []
+    if SYSTEM == "Windows":
+        for base in filter(None, [os.environ.get("PROGRAMFILES(X86)"), os.environ.get("PROGRAMFILES"), os.environ.get("LOCALAPPDATA")]):
+            candidates += [
+                os.path.join(base, "Microsoft", "Edge", "Application", "msedge.exe"),
+                os.path.join(base, "Google", "Chrome", "Application", "chrome.exe"),
+                os.path.join(base, "BraveSoftware", "Brave-Browser", "Application", "brave.exe"),
+            ]
+    elif SYSTEM == "Darwin":
+        for app in ["Google Chrome", "Microsoft Edge", "Chromium", "Brave Browser"]:
+            for base in ["/Applications", os.path.expanduser("~/Applications")]:
+                candidates.append(os.path.join(base, f"{app}.app", "Contents", "MacOS", app))
+    else:
+        for exe in ["google-chrome", "google-chrome-stable", "chromium", "chromium-browser", "microsoft-edge", "brave-browser"]:
+            found = shutil.which(exe)
+            if found:
+                candidates.append(found)
+    return next((c for c in candidates if os.path.isfile(c)), None)
+
+
+def open_app_window() -> subprocess.Popen | None:
+    """Opens the app window; returns its process, or None without an app-mode browser."""
+    exe = app_browser()
+    if exe is None:
+        return None
+    args = [
+        exe,
+        f"--app={URL}",
+        f"--user-data-dir={PROFILE}",
+        "--no-first-run",
+        "--no-default-browser-check",
+        "--window-size=560,900",
+    ]
+    return subprocess.Popen(args, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+
+
+def quit_window(on_quit) -> bool:
+    """A small window with a Quit button, for when the page is in the ordinary browser."""
+    try:
+        import tkinter as tk
+    except ImportError:
+        return False
+    root = tk.Tk()
+    root.title(NAME)
+    root.resizable(False, False)
+    tk.Label(root, text=f"{NAME} çalışıyor.\nTarayıcıda açıldı: {URL}", padx=24, pady=16, justify="center").pack()
+    tk.Button(root, text="Tarayıcıda yeniden aç", command=lambda: webbrowser.open(URL)).pack(pady=(0, 6))
+    tk.Button(root, text="Uygulamayı kapat", command=root.destroy).pack(pady=(0, 16))
+    root.mainloop()
+    on_quit()
+    return True
+
+
+def start_server():
+    import uvicorn
+
+    sys.path.insert(0, HERE)
+    server = uvicorn.Server(uvicorn.Config("app:app", host=HOST, port=PORT, log_level="warning"))
+    thread = threading.Thread(target=server.run, daemon=True)
+    thread.start()
+    return server, thread
+
+
+def run(app_mode: bool) -> None:
+    os.chdir(HERE)
+    if port_open():
+        # Already running: just bring up a window.
+        if not (app_mode and open_app_window()):
             webbrowser.open(URL)
+        return
+    ensure_env()
+    server, thread = start_server()
+    if not wait_for_server():
+        raise RuntimeError(f"Sunucu {PORT} portunda açılamadı. Başka bir program bu portu kullanıyor olabilir.")
+
+    def stop() -> None:
+        server.should_exit = True
+        thread.join(timeout=5)
+
+    if app_mode:
+        window = open_app_window()
+        if window is not None:
+            window.wait()
+            # The browser may hand the window to a process already using our profile and exit at
+            # once; then keep serving while that window is open.
+            while window.returncode == 0 and profile_in_use():
+                time.sleep(1)
+            stop()
             return
-        time.sleep(0.1)
-    print(f"Sunucu açılmadı; tarayıcıda elle aç: {URL}")
+    webbrowser.open(URL)
+    if app_mode and quit_window(stop):
+        return
+    print(f"{NAME} çalışıyor: {URL}")
+    print("Kapatmak için bu pencereyi kapat (ya da Ctrl+C).")
+    try:
+        thread.join()
+    except KeyboardInterrupt:
+        stop()
+
+
+def profile_in_use() -> bool:
+    """Whether a browser still holds the app profile.
+
+    macOS/Linux: the SingletonLock link exists only while the browser runs. Windows: the
+    lockfile can stay after the browser quits, but it cannot be deleted while it is open.
+    """
+    if SYSTEM == "Windows":
+        lock = os.path.join(PROFILE, "lockfile")
+        if not os.path.exists(lock):
+            return False
+        try:
+            os.remove(lock)
+            return False
+        except PermissionError:
+            return True
+        except OSError:
+            return False
+    # The link points at "<host>-<pid>"; a browser that crashed or was killed leaves it behind.
+    try:
+        target = os.readlink(os.path.join(PROFILE, "SingletonLock"))
+    except OSError:
+        return False
+    pid = target.rsplit("-", 1)[-1]
+    if not pid.isdigit():
+        return True
+    try:
+        os.kill(int(pid), 0)
+    except ProcessLookupError:
+        return False
+    except PermissionError:
+        return True
+    return True
+
+
+# --- Desktop shortcut ---------------------------------------------------------------------------
+
+
+def draw_icon(size: int):
+    """The app icon (same shapes as src/meme-app/icon.svg), as a Pillow image."""
+    from PIL import Image, ImageDraw
+
+    k = 4  # draw large, then scale down for smooth edges
+    s = size * k
+    img = Image.new("RGBA", (s, s), (0, 0, 0, 0))
+    d = ImageDraw.Draw(img)
+    u = s / 256
+    top, bottom = (0x5B, 0x86, 0xFF), (0x2F, 0x56, 0xD6)
+    grad = Image.new("RGBA", (s, s))
+    gd = ImageDraw.Draw(grad)
+    for y in range(s):
+        t = y / max(1, s - 1)
+        gd.line([(0, y), (s, y)], fill=tuple(int(a + (b - a) * t) for a, b in zip(top, bottom)) + (255,))
+    mask = Image.new("L", (s, s), 0)
+    ImageDraw.Draw(mask).rounded_rectangle([8 * u, 8 * u, 248 * u, 248 * u], radius=56 * u, fill=255)
+    img.paste(grad, (0, 0), mask)
+    d.ellipse([50 * u, 50 * u, 206 * u, 206 * u], fill="white")
+    for cx in (100, 156):
+        d.ellipse([(cx - 11) * u, 101 * u, (cx + 11) * u, 123 * u], fill=(0x1C, 0x1C, 0x1E))
+    d.arc([88 * u, 106 * u, 168 * u, 186 * u], start=20, end=160, fill=(0x1C, 0x1C, 0x1E), width=int(13 * u))
+    return img.resize((size, size), Image.LANCZOS)
+
+
+def desktop_dir() -> str:
+    if SYSTEM == "Windows":
+        try:
+            out = subprocess.run(
+                ["powershell", "-NoProfile", "-Command", "[Environment]::GetFolderPath('Desktop')"],
+                capture_output=True, text=True, timeout=20,
+            ).stdout.strip()
+            if out:
+                return out
+        except (OSError, subprocess.SubprocessError):
+            pass
+    elif SYSTEM == "Linux":
+        try:
+            out = subprocess.run(["xdg-user-dir", "DESKTOP"], capture_output=True, text=True, timeout=5).stdout.strip()
+            if out:
+                return out
+        except (OSError, subprocess.SubprocessError):
+            pass
+    return os.path.join(os.path.expanduser("~"), "Desktop")
+
+
+def ps_quote(s: str) -> str:
+    return "'" + s.replace("'", "''") + "'"
+
+
+def install_shortcut() -> str:
+    """Puts the app on the desktop; returns where."""
+    desktop = desktop_dir()
+    os.makedirs(desktop, exist_ok=True)
+    python = sys.executable
+    if SYSTEM == "Windows":
+        icon = os.path.join(HERE, ".app-icon.ico")
+        draw_icon(256).save(icon, sizes=[(16, 16), (32, 32), (48, 48), (64, 64), (128, 128), (256, 256)])
+        pythonw = os.path.join(os.path.dirname(python), "pythonw.exe")
+        target = pythonw if os.path.isfile(pythonw) else python
+        link = os.path.join(desktop, f"{NAME}.lnk")
+        script = (
+            "$s = (New-Object -ComObject WScript.Shell).CreateShortcut(" + ps_quote(link) + ");"
+            "$s.TargetPath = " + ps_quote(target) + ";"
+            "$s.Arguments = " + ps_quote('"' + os.path.join(HERE, "launch.py") + '" --app') + ";"
+            "$s.WorkingDirectory = " + ps_quote(HERE) + ";"
+            "$s.IconLocation = " + ps_quote(icon) + ";"
+            "$s.Description = " + ps_quote(NAME) + ";"
+            "$s.Save()"
+        )
+        subprocess.run(["powershell", "-NoProfile", "-ExecutionPolicy", "Bypass", "-Command", script], check=True, timeout=60)
+        return link
+    if SYSTEM == "Darwin":
+        app = os.path.join(desktop, f"{NAME}.app")
+        macos = os.path.join(app, "Contents", "MacOS")
+        res = os.path.join(app, "Contents", "Resources")
+        os.makedirs(macos, exist_ok=True)
+        os.makedirs(res, exist_ok=True)
+        draw_icon(1024).save(os.path.join(res, "icon.icns"))
+        run_sh = os.path.join(macos, "run")
+        with open(run_sh, "w", encoding="utf-8") as f:
+            f.write(f'#!/bin/bash\ncd "{HERE}" || exit 1\nexec "{python}" launch.py --app >> "{LOG}" 2>&1\n')
+        os.chmod(run_sh, 0o755)
+        with open(os.path.join(app, "Contents", "Info.plist"), "w", encoding="utf-8") as f:
+            f.write(
+                '<?xml version="1.0" encoding="UTF-8"?>\n'
+                '<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">\n'
+                '<plist version="1.0"><dict>\n'
+                f"<key>CFBundleName</key><string>{NAME}</string>\n"
+                f"<key>CFBundleDisplayName</key><string>{NAME}</string>\n"
+                "<key>CFBundleIdentifier</key><string>local.meme-atolyesi</string>\n"
+                "<key>CFBundleExecutable</key><string>run</string>\n"
+                "<key>CFBundleIconFile</key><string>icon</string>\n"
+                "<key>CFBundlePackageType</key><string>APPL</string>\n"
+                "<key>CFBundleVersion</key><string>1</string>\n"
+                "</dict></plist>\n"
+            )
+        return app
+    icon = os.path.join(HERE, ".app-icon.png")
+    draw_icon(256).save(icon)
+    entry = (
+        "[Desktop Entry]\nType=Application\n"
+        f"Name={NAME}\nIcon={icon}\n"
+        f'Exec="{python}" "{os.path.join(HERE, "launch.py")}" --app\n'
+        f"Path={HERE}\nTerminal=false\nCategories=Graphics;\n"
+    )
+    paths = [os.path.join(desktop, "meme-atolyesi.desktop")]
+    apps = os.path.join(os.path.expanduser("~"), ".local", "share", "applications")
+    if os.path.isdir(os.path.dirname(apps)):
+        os.makedirs(apps, exist_ok=True)
+        paths.append(os.path.join(apps, "meme-atolyesi.desktop"))
+    for p in paths:
+        with open(p, "w", encoding="utf-8") as f:
+            f.write(entry)
+        os.chmod(p, 0o755)
+    return paths[0]
+
+
+def report(message: str) -> None:
+    """Shows an error to someone who started the app without a console, and logs it."""
+    try:
+        with open(LOG, "a", encoding="utf-8") as f:
+            f.write(time.strftime("%Y-%m-%d %H:%M:%S ") + message + "\n")
+    except OSError:
+        pass
+    print(message, file=sys.stderr)
+    try:
+        import tkinter as tk
+        from tkinter import messagebox
+
+        root = tk.Tk()
+        root.withdraw()
+        messagebox.showerror(NAME, message)
+        root.destroy()
+    except Exception:
+        pass
 
 
 def main() -> None:
-    os.chdir(HERE)
-    if port_open():
-        print(f"Uygulama zaten çalışıyor: {URL}")
-        webbrowser.open(URL)
-        return
-    ensure_env()
-    import uvicorn
-
-    threading.Thread(target=open_when_ready, daemon=True).start()
-    print(f"Meme Atölyesi çalışıyor: {URL}")
-    print("Kapatmak için bu pencereyi kapat (ya da Ctrl+C).")
-    sys.path.insert(0, HERE)
-    uvicorn.run("app:app", host=HOST, port=PORT, log_level="warning")
+    args = sys.argv[1:]
+    try:
+        if "--install-shortcut" in args:
+            where = install_shortcut()
+            print(f"Masaüstüne eklendi: {where}")
+            return
+        run(app_mode="--app" in args)
+    except Exception as e:
+        report(f"{NAME} açılamadı: {e}\n\nAyrıntı: {LOG}")
+        try:
+            with open(LOG, "a", encoding="utf-8") as f:
+                f.write(traceback.format_exc() + "\n")
+        except OSError:
+            pass
+        sys.exit(1)
 
 
 if __name__ == "__main__":

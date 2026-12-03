@@ -5,20 +5,21 @@ Orijinal miniPaint belgeleri aşağıdadır.
 
 1. **Python 3** kur: <https://www.python.org/downloads/> (Windows'ta kurulumda **"Add python.exe to PATH"** kutusunu işaretle).
 2. Depoyu indir: GitHub'da **Code › Download ZIP**, sonra ZIP'i bir klasöre aç (ya da `git clone`).
-3. Başlatıcıya çift tıkla:
-   - **Windows:** `Meme-Atolyesi-Windows.bat`
-   - **macOS:** `Meme-Atolyesi-Mac.command` (ilk seferde engellenirse: sağ tık › **Aç**)
+3. **İlk kurulum:** başlatıcıya bir kez çift tıkla:
+   - **Windows:** `Meme-Atolyesi-Windows.bat` ("Windows bilgisayarınızı korudu" çıkarsa: **Ek bilgi › Yine de çalıştır**)
+   - **macOS:** `Meme-Atolyesi-Mac.command` (engellenirse: sağ tık › **Aç**)
    - **Linux:** `meme-atolyesi.sh`
 
-   İlk açılışta paketler kurulur (internet gerekir, bir iki dakika sürebilir). Sonra tarayıcıda
-   **Meme Atölyesi** açılır. Açık kalan siyah pencere uygulamanın kendisidir; kapatınca uygulama da kapanır.
-4. **Yapay zekâ için:** ilk açılışta `backend/.env` dosyası oluşur. Not Defteri / TextEdit ile aç,
-   `OPENAI_API_KEY=` satırına anahtarını yaz, kaydet ve başlatıcıyı yeniden çalıştır.
+   Paketler kurulur (internet gerekir, bir iki dakika sürebilir) ve **masaüstüne "Meme Atölyesi" simgesi** eklenir.
+4. **Bundan sonra:** masaüstündeki **Meme Atölyesi** simgesine tıkla. Uygulama adres çubuğu olmadan kendi
+   penceresinde açılır; pencereyi kapatınca uygulama da kapanır. Bunun için bilgisayarda Chrome veya Edge
+   olmalı (Windows'ta Edge zaten var); yoksa normal tarayıcıda açılır ve küçük bir "Uygulamayı kapat" penceresi çıkar.
+5. **Yapay zekâ için:** ilk açılışta `backend/.env` dosyası oluşur. Not Defteri / TextEdit ile aç,
+   `OPENAI_API_KEY=` satırına anahtarını yaz, kaydet ve uygulamayı kapatıp yeniden aç.
    Meme yazısı (Aa) anahtar olmadan da çalışır. Her yapay zekâ isteği OpenAI hesabından ücret düşer.
 
-**Masaüstüne kısayol:**
-- Windows: `.bat` dosyasına sağ tık › **Gönder** › **Masaüstü (kısayol oluştur)**.
-- macOS: `.command` dosyasını **Cmd + Option** basılıyken masaüstüne sürükle (takma ad oluşur).
+Klasörü taşırsan simge çalışmaz: başlatıcıya yeniden çift tıkla (`backend/.venv` klasörünü silip) ki kurulum ve simge yenilensin.
+Bir sorun olursa ayrıntılar `backend/launch.log` dosyasındadır.
 
 Uygulama yalnızca bu bilgisayarda (`localhost`) çalışır; ağdaki başka cihazlar erişemez.
 Gelişmiş editör sağ üstteki **Gelişmiş editör** bağlantısındadır.

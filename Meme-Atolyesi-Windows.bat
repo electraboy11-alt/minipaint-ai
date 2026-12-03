@@ -16,5 +16,15 @@ fc /b requirements.txt .venv\installed.txt >nul 2>&1 || (
   ".venv\Scripts\python.exe" -m pip install --disable-pip-version-check -q -r requirements.txt || (echo Paketler kurulamadi. & pause & exit /b 1)
   copy /y requirements.txt .venv\installed.txt >nul
 )
-".venv\Scripts\python.exe" launch.py
-pause
+if not exist ".venv\shortcut-done.txt" (
+  ".venv\Scripts\python.exe" launch.py --install-shortcut && echo ok> ".venv\shortcut-done.txt"
+  echo.
+  echo Masaustune "Meme Atolyesi" simgesi eklendi. Bundan sonra uygulamayi o simgeden ac.
+  echo.
+)
+if exist ".venv\Scripts\pythonw.exe" (
+  start "" ".venv\Scripts\pythonw.exe" launch.py --app
+) else (
+  ".venv\Scripts\python.exe" launch.py --app
+  pause
+)
