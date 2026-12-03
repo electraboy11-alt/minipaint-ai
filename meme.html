@@ -1,0 +1,61 @@
+<!DOCTYPE html>
+<html lang="tr">
+<head>
+	<meta charset="utf-8">
+	<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+	<title>Meme Atölyesi</title>
+	<link rel="stylesheet" href="src/meme-app/meme.css">
+</head>
+<body>
+	<header class="top">
+		<h1>Meme Atölyesi</h1>
+		<a class="top-link" href="index.html">Gelişmiş editör</a>
+		<button type="button" class="icon-btn" id="settings" aria-label="Ayarlar (backend adresi)">
+			<svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="12" r="3"/><path d="M19.4 15a1.7 1.7 0 0 0 .3 1.8l.1.1a2 2 0 1 1-2.8 2.8l-.1-.1a1.7 1.7 0 0 0-1.8-.3 1.7 1.7 0 0 0-1 1.5V21a2 2 0 1 1-4 0v-.1a1.7 1.7 0 0 0-1.1-1.5 1.7 1.7 0 0 0-1.8.3l-.1.1a2 2 0 1 1-2.8-2.8l.1-.1a1.7 1.7 0 0 0 .3-1.8 1.7 1.7 0 0 0-1.5-1H3a2 2 0 1 1 0-4h.1a1.7 1.7 0 0 0 1.5-1.1 1.7 1.7 0 0 0-.3-1.8l-.1-.1a2 2 0 1 1 2.8-2.8l.1.1a1.7 1.7 0 0 0 1.8.3H9a1.7 1.7 0 0 0 1-1.5V3a2 2 0 1 1 4 0v.1a1.7 1.7 0 0 0 1 1.5 1.7 1.7 0 0 0 1.8-.3l.1-.1a2 2 0 1 1 2.8 2.8l-.1.1a1.7 1.7 0 0 0-.3 1.8V9a1.7 1.7 0 0 0 1.5 1H21a2 2 0 1 1 0 4h-.1a1.7 1.7 0 0 0-1.5 1z"/></svg>
+		</button>
+	</header>
+
+	<main id="chat" aria-live="polite" aria-label="Sohbet">
+		<div class="empty" id="empty">
+			<button type="button" class="suggestion" data-action="generate">
+				<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 3l1.9 5.1L19 10l-5.1 1.9L12 17l-1.9-5.1L5 10l5.1-1.9z"/><path d="M19 15l.8 2.2L22 18l-2.2.8L19 21l-.8-2.2L16 18l2.2-.8z"/></svg>
+				<span>Görsel oluştur</span>
+			</button>
+			<button type="button" class="suggestion" data-action="photo">
+				<svg viewBox="0 0 24 24" aria-hidden="true"><rect x="3" y="4" width="18" height="16" rx="3"/><circle cx="15.5" cy="9.5" r="2"/><path d="M3 17l5-5 5 5 3-3 5 5"/></svg>
+				<span>Fotoğrafı düzenle</span>
+			</button>
+			<button type="button" class="suggestion" data-action="caption">
+				<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M5 5h14M12 5v14M8 19h8"/></svg>
+				<span>Meme yazısı ekle</span>
+			</button>
+		</div>
+	</main>
+
+	<form class="composer" id="composer" autocomplete="off">
+		<div class="attachment" id="attachment" hidden>
+			<img id="attachment-img" alt="Üzerinde çalışılan fotoğraf">
+			<span id="attachment-label">Bu fotoğraf düzenlenecek</span>
+			<button type="button" class="chip-x" id="attachment-clear" aria-label="Fotoğrafı kaldır">&times;</button>
+		</div>
+		<div class="mode" id="mode" hidden>
+			<span>Meme yazısı · <kbd>Üst yazı | Alt yazı</kbd></span>
+			<button type="button" class="chip-x" id="mode-clear" aria-label="Meme yazısı modunu kapat">&times;</button>
+		</div>
+		<div class="bar">
+			<button type="button" class="icon-btn plus" id="add" aria-label="Fotoğraf ekle">
+				<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 5v14M5 12h14"/></svg>
+			</button>
+			<button type="button" class="icon-btn caption-toggle" id="caption-toggle" aria-pressed="false" aria-label="Meme yazısı modu">Aa</button>
+			<input type="file" id="file" accept="image/*" hidden>
+			<label for="prompt" class="sr-only">Mesaj</label>
+			<textarea id="prompt" rows="1" placeholder="Ne istediğini yaz…"></textarea>
+			<button type="submit" class="send" id="send" aria-label="Gönder">
+				<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 19V5M5 12l7-7 7 7"/></svg>
+			</button>
+		</div>
+	</form>
+
+	<script type="module" src="src/meme-app/meme.js"></script>
+</body>
+</html>

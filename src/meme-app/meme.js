@@ -1,0 +1,332 @@
+/*
+ * Meme Atölyesi: a one-box chat page. Type what you want; with a photo attached the AI edits
+ * it, without one it creates an image. Each result becomes the photo for the next message, so
+ * you can keep refining. "Meme yazısı" mode draws top | bottom captions in the browser (no AI,
+ * no cost). Talks to the same Python backend as the editor (backend/), which holds the key.
+ */
+import { LINE_HEIGHT, MAX_BOX_SHARE, MAX_SIZE_SHARE, fit_caption } from '../js/libs/meme-fit.js';
+
+const BACKEND_KEY = 'ai_backend_url';
+const DEFAULT_BACKEND = 'http://localhost:8787';
+const MAX_SIDE = 1536;
+const CAPTION_FONT = 'Impact, "Anton", "Arial Black", "Helvetica Neue", sans-serif';
+
+const $ = (id) => document.getElementById(id);
+const chat = $('chat');
+const empty = $('empty');
+const form = $('composer');
+const prompt = $('prompt');
+const send = $('send');
+const file = $('file');
+
+/** The photo the next message works on (a canvas), or null. */
+let current = null;
+let captionMode = false;
+let busy = false;
+
+function backendUrl() {
+	let url = null;
+	try { url = localStorage.getItem(BACKEND_KEY); } catch (e) { url = null; }
+	return (url || DEFAULT_BACKEND).replace(/\/+$/, '');
+}
+
+function scrollDown() {
+	chat.scrollTop = chat.scrollHeight;
+}
+
+function addMessage(kind, build) {
+	empty.hidden = true;
+	const el = document.createElement('div');
+	el.className = 'msg ' + kind;
+	build(el);
+	chat.appendChild(el);
+	scrollDown();
+	return el;
+}
+
+function userMessage(text, canvas) {
+	addMessage('user', (el) => {
+		if (canvas) {
+			const img = document.createElement('img');
+			img.src = canvas.toDataURL('image/png');
+			img.alt = 'Gönderilen fotoğraf';
+			el.appendChild(img);
+		}
+		if (text) el.appendChild(document.createTextNode(text));
+	});
+}
+
+function workingMessage() {
+	return addMessage('bot', (el) => {
+		el.setAttribute('aria-label', 'Hazırlanıyor');
+		el.innerHTML = '<span class="working" aria-hidden="true"><i></i><i></i><i></i></span><span class="sr-only">Hazırlanıyor…</span>';
+	});
+}
+
+function showError(el, text) {
+	el.className = 'msg bot error';
+	el.removeAttribute('aria-label');
+	el.textContent = text;
+	scrollDown();
+}
+
+function showResult(el, canvas, label) {
+	el.className = 'msg bot';
+	el.removeAttribute('aria-label');
+	el.textContent = '';
+	const img = document.createElement('img');
+	img.src = canvas.toDataURL('image/png');
+	img.alt = label;
+	el.appendChild(img);
+	const actions = document.createElement('div');
+	actions.className = 'actions';
+	const dl = document.createElement('a');
+	dl.href = img.src;
+	dl.download = 'meme.png';
+	dl.textContent = 'İndir';
+	const again = document.createElement('button');
+	again.type = 'button';
+	again.textContent = 'Bununla devam et';
+	again.addEventListener('click', () => {
+		setCurrent(canvas, 'Bu fotoğraf düzenlenecek');
+		prompt.focus();
+	});
+	actions.append(dl, again);
+	el.appendChild(actions);
+	scrollDown();
+	setCurrent(canvas, 'Son sonuç düzenlenecek');
+}
+
+function setCurrent(canvas, label) {
+	current = canvas;
+	$('attachment').hidden = !canvas;
+	if (canvas) {
+		$('attachment-img').src = canvas.toDataURL('image/png');
+		$('attachment-label').textContent = label;
+	}
+	updatePlaceholder();
+}
+
+function setCaptionMode(on) {
+	captionMode = on;
+	$('mode').hidden = !on;
+	$('caption-toggle').setAttribute('aria-pressed', on ? 'true' : 'false');
+	updatePlaceholder();
+}
+
+function updatePlaceholder() {
+	if (captionMode) prompt.placeholder = 'Üst yazı | Alt yazı';
+	else if (current) prompt.placeholder = 'Fotoğrafta neyi değiştireyim?';
+	else prompt.placeholder = 'Ne istediğini yaz…';
+}
+
+/** An image (or canvas) copied to a canvas, scaled down so its longer side is at most MAX_SIDE. */
+function toCanvas(source, width, height) {
+	const scale = Math.min(1, MAX_SIDE / Math.max(width, height));
+	const c = document.createElement('canvas');
+	c.width = Math.max(1, Math.round(width * scale));
+	c.height = Math.max(1, Math.round(height * scale));
+	c.getContext('2d').drawImage(source, 0, 0, c.width, c.height);
+	return c;
+}
+
+function loadImage(src) {
+	return new Promise((resolve, reject) => {
+		const img = new Image();
+		img.onload = () => resolve(img);
+		img.onerror = () => reject(new Error('Görsel okunamadı.'));
+		img.src = src;
+	});
+}
+
+function apiSize(canvas) {
+	if (!canvas) return '1024x1024';
+	const r = canvas.width / canvas.height;
+	if (r > 1.2) return '1536x1024';
+	if (r < 1 / 1.2) return '1024x1536';
+	return '1024x1024';
+}
+
+async function callBackend(path, options) {
+	let r;
+	try {
+		r = await fetch(backendUrl() + path, options);
+	} catch (e) {
+		throw new Error('Yapay zekâ sunucusuna ulaşılamadı (' + backendUrl() + '). Backend çalışıyor mu?');
+	}
+	let j = null;
+	try { j = await r.json(); } catch (e) { j = null; }
+	if (!r.ok) {
+		const detail = j && j.detail ? (typeof j.detail === 'string' ? j.detail : JSON.stringify(j.detail)) : 'HTTP ' + r.status;
+		throw new Error('İstek başarısız: ' + detail);
+	}
+	if (!j || !j.image) throw new Error('Sunucu görsel döndürmedi.');
+	const img = await loadImage('data:image/png;base64,' + j.image);
+	return toCanvas(img, img.width, img.height);
+}
+
+async function aiRequest(text) {
+	if (current) {
+		const blob = await new Promise((res) => current.toBlob(res, 'image/png'));
+		const body = new FormData();
+		body.append('prompt', text);
+		body.append('size', apiSize(current));
+		body.append('image', blob, 'image.png');
+		return callBackend('/api/edit', { method: 'POST', body });
+	}
+	return callBackend('/api/generate', {
+		method: 'POST',
+		headers: { 'Content-Type': 'application/json' },
+		body: JSON.stringify({ prompt: text, size: '1024x1024' }),
+	});
+}
+
+/** Capitals by the browser's language rules, so Turkish i becomes İ. */
+function upper(text) {
+	try {
+		return text.toLocaleUpperCase(navigator.language || undefined);
+	} catch (e) {
+		return text.toUpperCase();
+	}
+}
+
+/** `current` with the top | bottom captions drawn on it, as a new canvas. */
+export function drawCaptions(source, text) {
+	const parts = text.split('|');
+	const top = upper((parts[0] || '').trim());
+	const bottom = upper(parts.slice(1).join('|').trim());
+	const W = source.width;
+	const H = source.height;
+	const out = document.createElement('canvas');
+	out.width = W;
+	out.height = H;
+	const ctx = out.getContext('2d');
+	ctx.drawImage(source, 0, 0);
+	const margin = Math.max(2, Math.round(Math.min(W, H) * 0.03));
+	const boxW = Math.max(1, W - 2 * margin);
+	const boxH = Math.max(1, H * MAX_BOX_SHARE);
+	const measureAt = (size) => {
+		ctx.font = 'bold ' + size + 'px ' + CAPTION_FONT;
+		return (s) => ctx.measureText(s).width;
+	};
+	for (const [edge, caption] of [['top', top], ['bottom', bottom]]) {
+		if (!caption) continue;
+		const fit = fit_caption(caption, boxW, boxH, Math.round(H * MAX_SIZE_SHARE), measureAt);
+		const lineH = fit.size * LINE_HEIGHT;
+		const blockH = fit.lines.length * lineH;
+		let y = edge === 'top' ? margin : H - margin - blockH;
+		ctx.font = 'bold ' + fit.size + 'px ' + CAPTION_FONT;
+		ctx.textAlign = 'center';
+		ctx.textBaseline = 'top';
+		ctx.lineJoin = 'round';
+		ctx.lineWidth = Math.max(2, fit.size / 8);
+		ctx.strokeStyle = '#000';
+		ctx.fillStyle = '#fff';
+		for (const line of fit.lines) {
+			const ty = y + (lineH - fit.size) / 2;
+			ctx.strokeText(line, W / 2, ty);
+			ctx.fillText(line, W / 2, ty);
+			y += lineH;
+		}
+	}
+	return out;
+}
+
+async function submit() {
+	const text = prompt.value.trim();
+	if (busy || !text) return;
+	if (captionMode && !current) {
+		const el = addMessage('bot', () => {});
+		showError(el, 'Önce + ile bir fotoğraf ekle ya da bir görsel oluştur.');
+		return;
+	}
+	busy = true;
+	send.disabled = true;
+	userMessage(text, captionMode ? null : current);
+	prompt.value = '';
+	autoGrow();
+	const el = workingMessage();
+	try {
+		if (captionMode) {
+			if (document.fonts && document.fonts.load) {
+				await document.fonts.load('bold 40px ' + CAPTION_FONT).catch(() => null);
+			}
+			showResult(el, drawCaptions(current, text), 'Meme: ' + text);
+		} else {
+			showResult(el, await aiRequest(text), 'Yapay zekâ sonucu: ' + text);
+		}
+	} catch (e) {
+		showError(el, e.message || String(e));
+	} finally {
+		busy = false;
+		send.disabled = false;
+		prompt.focus();
+	}
+}
+
+function autoGrow() {
+	prompt.style.height = 'auto';
+	prompt.style.height = Math.min(prompt.scrollHeight, 160) + 'px';
+}
+
+async function attach(f) {
+	if (!f) return;
+	if (!f.type.startsWith('image/')) {
+		showError(addMessage('bot', () => {}), 'Bu bir görsel dosyası değil.');
+		return;
+	}
+	const url = URL.createObjectURL(f);
+	try {
+		const img = await loadImage(url);
+		setCurrent(toCanvas(img, img.naturalWidth, img.naturalHeight), 'Bu fotoğraf düzenlenecek');
+		prompt.focus();
+	} catch (e) {
+		showError(addMessage('bot', () => {}), e.message);
+	} finally {
+		URL.revokeObjectURL(url);
+	}
+}
+
+form.addEventListener('submit', (e) => { e.preventDefault(); submit(); });
+prompt.addEventListener('keydown', (e) => {
+	if (e.key === 'Enter' && !e.shiftKey && !e.isComposing) {
+		e.preventDefault();
+		submit();
+	}
+});
+prompt.addEventListener('input', autoGrow);
+$('add').addEventListener('click', () => file.click());
+file.addEventListener('change', () => { attach(file.files[0]); file.value = ''; });
+$('attachment-clear').addEventListener('click', () => { setCurrent(null); prompt.focus(); });
+$('caption-toggle').addEventListener('click', () => {
+	setCaptionMode(!captionMode);
+	if (captionMode && !current) file.click();
+	prompt.focus();
+});
+$('mode-clear').addEventListener('click', () => { setCaptionMode(false); prompt.focus(); });
+document.addEventListener('paste', (e) => {
+	const item = Array.from(e.clipboardData ? e.clipboardData.items : []).find((i) => i.type.startsWith('image/'));
+	if (item) { e.preventDefault(); attach(item.getAsFile()); }
+});
+for (const b of document.querySelectorAll('.suggestion')) {
+	b.addEventListener('click', () => {
+		const action = b.dataset.action;
+		if (action === 'generate') { setCaptionMode(false); setCurrent(null); }
+		if (action === 'photo') { setCaptionMode(false); file.click(); }
+		if (action === 'caption') { setCaptionMode(true); if (!current) file.click(); }
+		prompt.focus();
+	});
+}
+$('settings').addEventListener('click', () => {
+	const url = window.prompt('Yapay zekâ backend adresi:', backendUrl());
+	if (url === null) return;
+	const v = url.trim();
+	if (v !== '' && !/^https?:\/\//.test(v)) { window.alert('Adres http:// veya https:// ile başlamalı.'); return; }
+	try {
+		if (v === '') localStorage.removeItem(BACKEND_KEY);
+		else localStorage.setItem(BACKEND_KEY, v);
+	} catch (e) {
+		window.alert('Ayar bu tarayıcıda kaydedilemedi.');
+	}
+});
+updatePlaceholder();

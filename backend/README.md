@@ -39,6 +39,17 @@ pip install -r requirements-dev.txt
 python -m pytest -q
 ```
 
+## Basit sohbet ekranı: `meme.html`
+
+Editörle aynı sunucuda açılır: <http://localhost:8080/meme.html>
+
+- Kutuya ne istediğini yaz, Enter'a bas. Fotoğraf yoksa yapay zekâ yeni bir görsel üretir.
+- **+** ile fotoğraf ekle (ya da yapıştır): yazdığın şeye göre yapay zekâ fotoğrafı düzenler.
+- Her sonuç bir sonraki mesajın fotoğrafı olur; adım adım düzeltebilirsin. Fotoğraf kartındaki × baştan başlatır.
+- **Aa** düğmesi meme yazısı modunu açar: `Üst yazı | Alt yazı` yaz. Bu kısım tarayıcıda çizilir, yapay zekâ
+  ve ücret gerektirmez. Büyük harfler tarayıcının diline göre yapılır (Türkçe'de i → İ).
+- Her sonucun altında **İndir** düğmesi var.
+
 ## Editörde kullanım
 
 İki terminal aç:

@@ -9,53 +9,7 @@ import config from './../../config.js';
 import Dialog_class from './../../libs/popup.js';
 import alertify from './../../../../node_modules/alertifyjs/build/alertify.min.js';
 
-const LINE_HEIGHT = 1.2;
-const MAX_BOX_SHARE = 0.3;
-const MAX_SIZE_SHARE = 0.13;
-const MIN_SIZE = 8;
-
-/**
- * Wraps `text` into lines no wider than `max_width` with `measure(str)` giving a width.
- * Returns null when a single word is wider than the line, since it would have to be broken.
- */
-export function wrap_words(text, max_width, measure) {
-	var lines = [];
-	var paragraphs = String(text).split('\n');
-	for (var p = 0; p < paragraphs.length; p++) {
-		var words = paragraphs[p].split(/\s+/).filter(function (w) { return w !== ''; });
-		var line = '';
-		for (var i = 0; i < words.length; i++) {
-			if (measure(words[i]) > max_width) return null;
-			var next = line === '' ? words[i] : line + ' ' + words[i];
-			if (measure(next) <= max_width || line === '') {
-				line = next;
-			} else {
-				lines.push(line);
-				line = words[i];
-			}
-		}
-		lines.push(line);
-	}
-	return lines;
-}
-
-/**
- * The largest font size (px) at which `text` fits a box `max_width` x `max_height`, stepping
- * down from `start`, and its wrapped lines. `measure_at(size)` returns a measure function.
- */
-export function fit_caption(text, max_width, max_height, start, measure_at) {
-	var size = Math.max(MIN_SIZE, start);
-	for (;;) {
-		var lines = wrap_words(text, max_width, measure_at(size));
-		if (lines !== null && lines.length * size * LINE_HEIGHT <= max_height) {
-			return {size: size, lines: lines};
-		}
-		if (size <= MIN_SIZE) {
-			return {size: MIN_SIZE, lines: lines || [text]};
-		}
-		size = Math.max(MIN_SIZE, Math.floor(size * 0.92));
-	}
-}
+import { LINE_HEIGHT, MAX_BOX_SHARE, MAX_SIZE_SHARE, fit_caption } from './../../libs/meme-fit.js';
 
 class Ai_meme_class {
 
@@ -86,7 +40,12 @@ class Ai_meme_class {
 		var caps = params.caps !== false;
 		var clean = function (v) {
 			var t = String(v || '').trim();
-			return caps ? t.toUpperCase() : t;
+			if (!caps) return t;
+			try {
+				return t.toLocaleUpperCase(navigator.language || undefined);
+			} catch (e) {
+				return t.toUpperCase();
+			}
 		};
 		var captions = [['top', clean(params.top)], ['bottom', clean(params.bottom)]].filter(function (c) { return c[1] !== ''; });
 		if (captions.length === 0) {
