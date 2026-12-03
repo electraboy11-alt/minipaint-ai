@@ -11,16 +11,20 @@ Orijinal miniPaint belgeleri aşağıdadır.
    - **Linux:** `meme-atolyesi.sh`
 
    Paketler kurulur (internet gerekir, bir iki dakika sürebilir) ve **masaüstüne "Meme Atölyesi" simgesi** eklenir.
-4. **Bundan sonra:** masaüstündeki **Meme Atölyesi** simgesine tıkla. Uygulama **varsayılan tarayıcında** açılır:
-   Opera GX varsayılansa Opera GX'te; Chrome veya Edge varsayılansa adres çubuğu olmayan kendi penceresinde
-   (pencereyi kapatınca uygulama da kapanır). Opera GX ve diğer tarayıcılarda yanında küçük bir pencere çıkar;
+   Yeni bir sürümü ayıkladığında bu dosyaya bir kez yeniden çift tıkla: simge yeni klasöre bağlanır.
+4. **Bundan sonra:** masaüstündeki **Meme Atölyesi** simgesine tıkla. **Opera GX kuruluysa Opera GX'te** açılır
+   (varsayılan tarayıcın başka olsa bile). Opera yoksa Chrome veya Edge'in adres çubuğu olmayan kendi penceresinde
+   açılır (pencereyi kapatınca uygulama da kapanır). Opera GX ve diğer tarayıcılarda yanında küçük bir pencere çıkar;
    uygulamayı oradaki **Uygulamayı kapat** ile kapat (sekmeyi kapatmak uygulamayı kapatmaz).
 5. **Yapay zekâ için:** ilk açılışta `backend/.env` dosyası oluşur. Not Defteri / TextEdit ile aç,
    `OPENAI_API_KEY=` satırına anahtarını yaz, kaydet ve uygulamayı kapatıp yeniden aç.
    Meme yazısı (Aa) anahtar olmadan da çalışır. Her yapay zekâ isteği OpenAI hesabından ücret düşer.
 
-**Tarayıcıyı elle seçmek için:** `backend/.env` dosyasına `APP_BROWSER=opera` (Opera GX) ya da
-`APP_BROWSER=default` (varsayılan tarayıcı) yaz, kaydet, uygulamayı yeniden aç.
+**Tarayıcıyı elle seçmek için:** `backend/.env` dosyasına `APP_BROWSER=opera` (Opera GX),
+`APP_BROWSER=auto` (Chrome/Edge uygulama penceresi) ya da `APP_BROWSER=default` (varsayılan tarayıcı) yaz,
+kaydet, uygulamayı yeniden aç. Opera GX bulunamazsa yerini `OPERA_PATH=` satırına yaz
+(örneğin `C:\Users\sen\AppData\Local\Programs\Opera GX\opera.exe`).
+Her açılışta hangi tarayıcının seçildiği `backend/launch.log` dosyasına yazılır.
 Uygulama açıkken herhangi bir tarayıcıya `http://localhost:8787` yazarak da açabilirsin.
 
 Klasörü taşırsan simge çalışmaz: başlatıcıya yeniden çift tıkla (`backend/.venv` klasörünü silip) ki kurulum ve simge yenilensin.

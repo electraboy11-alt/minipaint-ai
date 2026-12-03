@@ -16,10 +16,10 @@ fc /b requirements.txt .venv\installed.txt >nul 2>&1 || (
   ".venv\Scripts\python.exe" -m pip install --disable-pip-version-check -q -r requirements.txt || (echo Paketler kurulamadi. & pause & exit /b 1)
   copy /y requirements.txt .venv\installed.txt >nul
 )
-if not exist ".venv\shortcut-done.txt" (
-  ".venv\Scripts\python.exe" launch.py --install-shortcut && echo ok> ".venv\shortcut-done.txt"
+rem Every run rewrites the desktop icon so it points at this folder, also after an update.
+".venv\Scripts\python.exe" launch.py --install-shortcut && (
   echo.
-  echo Masaustune "Meme Atolyesi" simgesi eklendi. Bundan sonra uygulamayi o simgeden ac.
+  echo Masaustundeki "Meme Atolyesi" simgesi bu klasore baglandi. Bundan sonra uygulamayi o simgeden ac.
   echo.
 )
 if exist ".venv\Scripts\pythonw.exe" (

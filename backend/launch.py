@@ -4,8 +4,9 @@
     python launch.py --app              server + its own app window; closing the window quits
     python launch.py --install-shortcut put a "Meme Atölyesi" icon on the desktop
 
-APP_BROWSER in backend/.env picks the browser: auto (default), opera (Opera GX or Opera, in an
-ordinary window) or default (the system's default browser).
+APP_BROWSER in backend/.env picks the browser: auto (an app window via Chrome/Edge), opera
+(Opera GX or Opera, in an ordinary window) or default (the system's default browser). Empty:
+Opera when it is installed, otherwise as auto. OPERA_PATH can name opera.exe.
 
 The app window is Chrome's, Edge's or Chromium's app mode (no address bar or tabs) with its
 own profile in backend/.app-profile, so it runs as a separate app and its process ends when
@@ -89,8 +90,9 @@ def app_browser() -> str | None:
 
 
 def opera_browser() -> str | None:
-    """Opera GX (or Opera), if installed."""
-    candidates: list[str] = []
+    """Opera GX (or Opera), if installed. OPERA_PATH in backend/.env can name it."""
+    override = os.environ.get("OPERA_PATH", "").strip().strip('"')
+    candidates: list[str] = [override] if override else []
     if SYSTEM == "Windows":
         for base in filter(None, [os.environ.get("LOCALAPPDATA"), os.environ.get("PROGRAMFILES"), os.environ.get("PROGRAMFILES(X86)")]):
             for name in ["Opera GX", "Opera"]:
@@ -100,7 +102,45 @@ def opera_browser() -> str | None:
             candidates.append(f"/Applications/{app}.app/Contents/MacOS/Opera")
     else:
         candidates += [p for p in (shutil.which("opera"),) if p]
-    return next((c for c in candidates if os.path.isfile(c)), None)
+    return next((c for c in candidates if os.path.isfile(c)), None) or registered_opera()
+
+
+def registered_opera() -> str | None:
+    """Opera GX/Opera as Windows lists it among installed browsers, wherever it is installed."""
+    if SYSTEM != "Windows":
+        return None
+    try:
+        import winreg
+    except ImportError:
+        return None
+    found: list[str] = []
+    for hive in (winreg.HKEY_CURRENT_USER, winreg.HKEY_LOCAL_MACHINE):
+        try:
+            clients = winreg.OpenKey(hive, r"Software\Clients\StartMenuInternet")
+        except OSError:
+            continue
+        with clients:
+            i = 0
+            while True:
+                try:
+                    name = winreg.EnumKey(clients, i)
+                except OSError:
+                    break
+                i += 1
+                if "opera" not in name.lower():
+                    continue
+                try:
+                    with winreg.OpenKey(clients, name + r"\shell\open\command") as cmd:
+                        command = str(winreg.QueryValueEx(cmd, "")[0]).strip()
+                except OSError:
+                    continue
+                exe = command.split('"')[1] if command.startswith('"') else command.split(" ")[0]
+                if os.path.isfile(exe):
+                    if "gx" in name.lower():
+                        found.insert(0, exe)
+                    else:
+                        found.append(exe)
+    return found[0] if found else None
 
 
 def windows_default_browser() -> str:
@@ -109,27 +149,38 @@ def windows_default_browser() -> str:
         return ""
     try:
         import winreg
-
-        key = r"Software\Microsoft\Windows\Shell\Associations\UrlAssociations\https\UserChoice"
-        with winreg.OpenKey(winreg.HKEY_CURRENT_USER, key) as k:
-            return str(winreg.QueryValueEx(k, "ProgId")[0])
-    except OSError:
+    except ImportError:
         return ""
+    # Newer Windows 11 builds keep the choice in UserChoiceLatest, older ones in UserChoice.
+    base = r"Software\Microsoft\Windows\Shell\Associations\UrlAssociations"
+    for scheme in ("https", "http"):
+        for leaf in ("UserChoiceLatest", "UserChoice"):
+            try:
+                with winreg.OpenKey(winreg.HKEY_CURRENT_USER, base + "\\" + scheme + "\\" + leaf) as k:
+                    progid = str(winreg.QueryValueEx(k, "ProgId")[0])
+            except OSError:
+                continue
+            if progid:
+                return progid
+    return ""
 
 
 def browser_choice() -> str:
     """Which browser shows the app: "auto" (an app window via Chrome or Edge), "opera" or
     "default" (the system browser).
 
-    APP_BROWSER in backend/.env decides when it is set to opera or default. Otherwise the
-    default browser does: Opera GX/Opera opens Opera; Chrome, Edge or Brave give the app
-    window; any other default browser is used as it is, so a browser the user did not choose
-    is never brought up.
+    APP_BROWSER in backend/.env decides when it is set to auto, opera or default. Otherwise
+    Opera GX/Opera opens whenever it is installed, even when it is not the default browser.
+    Without Opera the default browser decides: Chrome, Edge or Brave give the app window; any
+    other default browser is used as it is, so a browser the user did not choose is never
+    brought up.
     """
     setting = os.environ.get("APP_BROWSER", "").strip().lower()
-    if setting in ("opera", "default"):
+    if setting in ("auto", "opera", "default"):
         return setting
     progid = windows_default_browser().lower()
+    if "opera" in progid or opera_browser():
+        return "opera"
     if not progid:
         return "auto"
     if "opera" in progid:
@@ -144,10 +195,39 @@ def open_page() -> None:
     if browser_choice() == "opera":
         exe = opera_browser()
         if exe:
+            log(f"open in Opera: {exe}")
             subprocess.Popen([exe, URL], stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
             return
-        print("Opera GX bulunamadı; varsayılan tarayıcı açılıyor.")
+        log("Opera not found; opening the default browser")
+        report_soft(
+            "Opera GX bulunamadı, varsayılan tarayıcı açılıyor.\n"
+            "Opera GX'in yerini backend/.env içine OPERA_PATH=...\\opera.exe olarak yazabilirsin."
+        )
+    log("open in the default browser")
     webbrowser.open(URL)
+
+
+def log(line: str) -> None:
+    try:
+        with open(LOG, "a", encoding="utf-8") as f:
+            f.write(time.strftime("%Y-%m-%d %H:%M:%S ") + line + "\n")
+    except OSError:
+        pass
+
+
+def report_soft(message: str) -> None:
+    """An information box (the app goes on)."""
+    print(message)
+    try:
+        import tkinter as tk
+        from tkinter import messagebox
+
+        root = tk.Tk()
+        root.withdraw()
+        messagebox.showinfo(NAME, message)
+        root.destroy()
+    except Exception:
+        pass
 
 
 def open_app_window() -> subprocess.Popen | None:
@@ -217,6 +297,11 @@ def run(app_mode: bool) -> None:
     os.chdir(HERE)
     ensure_env()
     load_settings()
+    log(
+        f"start ({'app' if app_mode else 'console'}): folder={ROOT} "
+        f"APP_BROWSER={os.environ.get('APP_BROWSER', '')!r} default={windows_default_browser()!r} "
+        f"choice={browser_choice()} opera={opera_browser()!r}"
+    )
     if port_open():
         # Already running: just bring up a window.
         if not (app_mode and open_app_window()):
