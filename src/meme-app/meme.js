@@ -7,7 +7,9 @@
 import { LINE_HEIGHT, MAX_BOX_SHARE, MAX_SIZE_SHARE, fit_caption } from '../js/libs/meme-fit.js';
 
 const BACKEND_KEY = 'ai_backend_url';
-const DEFAULT_BACKEND = 'http://localhost:8787';
+// Served by the backend itself (the desktop launcher): talk to the same address. Served by
+// the editor's dev server (npm run server, port 8080): the backend's default port.
+const DEFAULT_BACKEND = location.protocol.startsWith('http') && location.port !== '8080' ? location.origin : 'http://localhost:8787';
 const MAX_SIDE = 1536;
 const CAPTION_FONT = 'Impact, "Anton", "Arial Black", "Helvetica Neue", sans-serif';
 
@@ -330,3 +332,20 @@ $('settings').addEventListener('click', () => {
 	}
 });
 updatePlaceholder();
+
+/** On start: tell the user if the AI part cannot work yet, instead of failing on the first message. */
+(async () => {
+	let j = null;
+	try {
+		const r = await fetch(backendUrl() + '/api/health');
+		j = await r.json();
+	} catch (e) {
+		j = null;
+	}
+	if (j && j.key_configured) return;
+	const el = addMessage('bot', () => {});
+	showError(el, j
+		? 'Yapay zekâ için anahtar ayarlı değil: backend/.env dosyasına OPENAI_API_KEY=... yaz ve uygulamayı yeniden başlat. Meme yazısı (Aa) anahtarsız da çalışır.'
+		: 'Yapay zekâ sunucusuna ulaşılamadı (' + backendUrl() + '). Meme yazısı (Aa) yine çalışır.');
+	empty.hidden = false;
+})();

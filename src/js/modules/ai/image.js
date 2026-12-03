@@ -17,7 +17,7 @@ import Dialog_class from './../../libs/popup.js';
 import alertify from './../../../../node_modules/alertifyjs/build/alertify.min.js';
 
 const BACKEND_KEY = 'ai_backend_url';
-const DEFAULT_BACKEND = 'http://localhost:8787';
+const DEFAULT_BACKEND = location.protocol.startsWith('http') && location.port !== '8080' ? location.origin : 'http://localhost:8787';
 
 /**
  * The API output size closest to the canvas's shape.

@@ -93,3 +93,10 @@ def test_service_errors_become_502():
         assert r.status_code == 502 and "quota" in r.json()["detail"]
     finally:
         backend.app.state.client_factory = backend.default_client
+
+
+def test_pages_are_served_but_not_the_secrets():
+    assert client.get("/meme.html").status_code == 200
+    assert client.get("/src/meme-app/meme.js").status_code == 200
+    for path in ["/backend/.env", "/.env", "/app.py", "/backend/app.py", "/package.json", "/dist/../backend/.env", "/src/js/config.js"]:
+        assert client.get(path).status_code == 404, path

@@ -8,6 +8,10 @@ Endpoints
 - POST /api/generate  JSON {"prompt", "size"?}            -> {"image": base64 PNG}
 - POST /api/edit      form: image (PNG), mask (PNG)?, prompt, size? -> {"image": base64 PNG}
 
+It also serves the pages (meme.html, the editor's index.html and the folders they load), so
+one process runs the whole app at http://localhost:8787/. Only those files are served; the
+rest of the repository, backend/.env above all, is not.
+
 In a mask, fully transparent pixels (alpha 0) mark the area to change. The model treats the
 mask as guidance, so the editor should put the result on a new layer and restore the
 pixels outside the mask from the original.
@@ -22,6 +26,8 @@ from typing import Any, Callable
 from dotenv import load_dotenv
 from fastapi import FastAPI, File, Form, HTTPException, UploadFile
 from fastapi.middleware.cors import CORSMiddleware
+from fastapi.responses import FileResponse, RedirectResponse
+from fastapi.staticfiles import StaticFiles
 from PIL import Image, UnidentifiedImageError
 from pydantic import BaseModel, Field
 
@@ -135,3 +141,27 @@ async def edit(
     kwargs["image"] = ("image.png", image_bytes, "image/png")
     client = app.state.client_factory()
     return first_image(call(lambda: client.images.edit(**kwargs)))
+
+
+# --- The pages -------------------------------------------------------------------------------
+ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
+PAGES = {"index.html", "meme.html", "service-worker.js"}
+FOLDERS = {"/dist": "dist", "/images": "images", "/src/meme-app": "src/meme-app", "/src/js/libs": "src/js/libs"}
+
+
+@app.get("/", include_in_schema=False)
+def home() -> RedirectResponse:
+    return RedirectResponse("/meme.html")
+
+
+@app.get("/{name}", include_in_schema=False)
+def page(name: str) -> FileResponse:
+    if name not in PAGES:
+        raise HTTPException(404, "not found")
+    return FileResponse(os.path.join(ROOT, name))
+
+
+for url, folder in FOLDERS.items():
+    path = os.path.join(ROOT, folder)
+    if os.path.isdir(path):
+        app.mount(url, StaticFiles(directory=path), name=folder)

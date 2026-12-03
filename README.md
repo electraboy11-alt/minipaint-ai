@@ -1,3 +1,30 @@
+# Meme Atölyesi: masaüstünde çalıştırma
+
+Bu depo miniPaint'in bir kopyasıdır; üstüne yapay zekâ ile görsel üretme/düzenleme ve meme yazısı eklendi.
+Orijinal miniPaint belgeleri aşağıdadır.
+
+1. **Python 3** kur: <https://www.python.org/downloads/> (Windows'ta kurulumda **"Add python.exe to PATH"** kutusunu işaretle).
+2. Depoyu indir: GitHub'da **Code › Download ZIP**, sonra ZIP'i bir klasöre aç (ya da `git clone`).
+3. Başlatıcıya çift tıkla:
+   - **Windows:** `Meme-Atolyesi-Windows.bat`
+   - **macOS:** `Meme-Atolyesi-Mac.command` (ilk seferde engellenirse: sağ tık › **Aç**)
+   - **Linux:** `meme-atolyesi.sh`
+
+   İlk açılışta paketler kurulur (internet gerekir, bir iki dakika sürebilir). Sonra tarayıcıda
+   **Meme Atölyesi** açılır. Açık kalan siyah pencere uygulamanın kendisidir; kapatınca uygulama da kapanır.
+4. **Yapay zekâ için:** ilk açılışta `backend/.env` dosyası oluşur. Not Defteri / TextEdit ile aç,
+   `OPENAI_API_KEY=` satırına anahtarını yaz, kaydet ve başlatıcıyı yeniden çalıştır.
+   Meme yazısı (Aa) anahtar olmadan da çalışır. Her yapay zekâ isteği OpenAI hesabından ücret düşer.
+
+**Masaüstüne kısayol:**
+- Windows: `.bat` dosyasına sağ tık › **Gönder** › **Masaüstü (kısayol oluştur)**.
+- macOS: `.command` dosyasını **Cmd + Option** basılıyken masaüstüne sürükle (takma ad oluşur).
+
+Uygulama yalnızca bu bilgisayarda (`localhost`) çalışır; ağdaki başka cihazlar erişemez.
+Gelişmiş editör sağ üstteki **Gelişmiş editör** bağlantısındadır.
+
+---
+
 # miniPaint
 
 Online image editor lets you create and edit images using HTML5 technologies. No need to buy, download, install, or have outdated flash. No ads. Key features: layers, filters, open source Photoshop alternative.
