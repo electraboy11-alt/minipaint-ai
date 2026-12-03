@@ -15,3 +15,9 @@ nbproject/
 /node_modules/
 *.js.ignore
 
+
+# Backend
+.env
+.venv/
+__pycache__/
+.pytest_cache/
