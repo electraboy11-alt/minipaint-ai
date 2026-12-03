@@ -11,16 +11,16 @@ Orijinal miniPaint belgeleri aşağıdadır.
    - **Linux:** `meme-atolyesi.sh`
 
    Paketler kurulur (internet gerekir, bir iki dakika sürebilir) ve **masaüstüne "Meme Atölyesi" simgesi** eklenir.
-4. **Bundan sonra:** masaüstündeki **Meme Atölyesi** simgesine tıkla. Uygulama adres çubuğu olmadan kendi
-   penceresinde açılır; pencereyi kapatınca uygulama da kapanır. Bunun için bilgisayarda Chrome veya Edge
-   olmalı (Windows'ta Edge zaten var); yoksa normal tarayıcıda açılır ve küçük bir "Uygulamayı kapat" penceresi çıkar.
+4. **Bundan sonra:** masaüstündeki **Meme Atölyesi** simgesine tıkla. Uygulama **varsayılan tarayıcında** açılır:
+   Opera GX varsayılansa Opera GX'te; Chrome veya Edge varsayılansa adres çubuğu olmayan kendi penceresinde
+   (pencereyi kapatınca uygulama da kapanır). Opera GX ve diğer tarayıcılarda yanında küçük bir pencere çıkar;
+   uygulamayı oradaki **Uygulamayı kapat** ile kapat (sekmeyi kapatmak uygulamayı kapatmaz).
 5. **Yapay zekâ için:** ilk açılışta `backend/.env` dosyası oluşur. Not Defteri / TextEdit ile aç,
    `OPENAI_API_KEY=` satırına anahtarını yaz, kaydet ve uygulamayı kapatıp yeniden aç.
    Meme yazısı (Aa) anahtar olmadan da çalışır. Her yapay zekâ isteği OpenAI hesabından ücret düşer.
 
-**Opera GX ile açmak için:** `backend/.env` dosyasındaki `APP_BROWSER=auto` satırını `APP_BROWSER=opera` yap
-(satır yoksa ekle), kaydet, uygulamayı yeniden aç. Uygulama Opera GX'te açılır; yanında çıkan küçük
-pencereden **Uygulamayı kapat** ile kapatılır. Varsayılan tarayıcın için: `APP_BROWSER=default`.
+**Tarayıcıyı elle seçmek için:** `backend/.env` dosyasına `APP_BROWSER=opera` (Opera GX) ya da
+`APP_BROWSER=default` (varsayılan tarayıcı) yaz, kaydet, uygulamayı yeniden aç.
 Uygulama açıkken herhangi bir tarayıcıya `http://localhost:8787` yazarak da açabilirsin.
 
 Klasörü taşırsan simge çalışmaz: başlatıcıya yeniden çift tıkla (`backend/.venv` klasörünü silip) ki kurulum ve simge yenilensin.

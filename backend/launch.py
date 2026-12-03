@@ -69,12 +69,13 @@ def app_browser() -> str | None:
     """
     candidates: list[str] = [os.environ["MEME_APP_BROWSER"]] if os.environ.get("MEME_APP_BROWSER") else []
     if SYSTEM == "Windows":
-        for base in filter(None, [os.environ.get("PROGRAMFILES(X86)"), os.environ.get("PROGRAMFILES"), os.environ.get("LOCALAPPDATA")]):
-            candidates += [
-                os.path.join(base, "Microsoft", "Edge", "Application", "msedge.exe"),
-                os.path.join(base, "Google", "Chrome", "Application", "chrome.exe"),
-                os.path.join(base, "BraveSoftware", "Brave-Browser", "Application", "brave.exe"),
-            ]
+        names = [("Microsoft", "Edge", "msedge.exe"), ("Google", "Chrome", "chrome.exe"), ("BraveSoftware", "Brave-Browser", "brave.exe")]
+        # The default browser first.
+        progid = windows_default_browser().lower()
+        names.sort(key=lambda n: 0 if progid.startswith(n[2].split(".")[0][:5]) else 1)
+        for vendor, product, exe in names:
+            for base in filter(None, [os.environ.get("PROGRAMFILES(X86)"), os.environ.get("PROGRAMFILES"), os.environ.get("LOCALAPPDATA")]):
+                candidates.append(os.path.join(base, vendor, product, "Application", exe))
     elif SYSTEM == "Darwin":
         for app in ["Google Chrome", "Microsoft Edge", "Chromium", "Brave Browser"]:
             for base in ["/Applications", os.path.expanduser("~/Applications")]:
@@ -102,9 +103,40 @@ def opera_browser() -> str | None:
     return next((c for c in candidates if os.path.isfile(c)), None)
 
 
+def windows_default_browser() -> str:
+    """The ProgId of the default web browser on Windows (e.g. OperaGXStable, MSEdgeHTM), or ''."""
+    if SYSTEM != "Windows":
+        return ""
+    try:
+        import winreg
+
+        key = r"Software\Microsoft\Windows\Shell\Associations\UrlAssociations\https\UserChoice"
+        with winreg.OpenKey(winreg.HKEY_CURRENT_USER, key) as k:
+            return str(winreg.QueryValueEx(k, "ProgId")[0])
+    except OSError:
+        return ""
+
+
 def browser_choice() -> str:
-    """APP_BROWSER in backend/.env: auto (app window), opera, or default (the system browser)."""
-    return os.environ.get("APP_BROWSER", "auto").strip().lower() or "auto"
+    """Which browser shows the app: "auto" (an app window via Chrome or Edge), "opera" or
+    "default" (the system browser).
+
+    APP_BROWSER in backend/.env decides when it is set to opera or default. Otherwise the
+    default browser does: Opera GX/Opera opens Opera; Chrome, Edge or Brave give the app
+    window; any other default browser is used as it is, so a browser the user did not choose
+    is never brought up.
+    """
+    setting = os.environ.get("APP_BROWSER", "").strip().lower()
+    if setting in ("opera", "default"):
+        return setting
+    progid = windows_default_browser().lower()
+    if not progid:
+        return "auto"
+    if "opera" in progid:
+        return "opera"
+    if progid.startswith(("msedge", "chrome", "brave")):
+        return "auto"
+    return "default"
 
 
 def open_page() -> None:
