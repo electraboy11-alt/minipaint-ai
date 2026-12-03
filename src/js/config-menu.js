@@ -758,6 +758,11 @@ const menuDefinition = [
 				target: 'ai/image.edit'
 			},
 			{
+				name: 'Meme Caption',
+				ellipsis: true,
+				target: 'ai/meme.meme'
+			},
+			{
 				divider: true
 			},
 			{

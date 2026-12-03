@@ -57,8 +57,12 @@ Menü çubuğundaki **AI** menüsü:
 - **Edit Selection with AI…**: önce Seçim aracıyla (Selection) bir alan seç. Görünen resim ve seçimden
   üretilen maske backend'e gider. Sonuç yeni katman olarak eklenir ve bu katman **yalnızca seçim içindeki
   pikselleri** içerir; seçim dışında orijinal resim değişmeden görünür.
+- **Meme Caption…**: üst ve alt yazıyı klasik meme biçiminde ekler (beyaz, siyah kenarlı, büyük harf,
+  ortalı, resme sığacak en büyük boyutta). Yapay zekâ ve backend gerektirmez. İki ayrı yazı katmanı
+  oluşur; Text aracıyla sonradan düzenlenebilir, tek Geri Al ikisini birden kaldırır. Varsayılan font
+  Impact'tir (Windows ve macOS'ta yüklü gelir; yoksa tarayıcı başka bir fonta düşer).
 - **AI Settings…**: backend adresi (varsayılan `http://localhost:8787`). Adresi değiştirirsen
   `backend/.env` içindeki `ALLOWED_ORIGINS`'e editörün adresini ekle.
 
-Meme için: resmi aç, **Generate Image…** ya da **Edit Selection with AI…** ile görseli hazırla,
-sonra Text aracıyla yazıyı ekle.
+Meme için: resmi aç (ya da **Generate Image…** ile üret), istersen **Edit Selection with AI…** ile
+düzenle, sonra **Meme Caption…** ile yazıyı ekle.
