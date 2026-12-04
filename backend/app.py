@@ -1,10 +1,11 @@
-"""Small backend that talks to the OpenAI Images API for the editor.
+"""Small backend that makes and edits images for the editor, with the OpenAI Images API or,
+with AI_PROVIDER=local in backend/.env, with models running on this computer (local_ai.py).
 
 The API key is read from the environment (backend/.env) and never leaves this process:
 the browser only sends images, masks and prompts here and gets PNG images back.
 
 Endpoints
-- GET  /api/health    whether a key is configured, and the model in use
+- GET  /api/health    the provider, whether it is ready (key set / packages installed), model
 - POST /api/generate  JSON {"prompt", "size"?}            -> {"image": base64 PNG}
 - POST /api/edit      form: image (PNG), mask (PNG)?, prompt, size? -> {"image": base64 PNG}
 
@@ -19,17 +20,21 @@ pixels outside the mask from the original.
 
 from __future__ import annotations
 
+import base64
 import io
 import os
 from typing import Any, Callable
 
 from dotenv import load_dotenv
 from fastapi import FastAPI, File, Form, HTTPException, UploadFile
+from fastapi.concurrency import run_in_threadpool
 from fastapi.middleware.cors import CORSMiddleware
 from fastapi.responses import FileResponse, RedirectResponse
 from fastapi.staticfiles import StaticFiles
 from PIL import Image, UnidentifiedImageError
 from pydantic import BaseModel, Field
+
+import local_ai
 
 load_dotenv(os.path.join(os.path.dirname(__file__), ".env"))
 
@@ -54,6 +59,39 @@ app = FastAPI(title="miniPaint AI backend")
 app.add_middleware(CORSMiddleware, allow_origins=ORIGINS, allow_methods=["GET", "POST"], allow_headers=["*"])
 # Tests replace this to avoid real (paid) calls.
 app.state.client_factory: Callable[[], Any] = default_client
+# The on-this-computer models; tests replace it as well.
+app.state.local = local_ai
+if os.environ.get("AI_PROVIDER", "").strip().lower() == "local":
+    local_ai.prepare()
+
+
+def provider() -> str:
+    return "local" if os.environ.get("AI_PROVIDER", "").strip().lower() == "local" else "openai"
+
+
+def local_engine() -> Any:
+    engine = app.state.local
+    if not engine.available():
+        raise HTTPException(
+            503,
+            "Yerel yapay zekâ paketleri kurulu değil: Yerel-Yapay-Zeka-Kur dosyasını çalıştır "
+            "(local AI packages are not installed; run setup_local_ai.py)",
+        )
+    return engine
+
+
+def local_call(fn: Callable[[], bytes]) -> dict[str, str]:
+    """Runs a local model, turning its failure into a 502 with a readable cause."""
+    try:
+        data = fn()
+    except HTTPException:
+        raise
+    except Exception as e:
+        text = f"{type(e).__name__}: {e}"
+        if "out of memory" in text.lower():
+            text = "ekran kartının belleği yetmedi; daha küçük bir resim dene ya da diğer programları kapat (" + text + ")"
+        raise HTTPException(502, f"local model error: {text}") from e
+    return {"image": base64.b64encode(data).decode("ascii")}
 
 
 class GenerateRequest(BaseModel):
@@ -111,12 +149,19 @@ def call(fn: Callable[[], Any]) -> Any:
 
 @app.get("/api/health")
 def health() -> dict[str, Any]:
-    return {"ok": True, "model": MODEL, "key_configured": bool(os.environ.get("OPENAI_API_KEY", "").strip())}
+    key = bool(os.environ.get("OPENAI_API_KEY", "").strip())
+    if provider() == "local":
+        info = app.state.local.describe()
+        return {"ok": True, "provider": "local", "ready": info["ready"], "device": info["device"], "model": info["model"], "key_configured": key}
+    return {"ok": True, "provider": "openai", "ready": key, "model": MODEL, "key_configured": key}
 
 
 @app.post("/api/generate")
 def generate(req: GenerateRequest) -> dict[str, str]:
     prompt, size = check_prompt(req.prompt), check_size(req.size)
+    if provider() == "local":
+        engine = local_engine()
+        return local_call(lambda: engine.generate(prompt, size))
     client = app.state.client_factory()
     return first_image(call(lambda: client.images.generate(model=MODEL, prompt=prompt, size=size, n=1)))
 
@@ -129,8 +174,9 @@ async def edit(
     size: str = Form("auto"),
 ) -> dict[str, str]:
     prompt, size = check_prompt(prompt), check_size(size)
-    image_bytes, image_size, _ = await read_png(image, "image")
+    image_bytes, image_size, image_img = await read_png(image, "image")
     kwargs: dict[str, Any] = {"model": MODEL, "prompt": prompt, "size": size, "n": 1}
+    mask_img = None
     if mask is not None:
         mask_bytes, mask_size, mask_img = await read_png(mask, "mask")
         if mask_size != image_size:
@@ -138,6 +184,9 @@ async def edit(
         if "A" not in mask_img.getbands():
             raise HTTPException(422, "mask needs an alpha channel (transparent = area to edit)")
         kwargs["mask"] = ("mask.png", mask_bytes, "image/png")
+    if provider() == "local":
+        engine = local_engine()
+        return await run_in_threadpool(local_call, lambda: engine.edit(prompt, image_img, mask_img))
     kwargs["image"] = ("image.png", image_bytes, "image/png")
     client = app.state.client_factory()
     return first_image(call(lambda: client.images.edit(**kwargs)))

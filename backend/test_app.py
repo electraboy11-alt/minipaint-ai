@@ -100,3 +100,60 @@ def test_pages_are_served_but_not_the_secrets():
     assert client.get("/src/meme-app/meme.js").status_code == 200
     for path in ["/backend/.env", "/.env", "/app.py", "/backend/app.py", "/package.json", "/dist/../backend/.env", "/src/js/config.js"]:
         assert client.get(path).status_code == 404, path
+
+
+class FakeLocal:
+    """Stands in for local_ai: records calls, returns a 4x2 PNG."""
+
+    def __init__(self, ready: bool = True) -> None:
+        self.ready = ready
+        self.calls: list[tuple] = []
+
+    def available(self) -> bool:
+        return self.ready
+
+    def describe(self) -> dict:
+        return {"ready": self.ready, "device": "cuda" if self.ready else None, "model": "m" if self.ready else None}
+
+    def generate(self, prompt, size):
+        self.calls.append(("generate", prompt, size))
+        return png(4, 2)
+
+    def edit(self, prompt, image, mask):
+        self.calls.append(("edit", prompt, image.size, mask is not None))
+        return png(*image.size)
+
+
+@pytest.fixture
+def local(monkeypatch, fake):
+    monkeypatch.setenv("AI_PROVIDER", "local")
+    engine = FakeLocal()
+    backend.app.state.local = engine
+    yield engine
+    backend.app.state.local = backend.local_ai
+
+
+def test_local_provider_does_not_call_openai(local, fake):
+    assert client.get("/api/health").json()["provider"] == "local"
+    assert client.post("/api/generate", json={"prompt": "a cat"}).status_code == 200
+    files = {"image": ("i.png", png(8, 6), "image/png"), "mask": ("m.png", png(8, 6), "image/png")}
+    assert client.post("/api/edit", data={"prompt": "a hat"}, files=files).status_code == 200
+    assert [c[0] for c in local.calls] == ["generate", "edit"] and local.calls[1][3]
+    assert not fake.calls
+
+
+def test_local_provider_without_packages_says_so(local):
+    local.ready = False
+    assert client.get("/api/health").json()["ready"] is False
+    r = client.post("/api/generate", json={"prompt": "a cat"})
+    assert r.status_code == 503 and "Yerel-Yapay-Zeka-Kur" in r.json()["detail"]
+    assert not local.calls
+
+
+def test_local_model_failure_becomes_502(local):
+    def boom(*_):
+        raise RuntimeError("CUDA out of memory")
+
+    local.generate = boom
+    r = client.post("/api/generate", json={"prompt": "a cat"})
+    assert r.status_code == 502 and "belleği" in r.json()["detail"]

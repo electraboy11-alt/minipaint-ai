@@ -115,7 +115,7 @@ main {
 	background: var(--surface); border-radius: 16px;
 	padding: 6px 6px 6px 8px; font-size: 15px; color: var(--muted);
 }
-.attachment[hidden], .mode[hidden] { display: none; }
+.empty[hidden], .attachment[hidden], .mode[hidden] { display: none; }
 .attachment img { width: 44px; height: 44px; object-fit: cover; border-radius: 10px; }
 .mode { padding-left: 14px; }
 .mode kbd { font: inherit; color: var(--text); }
@@ -147,3 +147,10 @@ textarea:focus { outline: none; }
 	flex: none;
 }
 .send:disabled { background: #3a3a3c; color: #8e8e93; cursor: default; }
+
+.msg .note {
+	display: block;
+	margin-top: 8px;
+	font-size: 0.85rem;
+	opacity: 0.8;
+}

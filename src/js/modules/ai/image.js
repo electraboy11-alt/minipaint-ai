@@ -104,7 +104,10 @@ class Ai_image_class {
 		try {
 			var r = await fetch(this.backend_url() + '/api/health');
 			var j = await r.json();
-			if (j.key_configured) alertify.success('AI backend ready (' + j.model + ').');
+			var ready = j.ready === undefined ? j.key_configured : j.ready;
+			var where = j.provider === 'local' ? ' on this computer, ' + j.device : '';
+			if (ready) alertify.success('AI backend ready (' + j.model + where + ').');
+			else if (j.provider === 'local') alertify.warning('AI backend answers, but the local AI packages are not installed: run setup_local_ai.py.');
 			else alertify.warning('AI backend answers, but OPENAI_API_KEY is not set in backend/.env.');
 		} catch (e) {
 			alertify.error('AI backend not reachable at ' + this.backend_url());

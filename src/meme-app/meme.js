@@ -58,10 +58,20 @@ function userMessage(text, canvas) {
 	});
 }
 
-function workingMessage() {
+/** Set from /api/health: the AI runs on this computer, so the first answer waits for the model to load. */
+let localAI = false;
+let localAIUsed = false;
+
+function workingMessage(note) {
 	return addMessage('bot', (el) => {
 		el.setAttribute('aria-label', 'Hazırlanıyor');
 		el.innerHTML = '<span class="working" aria-hidden="true"><i></i><i></i><i></i></span><span class="sr-only">Hazırlanıyor…</span>';
+		if (note) {
+			const p = document.createElement('span');
+			p.className = 'note';
+			p.textContent = note;
+			el.appendChild(p);
+		}
 	});
 }
 
@@ -247,7 +257,15 @@ async function submit() {
 	userMessage(text, captionMode ? null : current);
 	prompt.value = '';
 	autoGrow();
-	const el = workingMessage();
+	let note = null;
+	if (!captionMode) await healthChecked.catch(() => null);
+	if (localAI && !captionMode) {
+		note = localAIUsed
+			? 'Bilgisayarında hazırlanıyor…'
+			: 'Bilgisayarında hazırlanıyor. İlk seferde model yüklenir, bir dakika kadar sürebilir.';
+		localAIUsed = true;
+	}
+	const el = workingMessage(note);
 	try {
 		if (captionMode) {
 			if (document.fonts && document.fonts.load) {
@@ -334,7 +352,7 @@ $('settings').addEventListener('click', () => {
 updatePlaceholder();
 
 /** On start: tell the user if the AI part cannot work yet, instead of failing on the first message. */
-(async () => {
+const healthChecked = (async () => {
 	let j = null;
 	try {
 		const r = await fetch(backendUrl() + '/api/health');
@@ -342,10 +360,14 @@ updatePlaceholder();
 	} catch (e) {
 		j = null;
 	}
-	if (j && j.key_configured) return;
+	localAI = !!(j && j.provider === 'local');
+	// Older backends have no "ready"; for them a key means ready.
+	if (j && (j.ready === undefined ? j.key_configured : j.ready)) return;
 	const el = addMessage('bot', () => {});
-	showError(el, j
-		? 'Yapay zekâ için anahtar ayarlı değil: backend/.env dosyasına OPENAI_API_KEY=... yaz ve uygulamayı yeniden başlat. Meme yazısı (Aa) anahtarsız da çalışır.'
-		: 'Yapay zekâ sunucusuna ulaşılamadı (' + backendUrl() + '). Meme yazısı (Aa) yine çalışır.');
+	let text;
+	if (!j) text = 'Yapay zekâ sunucusuna ulaşılamadı (' + backendUrl() + '). Meme yazısı (Aa) yine çalışır.';
+	else if (localAI) text = 'Bilgisayarındaki yapay zekâ kurulu değil: uygulama klasöründeki Yerel-Yapay-Zeka-Kur dosyasını çalıştır, sonra uygulamayı yeniden başlat. Meme yazısı (Aa) kurulumsuz da çalışır.';
+	else text = 'Yapay zekâ için anahtar ayarlı değil: backend/.env dosyasına OPENAI_API_KEY=... yaz ve uygulamayı yeniden başlat. Ya da yapay zekâyı bilgisayarında çalıştırmak için Yerel-Yapay-Zeka-Kur dosyasını çalıştır. Meme yazısı (Aa) yine çalışır.';
+	showError(el, text);
 	empty.hidden = false;
 })();

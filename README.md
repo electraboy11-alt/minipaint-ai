@@ -20,6 +20,22 @@ Orijinal miniPaint belgeleri aşağıdadır.
    `OPENAI_API_KEY=` satırına anahtarını yaz, kaydet ve uygulamayı kapatıp yeniden aç.
    Meme yazısı (Aa) anahtar olmadan da çalışır. Her yapay zekâ isteği OpenAI hesabından ücret düşer.
 
+### Yapay zekâyı bilgisayarında çalıştırma (OpenAI'siz)
+
+Görseller OpenAI yerine kendi bilgisayarında üretilebilir: anahtar ve ücret gerekmez, kurulumdan sonra internet de gerekmez.
+
+1. Uygulamayı en az bir kez başlatmış ol (yukarıdaki 3. adım).
+2. Klasördeki **`Yerel-Yapay-Zeka-Kur-Windows.bat`** dosyasına çift tıkla (macOS: `Yerel-Yapay-Zeka-Kur-Mac.command`, Linux: `yerel-yapay-zeka-kur.sh`).
+   NVIDIA ekran kartı varsa onu kullanan PyTorch kurulur, sonra modeller indirilir: toplam **15-20 GB**, internet hızına göre uzun sürebilir.
+   Pencerede **"Hazır."** yazınca kapat.
+3. Uygulamayı kapatıp simgeden yeniden aç. Artık yapay zekâ bilgisayarında çalışır.
+
+- **Hız:** NVIDIA ekran kartında bir görsel birkaç saniye sürer; ilk istekte model yüklendiği için bir dakika kadar bekleyebilirsin. Ekran kartı yoksa işlemcide çalışır ve her görsel birkaç dakika sürebilir.
+- **Kalite:** yerel modeller (SDXL-Turbo, InstructPix2Pix) ChatGPT kadar iyi değildir; özellikle resim içindeki yazıları bozuk çizer. Meme yazısı için **Aa**'yı kullan.
+- **Lisans:** modeller kişisel kullanım için uygundur; ticari kullanımda Hugging Face'teki model sayfasındaki lisansa bak.
+- **OpenAI'ye geri dönmek için:** `backend/.env` içinde `AI_PROVIDER=openai` yaz.
+- Modeller ev klasöründeki Hugging Face önbelleğinde (`.cache/huggingface`) durur; uygulamanın yeni bir sürümü onları yeniden indirmez.
+
 **Tarayıcıyı elle seçmek için:** `backend/.env` dosyasına `APP_BROWSER=opera` (Opera GX),
 `APP_BROWSER=auto` (Chrome/Edge uygulama penceresi) ya da `APP_BROWSER=default` (varsayılan tarayıcı) yaz,
 kaydet, uygulamayı yeniden aç. Opera GX bulunamazsa yerini `OPERA_PATH=` satırına yaz
