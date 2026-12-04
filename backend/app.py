@@ -27,6 +27,9 @@ import io
 import os
 import subprocess
 import sys
+import time
+import traceback
+from urllib.parse import urlparse
 from typing import Any, Callable
 
 from dotenv import dotenv_values, load_dotenv
@@ -69,6 +72,7 @@ app.state.local = local_ai
 app.state.env_path = os.path.join(HERE, ".env")
 # How the setup is started; tests replace it.
 app.state.popen = subprocess.Popen
+app.state.startfile = getattr(os, "startfile", None)
 app.state.setup = None
 if os.environ.get("AI_PROVIDER", "").strip().lower() == "local":
     local_ai.prepare()
@@ -219,11 +223,19 @@ def console_python() -> str:
 
 def check_own_origin(request: Request) -> None:
     """Only the app's own pages may start the setup, not another website open in the browser."""
-    origin = request.headers.get("origin", "")
-    port = request.url.port
-    own = {f"http://localhost:{port}", f"http://127.0.0.1:{port}", *ORIGINS}
-    if origin not in own:
-        raise HTTPException(403, "setup can only be started from the app's own page")
+    origin = request.headers.get("origin")
+    if origin is None:
+        return  # not a browser page (browsers always send Origin with a POST from a page)
+    if origin in ORIGINS or urlparse(origin).netloc == request.headers.get("host", ""):
+        return
+    raise HTTPException(403, "setup can only be started from the app's own page")
+
+
+class _Opened:
+    """A setup opened through Windows like a double-click: no process to watch."""
+
+    def poll(self) -> None:
+        return None
 
 
 def setup_status() -> dict[str, Any]:
@@ -234,18 +246,45 @@ def setup_status() -> dict[str, Any]:
     return {"running": code is None, "returncode": code}
 
 
+def note(line: str) -> None:
+    try:
+        with open(os.path.join(HERE, "launch.log"), "a", encoding="utf-8") as f:
+            f.write(time.strftime("%Y-%m-%d %H:%M:%S ") + line + "\n")
+    except OSError:
+        pass
+
+
+def open_setup() -> Any:
+    """Starts the setup in a window the user can watch."""
+    if os.name == "nt":
+        # The app runs without a console (pythonw), and a child started from it with
+        # CREATE_NEW_CONSOLE can fail on its missing handles. Opening the .bat as a
+        # double-click would is the reliable way.
+        bat = os.path.join(ROOT, "Yerel-Yapay-Zeka-Kur-Windows.bat")
+        if os.path.isfile(bat) and app.state.startfile is not None:
+            app.state.startfile(bat)
+            return _Opened()
+        cmd = [console_python(), os.path.join(HERE, "setup_local_ai.py"), "--pause"]
+        return app.state.popen(
+            cmd, cwd=HERE, creationflags=getattr(subprocess, "CREATE_NEW_CONSOLE", 0),
+            stdin=subprocess.DEVNULL if sys.stdin is None else None,
+        )
+    cmd = [console_python(), os.path.join(HERE, "setup_local_ai.py"), "--pause"]
+    log = open(os.path.join(HERE, "setup-local.log"), "ab")
+    return app.state.popen(cmd, cwd=HERE, stdin=subprocess.DEVNULL, stdout=log, stderr=subprocess.STDOUT)
+
+
 @app.post("/api/local-setup")
 def start_local_setup(request: Request) -> dict[str, Any]:
     check_own_origin(request)
     if setup_status()["running"]:
         return setup_status()
-    cmd = [console_python(), os.path.join(HERE, "setup_local_ai.py"), "--pause"]
-    if os.name == "nt":
-        proc = app.state.popen(cmd, cwd=HERE, creationflags=getattr(subprocess, "CREATE_NEW_CONSOLE", 0))
-    else:
-        log = open(os.path.join(HERE, "setup-local.log"), "ab")
-        proc = app.state.popen(cmd, cwd=HERE, stdin=subprocess.DEVNULL, stdout=log, stderr=subprocess.STDOUT)
-    app.state.setup = proc
+    try:
+        app.state.setup = open_setup()
+    except Exception as e:
+        note("local setup could not start\n" + traceback.format_exc())
+        raise HTTPException(500, f"setup could not start: {type(e).__name__}: {e}") from e
+    note("local setup started")
     return setup_status()
 
 

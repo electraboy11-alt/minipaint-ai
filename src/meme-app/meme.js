@@ -400,9 +400,11 @@ async function startLocalSetup(el, button, status) {
 		r = null;
 	}
 	if (!r || !r.ok) {
+		let why = r ? 'HTTP ' + r.status : 'sunucuya ulaşılamadı';
+		try { const j = r && await r.json(); if (j && j.detail) why = j.detail; } catch (e) { /* keep the status */ }
 		status.textContent = r && r.status === 404
 			? 'Bu sürümde kurulum düğmesi çalışmıyor: klasördeki Yerel-Yapay-Zeka-Kur dosyasını çalıştır.'
-			: 'Kurulum başlatılamadı. Klasördeki Yerel-Yapay-Zeka-Kur dosyasını çalıştırmayı dene.';
+			: 'Kurulum başlatılamadı (' + why + '). Klasördeki Yerel-Yapay-Zeka-Kur-Windows dosyasına çift tıklayarak kurabilirsin.';
 		button.disabled = false;
 		return;
 	}

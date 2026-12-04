@@ -184,7 +184,6 @@ def test_setup_starts_only_from_the_apps_own_page():
     backend.app.state.popen = lambda cmd, **kw: started.append(cmd) or Proc()
     try:
         assert client.post("/api/local-setup", headers={"origin": "https://evil.example"}).status_code == 403
-        assert client.post("/api/local-setup").status_code == 403
         assert not started
         own = TestClient(backend.app, base_url="http://localhost:8787")
         r = own.post("/api/local-setup", headers={"origin": "http://localhost:8787"})
@@ -195,3 +194,34 @@ def test_setup_starts_only_from_the_apps_own_page():
     finally:
         backend.app.state.popen = backend.subprocess.Popen
         backend.app.state.setup = None
+
+
+def test_setup_failure_is_reported_with_its_cause():
+    def broken(cmd, **kw):
+        raise OSError("[WinError 6] The handle is invalid")
+
+    backend.app.state.popen = broken
+    try:
+        own = TestClient(backend.app, base_url="http://localhost:8787")
+        r = own.post("/api/local-setup", headers={"origin": "http://localhost:8787"})
+        assert r.status_code == 500 and "handle is invalid" in r.json()["detail"]
+    finally:
+        backend.app.state.popen = backend.subprocess.Popen
+        backend.app.state.setup = None
+
+
+def test_on_windows_the_setup_opens_the_bat_like_a_double_click(monkeypatch):
+    opened = []
+
+    def no_popen(*a, **k):
+        raise AssertionError("a console child of the windowless app can fail")
+
+    monkeypatch.setattr(backend.app.state, "startfile", opened.append, raising=False)
+    monkeypatch.setattr(backend.app.state, "popen", no_popen, raising=False)
+    monkeypatch.setattr(backend.os, "name", "nt")
+    try:
+        own = TestClient(backend.app, base_url="http://127.0.0.1:8787")
+        assert own.post("/api/local-setup", headers={"origin": "http://127.0.0.1:8787"}).status_code == 200
+    finally:
+        backend.app.state.setup = None
+    assert opened and opened[0].endswith("Yerel-Yapay-Zeka-Kur-Windows.bat")
