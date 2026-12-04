@@ -8,6 +8,8 @@ Endpoints
 - GET  /api/health    the provider, whether it is ready (key set / packages installed), model
 - POST /api/generate  JSON {"prompt", "size"?}            -> {"image": base64 PNG}
 - POST /api/edit      form: image (PNG), mask (PNG)?, prompt, size? -> {"image": base64 PNG}
+- POST /api/local-setup  start setup_local_ai.py (in its own window on Windows)
+- GET  /api/local-setup  {"running", "returncode"} of that setup
 
 It also serves the pages (meme.html, the editor's index.html and the folders they load), so
 one process runs the whole app at http://localhost:8787/. Only those files are served; the
@@ -23,10 +25,12 @@ from __future__ import annotations
 import base64
 import io
 import os
+import subprocess
+import sys
 from typing import Any, Callable
 
-from dotenv import load_dotenv
-from fastapi import FastAPI, File, Form, HTTPException, UploadFile
+from dotenv import dotenv_values, load_dotenv
+from fastapi import FastAPI, File, Form, HTTPException, Request, UploadFile
 from fastapi.concurrency import run_in_threadpool
 from fastapi.middleware.cors import CORSMiddleware
 from fastapi.responses import FileResponse, RedirectResponse
@@ -36,7 +40,8 @@ from pydantic import BaseModel, Field
 
 import local_ai
 
-load_dotenv(os.path.join(os.path.dirname(__file__), ".env"))
+HERE = os.path.dirname(os.path.abspath(__file__))
+load_dotenv(os.path.join(HERE, ".env"))
 
 MODEL = os.environ.get("OPENAI_IMAGE_MODEL", "chatgpt-image-latest")
 MAX_UPLOAD_BYTES = 25 * 1024 * 1024
@@ -61,12 +66,22 @@ app.add_middleware(CORSMiddleware, allow_origins=ORIGINS, allow_methods=["GET", 
 app.state.client_factory: Callable[[], Any] = default_client
 # The on-this-computer models; tests replace it as well.
 app.state.local = local_ai
+app.state.env_path = os.path.join(HERE, ".env")
+# How the setup is started; tests replace it.
+app.state.popen = subprocess.Popen
+app.state.setup = None
 if os.environ.get("AI_PROVIDER", "").strip().lower() == "local":
     local_ai.prepare()
 
 
 def provider() -> str:
-    return "local" if os.environ.get("AI_PROVIDER", "").strip().lower() == "local" else "openai"
+    """openai or local. backend/.env is read again each time, so a running app follows a
+    setup that switched it."""
+    value = os.environ.get("AI_PROVIDER", "")
+    path = app.state.env_path
+    if path and os.path.isfile(path):
+        value = dotenv_values(path).get("AI_PROVIDER") or value
+    return "local" if (value or "").strip().lower() == "local" else "openai"
 
 
 def local_engine() -> Any:
@@ -190,6 +205,53 @@ async def edit(
     kwargs["image"] = ("image.png", image_bytes, "image/png")
     client = app.state.client_factory()
     return first_image(call(lambda: client.images.edit(**kwargs)))
+
+
+def console_python() -> str:
+    """python.exe next to pythonw.exe: the app runs windowless, the setup needs a console."""
+    exe = sys.executable
+    if os.path.basename(exe).lower() == "pythonw.exe":
+        candidate = os.path.join(os.path.dirname(exe), "python.exe")
+        if os.path.isfile(candidate):
+            return candidate
+    return exe
+
+
+def check_own_origin(request: Request) -> None:
+    """Only the app's own pages may start the setup, not another website open in the browser."""
+    origin = request.headers.get("origin", "")
+    port = request.url.port
+    own = {f"http://localhost:{port}", f"http://127.0.0.1:{port}", *ORIGINS}
+    if origin not in own:
+        raise HTTPException(403, "setup can only be started from the app's own page")
+
+
+def setup_status() -> dict[str, Any]:
+    proc = app.state.setup
+    if proc is None:
+        return {"running": False, "returncode": None}
+    code = proc.poll()
+    return {"running": code is None, "returncode": code}
+
+
+@app.post("/api/local-setup")
+def start_local_setup(request: Request) -> dict[str, Any]:
+    check_own_origin(request)
+    if setup_status()["running"]:
+        return setup_status()
+    cmd = [console_python(), os.path.join(HERE, "setup_local_ai.py"), "--pause"]
+    if os.name == "nt":
+        proc = app.state.popen(cmd, cwd=HERE, creationflags=getattr(subprocess, "CREATE_NEW_CONSOLE", 0))
+    else:
+        log = open(os.path.join(HERE, "setup-local.log"), "ab")
+        proc = app.state.popen(cmd, cwd=HERE, stdin=subprocess.DEVNULL, stdout=log, stderr=subprocess.STDOUT)
+    app.state.setup = proc
+    return setup_status()
+
+
+@app.get("/api/local-setup")
+def local_setup_status() -> dict[str, Any]:
+    return setup_status()
 
 
 # --- The pages -------------------------------------------------------------------------------

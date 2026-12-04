@@ -41,6 +41,8 @@ def fake():
 
 
 client = TestClient(backend.app)
+# A developer's own backend/.env must not change the tests.
+backend.app.state.env_path = None
 
 
 def test_generate_returns_the_image(fake):
@@ -157,3 +159,39 @@ def test_local_model_failure_becomes_502(local):
     local.generate = boom
     r = client.post("/api/generate", json={"prompt": "a cat"})
     assert r.status_code == 502 and "belleği" in r.json()["detail"]
+
+
+def test_provider_follows_env_file_while_running(tmp_path, monkeypatch):
+    monkeypatch.delenv("AI_PROVIDER", raising=False)
+    env = tmp_path / ".env"
+    env.write_text("AI_PROVIDER=openai\n")
+    backend.app.state.env_path = str(env)
+    try:
+        assert client.get("/api/health").json()["provider"] == "openai"
+        env.write_text("AI_PROVIDER=local\n")
+        assert client.get("/api/health").json()["provider"] == "local"
+    finally:
+        backend.app.state.env_path = None
+
+
+def test_setup_starts_only_from_the_apps_own_page():
+    started = []
+
+    class Proc:
+        def poll(self):
+            return None
+
+    backend.app.state.popen = lambda cmd, **kw: started.append(cmd) or Proc()
+    try:
+        assert client.post("/api/local-setup", headers={"origin": "https://evil.example"}).status_code == 403
+        assert client.post("/api/local-setup").status_code == 403
+        assert not started
+        own = TestClient(backend.app, base_url="http://localhost:8787")
+        r = own.post("/api/local-setup", headers={"origin": "http://localhost:8787"})
+        assert r.status_code == 200 and r.json()["running"] and started[0][1].endswith("setup_local_ai.py")
+        # A second click while it runs does not start another one.
+        own.post("/api/local-setup", headers={"origin": "http://localhost:8787"})
+        assert len(started) == 1
+    finally:
+        backend.app.state.popen = backend.subprocess.Popen
+        backend.app.state.setup = None

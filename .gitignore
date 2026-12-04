@@ -24,3 +24,4 @@ __pycache__/
 backend/.app-profile/
 backend/.app-icon.*
 backend/launch.log
+backend/setup-local.log

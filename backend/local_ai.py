@@ -36,6 +36,7 @@ _device: str | None = None
 
 def available() -> bool:
     """Whether the packages are installed (without importing them: torch takes seconds)."""
+    importlib.invalidate_caches()  # setup may have installed them while the app runs
     return all(importlib.util.find_spec(m) is not None for m in ("torch", "diffusers", "transformers", "accelerate"))
 
 

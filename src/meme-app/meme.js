@@ -366,8 +366,67 @@ const healthChecked = (async () => {
 	const el = addMessage('bot', () => {});
 	let text;
 	if (!j) text = 'Yapay zekâ sunucusuna ulaşılamadı (' + backendUrl() + '). Meme yazısı (Aa) yine çalışır.';
-	else if (localAI) text = 'Bilgisayarındaki yapay zekâ kurulu değil: uygulama klasöründeki Yerel-Yapay-Zeka-Kur dosyasını çalıştır, sonra uygulamayı yeniden başlat. Meme yazısı (Aa) kurulumsuz da çalışır.';
-	else text = 'Yapay zekâ için anahtar ayarlı değil: backend/.env dosyasına OPENAI_API_KEY=... yaz ve uygulamayı yeniden başlat. Ya da yapay zekâyı bilgisayarında çalıştırmak için Yerel-Yapay-Zeka-Kur dosyasını çalıştır. Meme yazısı (Aa) yine çalışır.';
+	else if (localAI) text = 'Bilgisayarındaki yapay zekâ henüz kurulu değil. Aşağıdaki düğmeyle kurabilirsin. Meme yazısı (Aa) kurulumsuz da çalışır.';
+	else text = 'Yapay zekâ henüz hazır değil. Bilgisayarında çalıştırmak için aşağıdaki düğmeye bas (anahtar ve ücret gerekmez). Ya da OpenAI kullanmak için backend/.env dosyasına OPENAI_API_KEY=... yaz. Meme yazısı (Aa) yine çalışır.';
 	showError(el, text);
+	if (j) setupButton(el);
 	empty.hidden = false;
 })();
+
+/** A button that installs the AI on this computer (backend /api/local-setup) and reports when it is ready. */
+function setupButton(el) {
+	const actions = document.createElement('div');
+	actions.className = 'actions';
+	const button = document.createElement('button');
+	button.type = 'button';
+	button.textContent = 'Yapay zekâyı bilgisayarıma kur';
+	const status = document.createElement('p');
+	status.className = 'note';
+	status.setAttribute('role', 'status');
+	button.addEventListener('click', () => startLocalSetup(el, button, status));
+	actions.appendChild(button);
+	el.appendChild(actions);
+	el.appendChild(status);
+	scrollDown();
+}
+
+async function startLocalSetup(el, button, status) {
+	if (!window.confirm('Yapay zekâ bu bilgisayara kurulacak: yaklaşık 15-20 GB indirilir, internet hızına göre uzun sürebilir. Başlatılsın mı?')) return;
+	button.disabled = true;
+	let r = null;
+	try {
+		r = await fetch(backendUrl() + '/api/local-setup', { method: 'POST' });
+	} catch (e) {
+		r = null;
+	}
+	if (!r || !r.ok) {
+		status.textContent = r && r.status === 404
+			? 'Bu sürümde kurulum düğmesi çalışmıyor: klasördeki Yerel-Yapay-Zeka-Kur dosyasını çalıştır.'
+			: 'Kurulum başlatılamadı. Klasördeki Yerel-Yapay-Zeka-Kur dosyasını çalıştırmayı dene.';
+		button.disabled = false;
+		return;
+	}
+	status.textContent = 'Kurulum başladı. Açılan siyah pencerede ilerlemeyi görebilirsin; o pencereyi kapatma. Bitince burada haber vereceğim.';
+	scrollDown();
+	const tick = async () => {
+		let health = null;
+		let setup = null;
+		try { health = await (await fetch(backendUrl() + '/api/health')).json(); } catch (e) { health = null; }
+		if (health && health.provider === 'local' && health.ready) {
+			localAI = true;
+			el.className = 'msg bot';
+			el.textContent = 'Hazır! Yapay zekâ artık bilgisayarında çalışıyor. Ne istediğini yaz.';
+			prompt.focus();
+			scrollDown();
+			return;
+		}
+		try { setup = await (await fetch(backendUrl() + '/api/local-setup')).json(); } catch (e) { setup = null; }
+		if (setup && !setup.running && setup.returncode !== null && setup.returncode !== 0) {
+			status.textContent = 'Kurulum tamamlanamadı. Siyah penceredeki son satırların fotoğrafını gönder; düğmeyle yeniden de deneyebilirsin.';
+			button.disabled = false;
+			return;
+		}
+		setTimeout(tick, 5000);
+	};
+	setTimeout(tick, 5000);
+}

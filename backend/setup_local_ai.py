@@ -2,6 +2,7 @@
 
     python setup_local_ai.py            install packages, download the models, switch to local
     python setup_local_ai.py --off      switch back to OpenAI (packages and models are kept)
+    python setup_local_ai.py --pause    wait for Enter at the end (when the app opens a window)
 
 It installs PyTorch (the build for an NVIDIA graphics card when there is one), diffusers and
 the other packages in requirements-local.txt into this Python, downloads the models once
@@ -138,11 +139,18 @@ def main() -> int:
 
     set_env("AI_PROVIDER", "local")
     say(f"\nHazır. Yapay zekâ bu bilgisayarda, {where} çalışacak ({', '.join(names)}).")
-    say("Uygulamayı kapatıp masaüstündeki simgeden yeniden aç. OpenAI anahtarı gerekmez.")
+    say("Uygulama sayfası kendiliğinden yerel yapay zekâya geçer. OpenAI anahtarı gerekmez.")
     if state != "cuda" and SYSTEM != "Darwin":
         say("Not: ekran kartı kullanılamıyor; her görsel birkaç dakika sürebilir.")
     return 0
 
 
 if __name__ == "__main__":
-    sys.exit(main())
+    code = main()
+    if "--pause" in sys.argv:
+        # Started from the app in its own window: leave the result readable.
+        try:
+            input("\nPencereyi kapatmak için Enter'a bas.")
+        except EOFError:
+            pass
+    sys.exit(code)
