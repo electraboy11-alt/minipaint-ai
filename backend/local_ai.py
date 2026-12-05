@@ -18,6 +18,9 @@ precision (fp32), and that choice is kept in backend/.local-ai.json. On a card w
 than 12 GB, fp32 uses sd-turbo (smaller; downloaded once) instead of sdxl-turbo. A picture
 that is still black is reported as an error, never returned as a result.
 
+Only one model is held in memory at a time (generation and masked edits share one): in
+fp32 each takes several GB, and two at once can fill an 8 GB computer until it freezes.
+
 The packages (torch, diffusers, ...) are optional: without them `available()` is False and
 the backend reports that instead of failing at import.
 """
@@ -151,6 +154,9 @@ def _load(kind: str, model: str, loader: Any) -> Any:
     key = f"{kind}:{model}"
     if key in _pipes:
         return _pipes[key]
+    # One model in memory: drop the other one before loading this.
+    if _pipes:
+        unload()
     import torch
 
     dev = device()
@@ -176,7 +182,7 @@ def _load(kind: str, model: str, loader: Any) -> Any:
     pipe.set_progress_bar_config(disable=True)
     _pipes[key] = pipe
     name, mem = gpu()
-    _note(f"loaded {model} on {dev} {name} ({mem:.1f} GB) in {'fp32' if fp32 else 'fp16'}")
+    _note(f"loaded {model} on {dev} {name} ({mem:.1f} GB) in {'fp32' if fp32 else 'fp16'}, RAM {total_ram_gb():.1f} GB")
     return pipe
 
 
@@ -203,6 +209,8 @@ def _text2img() -> Any:
 def _inpaint() -> Any:
     key = f"inpaint:{gen_model()}"
     if key not in _pipes:
+        if any(not k.startswith("text2img:") for k in _pipes):
+            unload()
         from diffusers import AutoPipelineForInpainting
 
         # Same weights as generation: nothing more to download or hold in memory.
@@ -331,15 +339,40 @@ def edit(prompt: str, image: Image.Image, mask: Image.Image | None) -> bytes:
 
 
 def warm_up() -> list[str]:
-    """Downloads and loads every model once (for setup_local_ai.py); returns their names."""
+    """Downloads and loads every model once (for setup_local_ai.py); returns their names.
+    One at a time, so the setup needs no more memory than the app."""
     names = []
     with _lock:
         _text2img()
         names.append(gen_model())
+        unload()
         _instruct()
         names.append(edit_model())
-    unload()
+        unload()
     return names
+
+
+def total_ram_gb() -> float:
+    """The computer's memory in GB, or 0 when it cannot be read."""
+    try:
+        if os.name == "nt":
+            import ctypes
+
+            class Status(ctypes.Structure):
+                _fields_ = [("dwLength", ctypes.c_ulong), ("dwMemoryLoad", ctypes.c_ulong),
+                            ("ullTotalPhys", ctypes.c_ulonglong), ("ullAvailPhys", ctypes.c_ulonglong),
+                            ("ullTotalPageFile", ctypes.c_ulonglong), ("ullAvailPageFile", ctypes.c_ulonglong),
+                            ("ullTotalVirtual", ctypes.c_ulonglong), ("ullAvailVirtual", ctypes.c_ulonglong),
+                            ("ullAvailExtendedVirtual", ctypes.c_ulonglong)]
+
+            status = Status()
+            status.dwLength = ctypes.sizeof(Status)
+            if ctypes.windll.kernel32.GlobalMemoryStatusEx(ctypes.byref(status)):
+                return status.ullTotalPhys / 1024**3
+            return 0.0
+        return os.sysconf("SC_PAGE_SIZE") * os.sysconf("SC_PHYS_PAGES") / 1024**3
+    except (AttributeError, OSError, ValueError):
+        return 0.0
 
 
 def unload() -> None:

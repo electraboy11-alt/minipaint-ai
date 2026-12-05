@@ -51,3 +51,31 @@ def test_dark_but_real_pictures_are_not_black():
     img = picture(0)
     img.putpixel((3, 3), (40, 30, 20))
     assert not local_ai.is_black(img)
+
+
+def test_only_one_model_is_kept_in_memory(card, monkeypatch):
+    card("NVIDIA GeForce GTX 1650", 4.0)
+    loaded = []
+
+    class Loader:
+        @staticmethod
+        def from_pretrained(model, **kw):
+            class Pipe:
+                def set_progress_bar_config(self, **_):
+                    pass
+
+            loaded.append(model)
+            return Pipe()
+
+    monkeypatch.setattr(local_ai, "_place", lambda *a: None)
+    monkeypatch.setattr(local_ai, "unload", local_ai._pipes.clear)
+    monkeypatch.setitem(__import__("sys").modules, "torch", __import__("types").SimpleNamespace(float32="f32", float16="f16"))
+    local_ai._pipes.clear()
+    local_ai._load("text2img", "gen", Loader)
+    local_ai._load("instruct", "edit", Loader)
+    assert list(local_ai._pipes) == ["instruct:edit"] and loaded == ["gen", "edit"]
+    local_ai._pipes.clear()
+
+
+def test_total_ram_is_read():
+    assert local_ai.total_ram_gb() > 0

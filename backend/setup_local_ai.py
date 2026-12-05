@@ -113,6 +113,18 @@ def main() -> int:
     if free_gb < 20:
         say("UYARI: diskte 20 GB'tan az boş yer var; kurulum yarıda kalabilir.")
 
+    sys.path.insert(0, HERE)
+    try:
+        from local_ai import total_ram_gb
+
+        ram = total_ram_gb()
+    except Exception:
+        ram = 0.0
+    if ram:
+        say(f"Bellek (RAM): {ram:.0f} GB.")
+        if ram < 12:
+            say("UYARI: 12 GB'tan az bellek var. Kurulum sırasında diğer programları (oyun, Chrome/Opera sekmeleri) kapat.")
+
     nvidia = has_nvidia() if SYSTEM != "Darwin" else False
     say("NVIDIA ekran kartı bulundu." if nvidia else "NVIDIA ekran kartı bulunamadı.")
     state = install_torch(nvidia)
