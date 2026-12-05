@@ -298,6 +298,48 @@ def start_server():
     return server, thread
 
 
+def update_packages() -> None:
+    """Installs what requirements.txt gained since the last install. The desktop icon starts
+    the app without the .bat that does this, so an update would otherwise miss new packages."""
+    venv = os.path.join(HERE, ".venv")
+    wanted = os.path.join(HERE, "requirements.txt")
+    marker = os.path.join(venv, "installed.txt")
+    if not os.path.isdir(venv) or not os.path.isfile(wanted):
+        return
+    try:
+        with open(wanted, "rb") as f:
+            want = f.read()
+        with open(marker, "rb") as f:
+            if f.read() == want:
+                return
+    except OSError:
+        pass  # no marker yet: install
+    exe = sys.executable
+    console = os.path.join(os.path.dirname(exe), "python.exe")
+    if os.path.basename(exe).lower() == "pythonw.exe" and os.path.isfile(console):
+        exe = console
+    log("installing packages from requirements.txt")
+    flags = getattr(subprocess, "CREATE_NO_WINDOW", 0) if os.name == "nt" else 0
+    try:
+        with open(LOG, "a", encoding="utf-8") as out:
+            code = subprocess.call(
+                [exe, "-m", "pip", "install", "--disable-pip-version-check", "-q", "-r", wanted],
+                stdout=out, stderr=subprocess.STDOUT, stdin=subprocess.DEVNULL, creationflags=flags, timeout=900,
+            )
+    except (OSError, subprocess.SubprocessError) as e:
+        log(f"package install failed: {e}")
+        return
+    if code != 0:
+        log(f"package install failed, exit code {code}")
+        return
+    try:
+        with open(marker, "wb") as f:
+            f.write(want)
+    except OSError:
+        pass
+    log("packages installed")
+
+
 def load_settings() -> None:
     try:
         from dotenv import load_dotenv
@@ -320,6 +362,7 @@ def run(app_mode: bool) -> None:
         if not (app_mode and open_app_window()):
             open_page()
         return
+    update_packages()
     server, thread = start_server()
     if not wait_for_server():
         raise RuntimeError(f"Sunucu {PORT} portunda açılamadı. Başka bir program bu portu kullanıyor olabilir.")

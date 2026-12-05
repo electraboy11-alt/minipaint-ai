@@ -293,3 +293,19 @@ def test_progress_lines_from_the_worker_are_shown_and_do_not_end_the_request(tmp
     assert done["r"].status_code == 200 and done["r"].json()["image"]
     assert not client.get("/api/progress").json()["busy"]
     local_client._proc = None
+
+
+def test_packages_added_by_an_update_are_installed_once_on_start(tmp_path, monkeypatch):
+    """The desktop icon skips the .bat that installs packages; the app must catch up itself."""
+    import launch
+
+    (tmp_path / ".venv").mkdir()
+    (tmp_path / "requirements.txt").write_text("pillow\nopencv-python-headless\n")
+    (tmp_path / ".venv" / "installed.txt").write_text("pillow\n")
+    calls = []
+    monkeypatch.setattr(launch, "HERE", str(tmp_path))
+    monkeypatch.setattr(launch, "LOG", str(tmp_path / "launch.log"))
+    monkeypatch.setattr(launch.subprocess, "call", lambda cmd, **kw: calls.append(cmd) or 0)
+    launch.update_packages()
+    launch.update_packages()
+    assert len(calls) == 1 and calls[0][-2:] == ["-r", str(tmp_path / "requirements.txt")]

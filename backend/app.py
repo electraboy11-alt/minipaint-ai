@@ -247,7 +247,7 @@ async def find_faces(image: UploadFile = File(...)) -> dict[str, Any]:
     """Faces in the picture (boxes in its pixels, biggest first), found on this computer."""
     _, _, img = await read_png(image, "image")
     if not faces.available():
-        raise HTTPException(503, "yüz bulucu kurulu değil: uygulamayı kapatıp masaüstündeki simgeden yeniden aç (eksik paket kurulur)")
+        raise HTTPException(503, "yüz bulucu kurulu değil: uygulamayı kapatıp yeniden aç, eksik paket açılışta kurulur (olmazsa klasördeki Meme-Atolyesi-Windows dosyasına çift tıkla)")
     return {"faces": await run_in_threadpool(faces.find, img)}
 
 
