@@ -12,6 +12,12 @@ home folder; after that no internet connection is needed.
 - edit with a mask (alpha 0 = area to change): inpainting with the generation model's
   weights, so it needs no extra download.
 
+Half precision (fp16) halves memory, but some cards (the GTX 16 series above all) compute
+it wrongly and every picture comes out black. A black result is therefore retried in full
+precision (fp32), and that choice is kept in backend/.local-ai.json. On a card with less
+than 12 GB, fp32 uses sd-turbo (smaller; downloaded once) instead of sdxl-turbo. A picture
+that is still black is reported as an error, never returned as a result.
+
 The packages (torch, diffusers, ...) are optional: without them `available()` is False and
 the backend reports that instead of failing at import.
 """
@@ -21,12 +27,16 @@ from __future__ import annotations
 import gc
 import importlib.util
 import io
+import json
 import os
 import threading
+import time
 from typing import Any
 
 from PIL import Image
 
+HERE = os.path.dirname(os.path.abspath(__file__))
+STATE = os.path.join(HERE, ".local-ai.json")
 _lock = threading.Lock()
 _pipes: dict[str, Any] = {}
 
@@ -60,9 +70,59 @@ def prepare() -> None:
         threading.Thread(target=device, daemon=True).start()
 
 
+def _note(line: str) -> None:
+    try:
+        with open(os.path.join(HERE, "launch.log"), "a", encoding="utf-8") as f:
+            f.write(time.strftime("%Y-%m-%d %H:%M:%S ") + "local AI: " + line + "\n")
+    except OSError:
+        pass
+
+
+def _state() -> dict[str, Any]:
+    try:
+        with open(STATE, encoding="utf-8") as f:
+            data = json.load(f)
+        return data if isinstance(data, dict) else {}
+    except (OSError, ValueError):
+        return {}
+
+
+def gpu() -> tuple[str, float]:
+    """The graphics card's name and memory in GB, or ('', 0) without CUDA."""
+    if device() != "cuda":
+        return "", 0.0
+    import torch
+
+    props = torch.cuda.get_device_properties(0)
+    return props.name, props.total_memory / 1024**3
+
+
+def full_precision() -> bool:
+    """fp32 instead of fp16: on the processor, after a black picture, or on a GTX 16 card."""
+    if device() == "cpu" or _state().get("fp32"):
+        return True
+    name = gpu()[0].upper()
+    return "GTX 16" in name
+
+
+def remember_full_precision(reason: str) -> None:
+    data = _state()
+    data.update(fp32=True, reason=reason, gpu=gpu()[0])
+    try:
+        with open(STATE, "w", encoding="utf-8") as f:
+            json.dump(data, f)
+    except OSError:
+        pass
+    _note(f"switching to full precision (fp32): {reason}")
+
+
 def gen_model() -> str:
-    default = "stabilityai/sd-turbo" if device() == "cpu" else "stabilityai/sdxl-turbo"
-    return os.environ.get("LOCAL_GEN_MODEL", "").strip() or default
+    override = os.environ.get("LOCAL_GEN_MODEL", "").strip()
+    if override:
+        return override
+    if device() == "cpu" or (full_precision() and gpu()[1] < 12):
+        return "stabilityai/sd-turbo"
+    return "stabilityai/sdxl-turbo"
 
 
 def edit_model() -> str:
@@ -75,7 +135,11 @@ def describe() -> dict[str, Any]:
         return {"ready": False, "device": None, "model": None}
     # Until prepare() has finished, the device (and so the default model) is not known yet.
     model = os.environ.get("LOCAL_GEN_MODEL", "").strip() or (gen_model() if _device else None)
-    return {"ready": True, "device": _device, "model": model}
+    info: dict[str, Any] = {"ready": True, "device": _device, "model": model}
+    if _device == "cuda":
+        name, mem = gpu()
+        info.update(gpu=name, gpu_memory_gb=round(mem, 1), precision="fp32" if full_precision() else "fp16")
+    return info
 
 
 def _is_turbo(model: str) -> bool:
@@ -90,13 +154,15 @@ def _load(kind: str, model: str, loader: Any) -> Any:
     import torch
 
     dev = device()
-    dtype = torch.float16 if dev in ("cuda", "mps") else torch.float32
+    fp32 = full_precision()
+    dtype = torch.float32 if fp32 else torch.float16
     pipe = None
     errors: list[str] = []
-    # The cache first, so no internet is needed once the model is here; fp16 files are half
-    # the download, but not every model has them.
+    # The cache first, so no internet is needed once the model is here. The fp16 files are
+    # half the download and also serve fp32 (they are widened on loading), but not every
+    # model has them.
     for local_only in (True, False):
-        for variant in (("fp16", None) if dtype == torch.float16 else (None,)):
+        for variant in (("fp16", None) if dev in ("cuda", "mps") else (None,)):
             try:
                 pipe = loader.from_pretrained(model, dtype=dtype, variant=variant, local_files_only=local_only)
                 break
@@ -106,18 +172,23 @@ def _load(kind: str, model: str, loader: Any) -> Any:
             break
     if pipe is None:
         raise RuntimeError(f"model {model} could not be loaded: {errors[-1] if errors else 'unknown error'}")
-    _place(pipe, dev)
+    _place(pipe, dev, fp32)
     pipe.set_progress_bar_config(disable=True)
     _pipes[key] = pipe
+    name, mem = gpu()
+    _note(f"loaded {model} on {dev} {name} ({mem:.1f} GB) in {'fp32' if fp32 else 'fp16'}")
     return pipe
 
 
-def _place(pipe: Any, dev: str) -> None:
+def _place(pipe: Any, dev: str, fp32: bool) -> None:
     if dev == "cuda":
-        import torch
-
-        # Laptop cards often have 4-8 GB: keep only the running part of the model on the card.
-        if torch.cuda.get_device_properties(0).total_memory < 12 * 1024**3:
+        mem = gpu()[1]
+        if fp32 and mem < 6:
+            # A small card in fp32: stream the model through the card piece by piece.
+            pipe.enable_sequential_cpu_offload()
+            return
+        if mem < 12:
+            # Laptop cards often have 4-8 GB: keep only the running part of the model on the card.
             pipe.enable_model_cpu_offload()
             return
     pipe.to(dev)
@@ -182,19 +253,43 @@ def _png(img: Image.Image) -> bytes:
     return buf.getvalue()
 
 
+def is_black(img: Image.Image) -> bool:
+    """A picture with nothing in it: what broken half-precision maths (NaN) decodes to."""
+    return max(hi for _, hi in img.convert("RGB").getextrema()) <= 4
+
+
+def _checked(make: Any) -> Image.Image:
+    """Runs make() (which fetches its pipeline itself) and handles a black result: once more
+    in full precision, then an error."""
+    out = make()
+    if is_black(out) and device() == "cuda" and not full_precision():
+        remember_full_precision("a black picture in fp16")
+        unload()
+        out = make()
+    if is_black(out):
+        _note("black picture also in full precision")
+        raise RuntimeError(
+            "model boş (siyah) bir resim üretti; isteği biraz değiştirip yeniden dene "
+            "(the model returned an empty black picture)"
+        )
+    return out
+
+
 def generate(prompt: str, api_size: str) -> bytes:
-    with _lock:
+    def make() -> Image.Image:
         pipe = _text2img()
-        w, h = size_for(api_size if api_size != "auto" else "1024x1024", 512 if _is_turbo(gen_model()) else 768)
         turbo = _is_turbo(gen_model())
-        out = pipe(
+        w, h = size_for(api_size if api_size != "auto" else "1024x1024", 512 if turbo else 768)
+        return pipe(
             prompt=prompt,
             width=w,
             height=h,
             num_inference_steps=_steps(1, 25),
             guidance_scale=0.0 if turbo else 7.0,
         ).images[0]
-        return _png(out)
+
+    with _lock:
+        return _png(_checked(make))
 
 
 def edit(prompt: str, image: Image.Image, mask: Image.Image | None) -> bytes:
@@ -203,33 +298,36 @@ def edit(prompt: str, image: Image.Image, mask: Image.Image | None) -> bytes:
     rgb = image.convert("RGB")
     # The processor is many times slower than a graphics card: work on a smaller picture there.
     w, h = work_size(*original_size, long_side=512 if device() == "cpu" else 768)
-    with _lock:
+    source = rgb.resize((w, h), Image.LANCZOS)
+
+    def make() -> Image.Image:
         if mask is None:
             pipe = _instruct()
-            out = pipe(
+            return pipe(
                 prompt=prompt,
-                image=rgb.resize((w, h), Image.LANCZOS),
+                image=source,
                 num_inference_steps=int(os.environ.get("LOCAL_EDIT_STEPS", "20") or 20),
                 image_guidance_scale=1.5,
                 guidance_scale=7.5,
             ).images[0]
-        else:
-            # diffusers repaints white mask pixels; ours marks them with alpha 0.
-            alpha = mask.convert("RGBA").getchannel("A")
-            repaint = alpha.point(lambda a: 255 if a == 0 else 0).resize((w, h), Image.NEAREST)
-            pipe = _inpaint()
-            turbo = _is_turbo(gen_model())
-            out = pipe(
-                prompt=prompt,
-                image=rgb.resize((w, h), Image.LANCZOS),
-                mask_image=repaint,
-                width=w,
-                height=h,
-                strength=0.9 if turbo else 0.99,
-                num_inference_steps=_steps(4, 30),
-                guidance_scale=0.0 if turbo else 7.0,
-            ).images[0]
-        return _png(out.resize(original_size, Image.LANCZOS))
+        # diffusers repaints white mask pixels; ours marks them with alpha 0.
+        alpha = mask.convert("RGBA").getchannel("A")
+        repaint = alpha.point(lambda a: 255 if a == 0 else 0).resize((w, h), Image.NEAREST)
+        pipe = _inpaint()
+        turbo = _is_turbo(gen_model())
+        return pipe(
+            prompt=prompt,
+            image=source,
+            mask_image=repaint,
+            width=w,
+            height=h,
+            strength=0.9 if turbo else 0.99,
+            num_inference_steps=_steps(4, 30),
+            guidance_scale=0.0 if turbo else 7.0,
+        ).images[0]
+
+    with _lock:
+        return _png(_checked(make).resize(original_size, Image.LANCZOS))
 
 
 def warm_up() -> list[str]:
