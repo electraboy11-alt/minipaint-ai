@@ -132,7 +132,7 @@ def local(monkeypatch, fake):
     engine = FakeLocal()
     backend.app.state.local = engine
     yield engine
-    backend.app.state.local = backend.local_ai
+    backend.app.state.local = backend.local_client
 
 
 def test_local_provider_does_not_call_openai(local, fake):
@@ -225,3 +225,20 @@ def test_on_windows_the_setup_opens_the_bat_like_a_double_click(monkeypatch):
     finally:
         backend.app.state.setup = None
     assert opened and opened[0].endswith("Yerel-Yapay-Zeka-Kur-Windows.bat")
+
+
+def test_a_crashing_worker_is_reported_and_the_app_stays_up(tmp_path, monkeypatch):
+    """A native crash in the models (graphics driver, memory) must not take the app down."""
+    import local_client
+
+    crasher = tmp_path / "crash.py"
+    crasher.write_text("import faulthandler, sys\nsys.stdin.readline()\nfaulthandler._sigsegv()\n")
+    monkeypatch.setattr(local_client, "WORKER", [str(crasher)])
+    monkeypatch.setattr(local_client, "LOG", str(tmp_path / "worker.log"))
+    monkeypatch.setattr(local_client, "available", lambda: True)
+    monkeypatch.setenv("AI_PROVIDER", "local")
+    r = client.post("/api/generate", json={"prompt": "a cat"})
+    assert r.status_code == 502 and "çöktü" in r.json()["detail"]
+    assert client.get("/api/health").status_code == 200
+    # The next request starts a new worker instead of reusing the dead one.
+    assert client.post("/api/generate", json={"prompt": "a cat"}).status_code == 502

@@ -1,5 +1,6 @@
 """Small backend that makes and edits images for the editor, with the OpenAI Images API or,
-with AI_PROVIDER=local in backend/.env, with models running on this computer (local_ai.py).
+with AI_PROVIDER=local in backend/.env, with models running on this computer (local_ai.py,
+in a worker process of its own through local_client.py, so a crash there leaves the app up).
 
 The API key is read from the environment (backend/.env) and never leaves this process:
 the browser only sends images, masks and prompts here and gets PNG images back.
@@ -41,7 +42,7 @@ from fastapi.staticfiles import StaticFiles
 from PIL import Image, UnidentifiedImageError
 from pydantic import BaseModel, Field
 
-import local_ai
+import local_client
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 load_dotenv(os.path.join(HERE, ".env"))
@@ -68,14 +69,14 @@ app.add_middleware(CORSMiddleware, allow_origins=ORIGINS, allow_methods=["GET", 
 # Tests replace this to avoid real (paid) calls.
 app.state.client_factory: Callable[[], Any] = default_client
 # The on-this-computer models; tests replace it as well.
-app.state.local = local_ai
+app.state.local = local_client
 app.state.env_path = os.path.join(HERE, ".env")
 # How the setup is started; tests replace it.
 app.state.popen = subprocess.Popen
 app.state.startfile = getattr(os, "startfile", None)
 app.state.setup = None
 if os.environ.get("AI_PROVIDER", "").strip().lower() == "local":
-    local_ai.prepare()
+    local_client.prepare()
 
 
 def provider() -> str:

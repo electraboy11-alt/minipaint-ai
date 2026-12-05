@@ -1,0 +1,139 @@
+"""Runs the local image models in a separate process (local_worker.py) for the app.
+
+The same interface as local_ai (available, describe, generate, edit), so app.py can use
+either. When the worker dies, from a crash in the graphics driver or running out of
+memory, the request fails with its exit code and the end of its log, the app stays up,
+and the next request starts a new worker.
+"""
+
+from __future__ import annotations
+
+import base64
+import io
+import json
+import os
+import subprocess
+import sys
+import threading
+import time
+from typing import Any
+
+from PIL import Image
+
+import local_ai
+
+HERE = os.path.dirname(os.path.abspath(__file__))
+LOG = os.path.join(HERE, "local-ai-worker.log")
+# The worker program; tests replace it.
+WORKER = [os.path.join(HERE, "local_worker.py")]
+
+_lock = threading.Lock()
+_proc: subprocess.Popen | None = None
+_log_file: Any = None
+
+# Windows exit codes worth naming.
+KNOWN_EXITS = {
+    0xC0000005: "erişim hatası (genellikle ekran kartı sürücüsü)",
+    0xC0000409: "ani kapanma (genellikle ekran kartı sürücüsü ya da PyTorch)",
+    0xC0000017: "bellek yetmedi",
+    0xC000012D: "bellek yetmedi (sanal bellek)",
+}
+
+
+def available() -> bool:
+    return local_ai.available()
+
+
+def describe() -> dict[str, Any]:
+    info = local_ai.describe_without_torch()
+    info["worker"] = "running" if _proc is not None and _proc.poll() is None else "stopped"
+    return info
+
+
+def prepare() -> None:
+    """Nothing to do ahead: the worker starts with the first request."""
+
+
+def python() -> str:
+    """python.exe next to pythonw.exe: the worker needs real standard streams."""
+    exe = sys.executable
+    if os.path.basename(exe).lower() == "pythonw.exe":
+        candidate = os.path.join(os.path.dirname(exe), "python.exe")
+        if os.path.isfile(candidate):
+            return candidate
+    return exe
+
+
+def _start() -> subprocess.Popen:
+    global _log_file
+    if _log_file is None or _log_file.closed:
+        _log_file = open(LOG, "ab")
+    _log_file.write(time.strftime("\n%Y-%m-%d %H:%M:%S worker start\n").encode())
+    _log_file.flush()
+    flags = getattr(subprocess, "CREATE_NO_WINDOW", 0) if os.name == "nt" else 0
+    return subprocess.Popen(
+        [python(), *WORKER],
+        cwd=HERE,
+        stdin=subprocess.PIPE,
+        stdout=subprocess.PIPE,
+        stderr=_log_file,
+        creationflags=flags,
+    )
+
+
+def _tail(lines: int = 6) -> str:
+    try:
+        with open(LOG, "rb") as f:
+            f.seek(0, os.SEEK_END)
+            f.seek(max(0, f.tell() - 4000))
+            text = f.read().decode("utf-8", "replace")
+    except OSError:
+        return ""
+    useful = [l for l in text.splitlines() if l.strip() and "it/s]" not in l and "Warning" not in l]
+    return " | ".join(useful[-lines:])
+
+
+def exit_reason(code: int) -> str:
+    unsigned = code & 0xFFFFFFFF
+    name = KNOWN_EXITS.get(unsigned)
+    return f"çıkış kodu {code} (0x{unsigned:08X}{', ' + name if name else ''})"
+
+
+def _ask(request: dict[str, Any]) -> bytes:
+    global _proc
+    with _lock:
+        if _proc is None or _proc.poll() is not None:
+            _proc = _start()
+        proc = _proc
+        try:
+            assert proc.stdin is not None and proc.stdout is not None
+            proc.stdin.write((json.dumps(request) + "\n").encode())
+            proc.stdin.flush()
+            line = proc.stdout.readline()
+        except (BrokenPipeError, OSError):
+            line = b""
+        if not line:
+            code = proc.wait(timeout=30)
+            _proc = None
+            local_ai._note(f"worker died, {exit_reason(code)}")
+            raise RuntimeError(f"yapay zekâ işlemi çöktü, {exit_reason(code)}. Son kayıt: {_tail() or '-'}")
+    answer = json.loads(line)
+    if not answer.get("ok"):
+        raise RuntimeError(answer.get("error") or "unknown error")
+    return base64.b64decode(answer["image"])
+
+
+def _b64png(img: Image.Image | None) -> str | None:
+    if img is None:
+        return None
+    buf = io.BytesIO()
+    img.save(buf, format="PNG")
+    return base64.b64encode(buf.getvalue()).decode("ascii")
+
+
+def generate(prompt: str, api_size: str) -> bytes:
+    return _ask({"op": "generate", "prompt": prompt, "size": api_size})
+
+
+def edit(prompt: str, image: Image.Image, mask: Image.Image | None) -> bytes:
+    return _ask({"op": "edit", "prompt": prompt, "image": _b64png(image), "mask": _b64png(mask)})

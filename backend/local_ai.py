@@ -150,6 +150,13 @@ def describe() -> dict[str, Any]:
     return info
 
 
+def describe_without_torch() -> dict[str, Any]:
+    """describe() for the app process, which leaves torch to the worker."""
+    if not available():
+        return {"ready": False, "device": None, "model": None}
+    return {"ready": True, "device": _device, "model": os.environ.get("LOCAL_GEN_MODEL", "").strip() or None}
+
+
 def _is_turbo(model: str) -> bool:
     return "turbo" in model.lower()
 
