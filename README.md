@@ -31,7 +31,7 @@ Görseller OpenAI yerine kendi bilgisayarında üretilebilir: anahtar ve ücret 
 3. Bitince sayfada **"Hazır!"** yazar; yeniden başlatmadan yazmaya başlayabilirsin. Siyah pencereyi Enter ile kapat.
 
 - **Hız:** NVIDIA ekran kartında bir görsel birkaç saniye sürer; ilk istekte model yüklendiği için bir dakika kadar bekleyebilirsin. Ekran kartı yoksa işlemcide çalışır ve her görsel birkaç dakika sürebilir.
-- **GTX 16 serisi (ör. GTX 1650) ve 4-8 GB'lık kartlar:** bu kartlar yarım hassasiyette siyah resim üretebiliyor. Uygulama bunu fark edip tam hassasiyete ve daha küçük modele (sd-turbo, bir kerelik ~2,6 GB) geçer; seçim `backend/.local-ai.json` içinde saklanır.
+- **GTX 16 serisi (ör. GTX 1650) ve 4-6 GB'lık kartlar:** küçük model (sd-turbo, bir kerelik ~2,6 GB) yarım hassasiyette tamamen ekran kartına yüklenir, bilgisayarın belleğini yormaz. GTX 16 kartlarındaki siyah resim hatası için cuDNN benchmark ayarı açılır; yine siyah çıkarsa uygulama tam hassasiyete geçer ve bunu `backend/.local-ai.json` içinde saklar.
 - **Kalite:** yerel modeller (SDXL-Turbo, InstructPix2Pix) ChatGPT kadar iyi değildir; özellikle resim içindeki yazıları bozuk çizer. Meme yazısı için **Aa**'yı kullan.
 - **Lisans:** modeller kişisel kullanım için uygundur; ticari kullanımda Hugging Face'teki model sayfasındaki lisansa bak.
 - **OpenAI'ye geri dönmek için:** `backend/.env` içinde `AI_PROVIDER=openai` yaz.

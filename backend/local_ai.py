@@ -13,10 +13,12 @@ home folder; after that no internet connection is needed.
   weights, so it needs no extra download.
 
 Half precision (fp16) halves memory, but some cards (the GTX 16 series above all) compute
-it wrongly and every picture comes out black. A black result is therefore retried in full
-precision (fp32), and that choice is kept in backend/.local-ai.json. On a card with less
-than 12 GB, fp32 uses sd-turbo (smaller; downloaded once) instead of sdxl-turbo. A picture
-that is still black is reported as an error, never returned as a result.
+it wrongly and every picture comes out black. On GTX 16 cards cuDNN's benchmark mode is
+switched on, which picks kernels that do fp16 right on them; a black result is still
+retried in full precision (fp32), and that choice is kept in backend/.local-ai.json.
+Cards under 6 GB (and fp32 on cards under 12 GB) use sd-turbo, which is small enough to
+sit entirely on a 4 GB card in fp16. A picture that is still black is reported as an
+error, never returned as a result.
 
 Only one model is held in memory at a time (generation and masked edits share one): in
 fp32 each takes several GB, and two at once can fill an 8 GB computer until it freezes.
@@ -101,11 +103,13 @@ def gpu() -> tuple[str, float]:
 
 
 def full_precision() -> bool:
-    """fp32 instead of fp16: on the processor, after a black picture, or on a GTX 16 card."""
-    if device() == "cpu" or _state().get("fp32"):
-        return True
-    name = gpu()[0].upper()
-    return "GTX 16" in name
+    """fp32 instead of fp16: on the processor, or after a black picture in fp16."""
+    return device() == "cpu" or bool(_state().get("fp32"))
+
+
+def needs_cudnn_benchmark(name: str) -> bool:
+    """GTX 16 cards give NaN (black pictures) in fp16 unless cuDNN benchmarks its kernels."""
+    return "GTX 16" in name.upper()
 
 
 def remember_full_precision(reason: str) -> None:
@@ -123,7 +127,8 @@ def gen_model() -> str:
     override = os.environ.get("LOCAL_GEN_MODEL", "").strip()
     if override:
         return override
-    if device() == "cpu" or (full_precision() and gpu()[1] < 12):
+    mem = gpu()[1]
+    if device() == "cpu" or mem < 6 or (full_precision() and mem < 12):
         return "stabilityai/sd-turbo"
     return "stabilityai/sdxl-turbo"
 
@@ -162,6 +167,8 @@ def _load(kind: str, model: str, loader: Any) -> Any:
     dev = device()
     fp32 = full_precision()
     dtype = torch.float32 if fp32 else torch.float16
+    if dev == "cuda" and needs_cudnn_benchmark(gpu()[0]):
+        torch.backends.cudnn.benchmark = True
     pipe = None
     errors: list[str] = []
     # The cache first, so no internet is needed once the model is here. The fp16 files are
@@ -186,9 +193,23 @@ def _load(kind: str, model: str, loader: Any) -> Any:
     return pipe
 
 
+def _model_gb(pipe: Any) -> float:
+    total = 0
+    for part in getattr(pipe, "components", {}).values():
+        params = getattr(part, "parameters", None)
+        if callable(params):
+            total += sum(p.numel() * p.element_size() for p in params())
+    return total / 1024**3
+
+
 def _place(pipe: Any, dev: str, fp32: bool) -> None:
     if dev == "cuda":
         mem = gpu()[1]
+        if _model_gb(pipe) < mem * 0.7:
+            # It fits on the card with room to work: move it there whole, which also frees
+            # the computer's memory.
+            pipe.to(dev)
+            return
         if fp32 and mem < 6:
             # A small card in fp32: stream the model through the card piece by piece.
             pipe.enable_sequential_cpu_offload()

@@ -25,15 +25,18 @@ def picture(value: int) -> Image.Image:
     return Image.new("RGB", (8, 8), (value, value, value))
 
 
-def test_gtx16_cards_start_in_full_precision_with_the_small_model(card):
+def test_small_cards_use_the_small_model_in_half_precision(card):
     card("NVIDIA GeForce GTX 1650", 4.0)
-    assert local_ai.full_precision() and local_ai.gen_model() == "stabilityai/sd-turbo"
+    assert not local_ai.full_precision() and local_ai.gen_model() == "stabilityai/sd-turbo"
+    assert local_ai.needs_cudnn_benchmark("NVIDIA GeForce GTX 1650")
     card("NVIDIA GeForce RTX 4060 Laptop GPU", 8.0)
     assert not local_ai.full_precision() and local_ai.gen_model() == "stabilityai/sdxl-turbo"
+    assert not local_ai.needs_cudnn_benchmark("NVIDIA GeForce RTX 4060 Laptop GPU")
 
 
 def test_a_black_picture_is_retried_in_full_precision_and_remembered(card):
-    card("NVIDIA GeForce RTX 3050", 4.0)
+    card("NVIDIA GeForce RTX 3050", 8.0)
+    assert local_ai.gen_model() == "stabilityai/sdxl-turbo"
     results = iter([picture(0), picture(120)])
     out = local_ai._checked(lambda: next(results))
     assert not local_ai.is_black(out)
@@ -43,6 +46,7 @@ def test_a_black_picture_is_retried_in_full_precision_and_remembered(card):
 
 def test_a_picture_black_also_in_full_precision_is_an_error(card):
     card("NVIDIA GeForce GTX 1650", 4.0)
+    local_ai.remember_full_precision("test")
     with pytest.raises(RuntimeError, match="siyah"):
         local_ai._checked(lambda: picture(0))
 
@@ -69,11 +73,15 @@ def test_only_one_model_is_kept_in_memory(card, monkeypatch):
 
     monkeypatch.setattr(local_ai, "_place", lambda *a: None)
     monkeypatch.setattr(local_ai, "unload", local_ai._pipes.clear)
-    monkeypatch.setitem(__import__("sys").modules, "torch", __import__("types").SimpleNamespace(float32="f32", float16="f16"))
+    from types import SimpleNamespace
+
+    fake_torch = SimpleNamespace(float32="f32", float16="f16", backends=SimpleNamespace(cudnn=SimpleNamespace(benchmark=False)))
+    monkeypatch.setitem(__import__("sys").modules, "torch", fake_torch)
     local_ai._pipes.clear()
     local_ai._load("text2img", "gen", Loader)
     local_ai._load("instruct", "edit", Loader)
     assert list(local_ai._pipes) == ["instruct:edit"] and loaded == ["gen", "edit"]
+    assert fake_torch.backends.cudnn.benchmark  # the GTX 16 fp16 fix
     local_ai._pipes.clear()
 
 
