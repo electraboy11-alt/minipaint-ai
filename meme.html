@@ -38,6 +38,10 @@
 		<div class="attachment" id="attachment" hidden>
 			<img id="attachment-img" alt="Üzerinde çalışılan fotoğraf">
 			<span id="attachment-label">Bu fotoğraf düzenlenecek</span>
+			<button type="button" class="chip-btn" id="paint-open">
+				<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M18 3l3 3-9 9-3-3z"/><path d="M9 12l-3 3c-2 0-3 1.5-3 4 2.5 0 4-1 4-3l3-3"/></svg>
+				<span id="paint-open-label">Değişecek yeri boya</span>
+			</button>
 			<button type="button" class="chip-x" id="attachment-clear" aria-label="Fotoğrafı kaldır">&times;</button>
 		</div>
 		<div class="mode" id="mode" hidden>
@@ -57,6 +61,23 @@
 			</button>
 		</div>
 	</form>
+
+	<dialog class="painter" id="painter" aria-labelledby="painter-title">
+		<h2 id="painter-title">Değişecek yeri boya</h2>
+		<p class="painter-help" id="painter-help">Sadece boyadığın yer değişir; yüz ve arka plan olduğu gibi kalır. Sonra boyadığın yere ne gelmesini istediğini yaz (ör. <q>kaslı kollar</q>).</p>
+		<div class="painter-stage">
+			<canvas id="painter-canvas" role="img" aria-label="Fotoğraf; boyanan yerler kırmızı görünür" aria-describedby="painter-help"></canvas>
+		</div>
+		<div class="painter-tools">
+			<label class="painter-size">Fırça boyutu <input type="range" id="painter-size" min="5" max="120" value="40"></label>
+			<button type="button" id="painter-erase" aria-pressed="false">Silgi</button>
+			<button type="button" id="painter-clear">Hepsini sil</button>
+			<span class="spacer"></span>
+			<button type="button" id="painter-cancel">Vazgeç</button>
+			<button type="button" class="primary" id="painter-done">Tamam</button>
+		</div>
+		<p class="sr-only" id="painter-status" role="status"></p>
+	</dialog>
 
 	<script type="module" src="src/meme-app/meme.js"></script>
 </body>

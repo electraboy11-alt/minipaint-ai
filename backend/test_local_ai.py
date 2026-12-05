@@ -104,3 +104,49 @@ def test_without_the_translator_the_prompt_goes_as_written(monkeypatch, tmp_path
 
     monkeypatch.setattr(local_ai, "_load_translator", missing)
     assert local_ai.english("güneş gözlüklü bir kedi") == "güneş gözlüklü bir kedi"
+
+
+def test_the_crop_holds_the_painted_area_and_stays_inside_the_picture():
+    area = Image.new("L", (1000, 600), 0)
+    area.paste(255, (900, 500, 990, 590))  # a corner
+    x0, y0, x1, y1 = local_ai.crop_box(area)
+    assert 0 <= x0 <= 900 and 0 <= y0 <= 500 and 990 <= x1 <= 1000 and 590 <= y1 <= 600
+    assert x1 - x0 >= 512 and y1 - y0 >= 512  # room around it for the model to see
+    assert local_ai.crop_box(Image.new("L", (100, 100), 0)) is None
+
+
+class FillPipe:
+    """Paints everything it is given white, or reports it hidden."""
+
+    def __init__(self, hidden=False):
+        self.hidden = hidden
+
+    def __call__(self, image, width, height, **_):
+        from types import SimpleNamespace
+
+        return SimpleNamespace(images=[Image.new("RGB", (width, height), (255, 255, 255))], nsfw_content_detected=[self.hidden])
+
+
+def masked(size, box):
+    mask = Image.new("RGBA", size, (0, 0, 0, 255))
+    mask.paste((0, 0, 0, 0), box)
+    return mask
+
+
+def test_only_the_painted_area_changes(card, monkeypatch):
+    card("NVIDIA GeForce GTX 1650", 4.0)
+    monkeypatch.setattr(local_ai, "_inpaint", lambda: (FillPipe(), True))
+    photo = Image.new("RGB", (800, 600), (10, 120, 40))
+    out = Image.open(__import__("io").BytesIO(local_ai.edit("muscular arms", photo, masked((800, 600), (300, 200, 400, 300)))))
+    assert out.size == photo.size
+    assert out.getpixel((350, 250)) == (255, 255, 255)  # filled
+    for far in ((0, 0), (799, 599), (100, 250), (600, 250)):
+        assert out.getpixel(far) == (10, 120, 40)  # the rest is the photo itself
+
+
+def test_a_hidden_result_is_reported_and_not_taken_for_the_fp16_fault(card, monkeypatch):
+    card("NVIDIA GeForce GTX 1650", 4.0)
+    monkeypatch.setattr(local_ai, "_inpaint", lambda: (FillPipe(hidden=True), True))
+    with pytest.raises(local_ai.Blocked, match="güvenlik"):
+        local_ai.edit("x", Image.new("RGB", (64, 64)), masked((64, 64), (0, 0, 32, 32)))
+    assert not local_ai.full_precision()

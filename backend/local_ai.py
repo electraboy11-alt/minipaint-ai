@@ -9,8 +9,13 @@ home folder; after that no internet connection is needed.
   sd-turbo on the processor).
 - edit without a mask ("make it winter"): an instruction-following editor
   (LOCAL_EDIT_MODEL, instruct-pix2pix).
-- edit with a mask (alpha 0 = area to change): inpainting with the generation model's
-  weights, so it needs no extra download.
+- edit with a mask (alpha 0 = area to change): a model made for filling in a painted area
+  (LOCAL_INPAINT_MODEL, Stable Diffusion 1.5 inpainting, about 2 GB in fp16, fits a 4 GB
+  card). Only the area around the mask is cut out, enlarged, filled in and pasted back with
+  soft edges, so the rest of the photo (a face, the room) stays exactly as it was. Until
+  that model is downloaded, the generation model's weights fill in instead (rougher).
+- Models with a safety checker black out a result it flags; that is reported as such, not
+  mistaken for the fp16 fault below.
 
 Half precision (fp16) halves memory, but some cards (the GTX 16 series above all) compute
 it wrongly and every picture comes out black. On GTX 16 cards cuDNN's benchmark mode is
@@ -51,6 +56,7 @@ _pipes: dict[str, Any] = {}
 
 
 _device: str | None = None
+_inpaint_missing = False
 
 
 def available() -> bool:
@@ -139,6 +145,20 @@ def gen_model() -> str:
 
 def edit_model() -> str:
     return os.environ.get("LOCAL_EDIT_MODEL", "").strip() or "timbrooks/instruct-pix2pix"
+
+
+# The original repository was withdrawn; these hold the same model.
+INPAINT_MODELS = ("sd-legacy/stable-diffusion-inpainting", "stable-diffusion-v1-5/stable-diffusion-inpainting")
+NEGATIVE = "blurry, deformed, bad anatomy, extra limbs, extra fingers, distorted face, low quality, watermark, text"
+
+
+def inpaint_models() -> tuple[str, ...]:
+    override = os.environ.get("LOCAL_INPAINT_MODEL", "").strip()
+    return (override,) if override else INPAINT_MODELS
+
+
+class Blocked(RuntimeError):
+    """The model's safety checker hid the result."""
 
 
 def describe() -> dict[str, Any]:
@@ -304,8 +324,29 @@ def _text2img() -> Any:
     return _load("text2img", gen_model(), AutoPipelineForText2Image)
 
 
-def _inpaint() -> Any:
-    key = f"inpaint:{gen_model()}"
+def _inpaint() -> tuple[Any, bool]:
+    """The fill-in pipeline and whether it is the dedicated inpainting model."""
+    from diffusers import AutoPipelineForInpainting
+
+    for model in inpaint_models():
+        if f"inpaint:{model}" in _pipes:
+            return _pipes[f"inpaint:{model}"], True
+    global _inpaint_missing
+    errors = []
+    for model in () if _inpaint_missing else inpaint_models():
+        try:
+            return _load("inpaint", model, AutoPipelineForInpainting), True
+        except Exception as e:  # not downloaded yet and no internet, or the repository moved
+            errors.append(f"{model}: {e}")
+    if not _inpaint_missing:
+        # Not again until the app restarts: each try can wait on the network.
+        _inpaint_missing = True
+        _note(f"inpainting model not available, filling in with {gen_model()}: {errors[-1] if errors else ''}")
+    return _shared_inpaint(), False
+
+
+def _shared_inpaint() -> Any:
+    key = f"inpaint-shared:{gen_model()}"
     if key not in _pipes:
         if any(not k.startswith("text2img:") for k in _pipes):
             unload()
@@ -364,17 +405,17 @@ def is_black(img: Image.Image) -> bool:
     return max(hi for _, hi in img.convert("RGB").getextrema()) <= 4
 
 
-def _checked(make: Any) -> Image.Image:
+def _checked(make: Any, drawn: Any = lambda out: out) -> Any:
     """Runs make() (which fetches its pipeline itself) and handles a black result: once more
-    in full precision, then an error."""
+    in full precision, then an error. drawn(out) is the part the model drew."""
     _note("making a picture")
     out = make()
     _note(f"picture made (free RAM {free_ram_gb():.1f} GB)")
-    if is_black(out) and device() == "cuda" and not full_precision():
+    if is_black(drawn(out)) and device() == "cuda" and not full_precision():
         remember_full_precision("a black picture in fp16")
         unload()
         out = make()
-    if is_black(out):
+    if is_black(drawn(out)):
         _note("black picture also in full precision")
         raise RuntimeError(
             "model boş (siyah) bir resim üretti; isteği biraz değiştirip yeniden dene "
@@ -408,34 +449,107 @@ def edit(prompt: str, image: Image.Image, mask: Image.Image | None) -> bytes:
     w, h = work_size(*original_size, long_side=512 if device() == "cpu" else 768)
     source = rgb.resize((w, h), Image.LANCZOS)
 
+    if mask is not None:
+        with _lock:
+            out, _ = _checked(lambda: _fill(prompt, rgb, mask), drawn=lambda r: r[1])
+        return _png(out)
+
     def make() -> Image.Image:
-        if mask is None:
-            pipe = _instruct()
-            return pipe(
-                prompt=prompt,
-                image=source,
-                num_inference_steps=int(os.environ.get("LOCAL_EDIT_STEPS", "20") or 20),
-                image_guidance_scale=1.5,
-                guidance_scale=7.5,
-            ).images[0]
-        # diffusers repaints white mask pixels; ours marks them with alpha 0.
-        alpha = mask.convert("RGBA").getchannel("A")
-        repaint = alpha.point(lambda a: 255 if a == 0 else 0).resize((w, h), Image.NEAREST)
-        pipe = _inpaint()
-        turbo = _is_turbo(gen_model())
-        return pipe(
+        pipe = _instruct()
+        result = pipe(
             prompt=prompt,
             image=source,
-            mask_image=repaint,
-            width=w,
-            height=h,
-            strength=0.9 if turbo else 0.99,
-            num_inference_steps=_steps(4, 30),
-            guidance_scale=0.0 if turbo else 7.0,
-        ).images[0]
+            num_inference_steps=int(os.environ.get("LOCAL_EDIT_STEPS", "20") or 20),
+            image_guidance_scale=1.5,
+            guidance_scale=7.5,
+        )
+        _refuse_hidden(result)
+        return result.images[0]
 
     with _lock:
         return _png(_checked(make).resize(original_size, Image.LANCZOS))
+
+
+def repaint_area(mask: Image.Image, size: tuple[int, int]) -> Image.Image:
+    """White where the user painted (alpha 0 in our masks), black elsewhere, at `size`."""
+    alpha = mask.convert("RGBA").getchannel("A")
+    area = alpha.point(lambda a: 255 if a == 0 else 0)
+    return area if area.size == size else area.resize(size, Image.NEAREST)
+
+
+def crop_box(area: Image.Image, side: int = 512) -> tuple[int, int, int, int] | None:
+    """The part of the picture to work on: the painted area with room around it (the model
+    needs to see what surrounds it), at least `side` pixels where the picture allows."""
+    box = area.getbbox()
+    if box is None:
+        return None
+    W, H = area.size
+    x0, y0, x1, y1 = box
+    pad = max(32, int(0.3 * max(x1 - x0, y1 - y0)))
+    x0, y0, x1, y1 = x0 - pad, y0 - pad, x1 + pad, y1 + pad
+    for lo, hi, limit in ((0, 2, W), (1, 3, H)):
+        a, b = (x0, x1) if lo == 0 else (y0, y1)
+        need = min(limit, side) - (b - a)
+        if need > 0:
+            a, b = a - need // 2, b + need - need // 2
+        shift = max(0, -a) - max(0, b - limit)
+        a, b = max(0, a + shift), min(limit, b + shift)
+        if lo == 0:
+            x0, x1 = a, b
+        else:
+            y0, y1 = a, b
+    return x0, y0, x1, y1
+
+
+def _fill(prompt: str, rgb: Image.Image, mask: Image.Image) -> tuple[Image.Image, Image.Image]:
+    """Fills the painted area. Returns the whole picture (unchanged outside the area) and
+    what the model drew."""
+    from PIL import ImageFilter
+
+    area = repaint_area(mask, rgb.size)
+    box = crop_box(area)
+    if box is None:
+        raise RuntimeError("değişecek yer boyanmamış (the mask is empty)")
+    crop, crop_area = rgb.crop(box), area.crop(box)
+    long_side = 512 if device() == "cpu" or gpu()[1] < 6 else 768
+    w, h = work_size(*crop.size, long_side=long_side)
+    scale = long_side / max(crop.size)
+    if scale > 1:  # a small area: enlarge it, the model draws detail at its own size
+        w, h = _round8(crop.size[0] * scale), _round8(crop.size[1] * scale)
+    pipe, dedicated = _inpaint()
+    turbo = not dedicated and _is_turbo(gen_model())
+    _note(f"filling {box} at {w}x{h} with {'the inpainting model' if dedicated else gen_model()}")
+    kwargs: dict[str, Any] = {}
+    if not turbo:
+        kwargs["negative_prompt"] = NEGATIVE
+    result = pipe(
+        prompt=prompt,
+        image=crop.resize((w, h), Image.LANCZOS),
+        # A little wider than painted, so the new part joins the old without a seam.
+        mask_image=crop_area.filter(ImageFilter.MaxFilter(9)).resize((w, h), Image.NEAREST),
+        width=w,
+        height=h,
+        strength=1.0 if dedicated else 0.9 if turbo else 0.99,
+        num_inference_steps=int(os.environ.get("LOCAL_INPAINT_STEPS", "") or 0) or (4 if turbo else 25),
+        guidance_scale=0.0 if turbo else 7.5,
+        **kwargs,
+    )
+    _refuse_hidden(result)
+    drawn = result.images[0]
+    filled = drawn.resize(crop.size, Image.LANCZOS)
+    out = rgb.copy()
+    # Soft edges: the painted area (slightly widened) blends into the photo around it.
+    blend = crop_area.filter(ImageFilter.MaxFilter(9)).filter(ImageFilter.GaussianBlur(4))
+    out.paste(Image.composite(filled, crop, blend), box[:2])
+    return out, drawn
+
+
+def _refuse_hidden(result: Any) -> None:
+    if any(getattr(result, "nsfw_content_detected", None) or []):
+        raise Blocked(
+            "modelin güvenlik filtresi bu sonucu gizledi; isteği ya da boyadığın yeri değiştirip yeniden dene "
+            "(the model's safety checker hid the result)"
+        )
 
 
 def warm_up() -> list[str]:
@@ -448,6 +562,10 @@ def warm_up() -> list[str]:
         unload()
         _instruct()
         names.append(edit_model())
+        unload()
+        pipe, dedicated = _inpaint()
+        if dedicated:
+            names.append(next(m for m in inpaint_models() if f"inpaint:{m}" in _pipes))
         unload()
     try:
         _load_translator()

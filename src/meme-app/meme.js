@@ -23,6 +23,8 @@ const file = $('file');
 
 /** The photo the next message works on (a canvas), or null. */
 let current = null;
+/** What the user painted on `current` (same size; painted pixels are opaque), or null. */
+let paintMask = null;
 let captionMode = false;
 let busy = false;
 
@@ -113,6 +115,7 @@ function showResult(el, canvas, label) {
 
 function setCurrent(canvas, label) {
 	current = canvas;
+	setPaintMask(null);
 	$('attachment').hidden = !canvas;
 	if (canvas) {
 		$('attachment-img').src = canvas.toDataURL('image/png');
@@ -130,6 +133,7 @@ function setCaptionMode(on) {
 
 function updatePlaceholder() {
 	if (captionMode) prompt.placeholder = 'Üst yazı | Alt yazı';
+	else if (current && paintMask) prompt.placeholder = 'Boyadığın yere ne gelsin? (ör. kaslı kollar)';
 	else if (current) prompt.placeholder = 'Fotoğrafta neyi değiştireyim?';
 	else prompt.placeholder = 'Ne istediğini yaz…';
 }
@@ -189,6 +193,7 @@ async function aiRequest(text) {
 		body.append('prompt', text);
 		body.append('size', apiSize(current));
 		body.append('image', blob, 'image.png');
+		if (paintMask) body.append('mask', await new Promise((res) => maskForBackend(paintMask).toBlob(res, 'image/png')), 'mask.png');
 		return callBackend('/api/edit', { method: 'POST', body });
 	}
 	return callBackend('/api/generate', {
@@ -259,7 +264,7 @@ async function submit() {
 	}
 	busy = true;
 	send.disabled = true;
-	userMessage(text, captionMode ? null : current);
+	userMessage(text, captionMode ? null : current && paintMask ? withPaint(current, paintMask) : current);
 	prompt.value = '';
 	autoGrow();
 	let note = null;
@@ -445,3 +450,137 @@ async function startLocalSetup(el, button, status) {
 	};
 	setTimeout(tick, 5000);
 }
+
+/* Painting the area to change. Only that area is redrawn by the AI (backend: a mask whose
+ * transparent pixels mark it), so a face or the room around stays as it was. */
+const painter = $('painter');
+const paintCanvas = $('painter-canvas');
+const PAINT = 'rgba(255, 59, 48, 1)';
+/** Strokes being drawn in the open dialog (kept apart until "Tamam"). */
+let draft = null;
+let erasing = false;
+
+function hasPaint(canvas) {
+	const data = canvas.getContext('2d').getImageData(0, 0, canvas.width, canvas.height).data;
+	for (let i = 3; i < data.length; i += 4) if (data[i] !== 0) return true;
+	return false;
+}
+
+function setPaintMask(mask) {
+	paintMask = mask;
+	const open = $('paint-open');
+	open.dataset.painted = mask ? 'true' : 'false';
+	$('paint-open-label').textContent = mask ? 'Boyanan yeri düzenle' : 'Değişecek yeri boya';
+	if (current) $('attachment-label').textContent = mask ? 'Sadece boyanan yer değişecek' : $('attachment-label').textContent.replace('Sadece boyanan yer değişecek', 'Bu fotoğraf düzenlenecek');
+	updatePlaceholder();
+}
+
+/** Opaque everywhere except the painted pixels, which are transparent (= change here). */
+export function maskForBackend(mask) {
+	const out = document.createElement('canvas');
+	out.width = mask.width;
+	out.height = mask.height;
+	const ctx = out.getContext('2d');
+	ctx.fillStyle = '#000';
+	ctx.fillRect(0, 0, out.width, out.height);
+	ctx.globalCompositeOperation = 'destination-out';
+	ctx.drawImage(mask, 0, 0);
+	return out;
+}
+
+/** The photo with the painted area shown in red, for the chat history. */
+function withPaint(photo, mask) {
+	const out = document.createElement('canvas');
+	out.width = photo.width;
+	out.height = photo.height;
+	const ctx = out.getContext('2d');
+	ctx.drawImage(photo, 0, 0);
+	ctx.globalAlpha = 0.5;
+	ctx.drawImage(mask, 0, 0);
+	return out;
+}
+
+function redrawPainter() {
+	const ctx = paintCanvas.getContext('2d');
+	ctx.globalAlpha = 1;
+	ctx.drawImage(current, 0, 0);
+	ctx.globalAlpha = 0.5;
+	ctx.drawImage(draft, 0, 0);
+	ctx.globalAlpha = 1;
+}
+
+function openPainter() {
+	if (!current) return;
+	paintCanvas.width = current.width;
+	paintCanvas.height = current.height;
+	draft = document.createElement('canvas');
+	draft.width = current.width;
+	draft.height = current.height;
+	if (paintMask) draft.getContext('2d').drawImage(paintMask, 0, 0);
+	setErasing(false);
+	redrawPainter();
+	painter.showModal();
+	$('painter-size').focus();
+}
+
+function setErasing(on) {
+	erasing = on;
+	$('painter-erase').setAttribute('aria-pressed', on ? 'true' : 'false');
+	$('painter-status').textContent = on ? 'Silgi açık' : 'Fırça açık';
+}
+
+function closePainter(keep) {
+	if (keep) {
+		const painted = hasPaint(draft);
+		setPaintMask(painted ? draft : null);
+		$('painter-status').textContent = '';
+	}
+	draft = null;
+	painter.close();
+	prompt.focus();
+}
+
+let last = null;
+function pointAt(e) {
+	const r = paintCanvas.getBoundingClientRect();
+	return { x: (e.clientX - r.left) * (paintCanvas.width / r.width), y: (e.clientY - r.top) * (paintCanvas.height / r.height), scale: paintCanvas.width / r.width };
+}
+function stroke(from, to) {
+	const ctx = draft.getContext('2d');
+	ctx.globalCompositeOperation = erasing ? 'destination-out' : 'source-over';
+	ctx.strokeStyle = PAINT;
+	ctx.fillStyle = PAINT;
+	ctx.lineCap = 'round';
+	ctx.lineJoin = 'round';
+	ctx.lineWidth = Number($('painter-size').value) * to.scale;
+	ctx.beginPath();
+	ctx.moveTo(from.x, from.y);
+	ctx.lineTo(to.x + 0.01, to.y);
+	ctx.stroke();
+	ctx.globalCompositeOperation = 'source-over';
+	redrawPainter();
+}
+paintCanvas.addEventListener('pointerdown', (e) => {
+	if (!draft) return;
+	paintCanvas.setPointerCapture(e.pointerId);
+	last = pointAt(e);
+	stroke(last, last);
+});
+paintCanvas.addEventListener('pointermove', (e) => {
+	if (!last || !draft) return;
+	const p = pointAt(e);
+	stroke(last, p);
+	last = p;
+});
+for (const ev of ['pointerup', 'pointercancel']) paintCanvas.addEventListener(ev, () => { last = null; });
+
+$('paint-open').addEventListener('click', openPainter);
+$('painter-erase').addEventListener('click', () => setErasing(!erasing));
+$('painter-clear').addEventListener('click', () => {
+	draft.getContext('2d').clearRect(0, 0, draft.width, draft.height);
+	redrawPainter();
+	$('painter-status').textContent = 'Boya silindi';
+});
+$('painter-cancel').addEventListener('click', () => closePainter(false));
+$('painter-done').addEventListener('click', () => closePainter(true));
+painter.addEventListener('cancel', (e) => { e.preventDefault(); closePainter(false); });

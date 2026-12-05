@@ -6,7 +6,7 @@
 
 It installs PyTorch (the build for an NVIDIA graphics card when there is one), diffusers and
 the other packages in requirements-local.txt into this Python, downloads the models once
-(about 10-12 GB with the Turkish-to-English translator, into the Hugging Face cache in
+(about 12-14 GB with the inpainting model and the Turkish-to-English translator, into the Hugging Face cache in
 the home folder) and writes AI_PROVIDER=local
 into backend/.env. Run it with the app's Python: the Yerel-Yapay-Zeka-Kur launchers do.
 """
@@ -153,6 +153,8 @@ def main() -> int:
         say("İnternet bağlantısını ve boş disk yerini kontrol edip yeniden dene; olmazsa bu hatayı bana gönder.")
         return 1
 
+    if not any("inpainting" in n for n in names):
+        say("\nNot: boyanan yeri doldurma modeli indirilemedi; boyalı düzenlemeler daha kaba olur. Sonra yeniden çalıştırabilirsin.")
     set_env("AI_PROVIDER", "local")
     say(f"\nHazır. Yapay zekâ bu bilgisayarda, {where} çalışacak ({', '.join(names)}).")
     say("Uygulama sayfası kendiliğinden yerel yapay zekâya geçer. OpenAI anahtarı gerekmez.")
