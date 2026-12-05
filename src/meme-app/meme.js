@@ -682,6 +682,38 @@ const LOOKS = [
 	{ name: 'Yakışıklı', area: 'face', strength: 0.3, prompt: 'handsome face, sharp jawline, clear skin, photorealistic, natural lighting' },
 ];
 
+/** The body: the person (from the backend's mask) below the chin, never the face. */
+export function bodyArea(person, face) {
+	const m = document.createElement('canvas');
+	m.width = person.width;
+	m.height = person.height;
+	const ctx = m.getContext('2d');
+	ctx.drawImage(person, 0, 0);
+	ctx.clearRect(0, 0, m.width, Math.max(0, face.y + face.h * 0.9));
+	ctx.globalCompositeOperation = 'destination-out';
+	ctx.beginPath();
+	ctx.ellipse(face.x + face.w / 2, face.y + face.h / 2, face.w * 0.58, face.h * 0.56, 0, 0, Math.PI * 2);
+	ctx.fill();
+	ctx.globalCompositeOperation = 'source-over';
+	return m;
+}
+
+async function findPerson(canvas) {
+	const body = new FormData();
+	body.append('image', await new Promise((res) => canvas.toBlob(res, 'image/png')), 'image.png');
+	let r;
+	try {
+		r = await fetch(backendUrl() + '/api/person', { method: 'POST', body });
+	} catch (e) {
+		throw new Error('Yapay zekâ sunucusuna ulaşılamadı. Uygulama kapalı olabilir: masaüstündeki simgeden yeniden aç.');
+	}
+	let j = null;
+	try { j = await r.json(); } catch (e) { j = null; }
+	if (r.status === 404) throw new Error('Bu sürümde kişi bulma yok: uygulamayı kapatıp yeni sürümü kur.');
+	if (!r.ok) throw new Error('Kişi bulunamadı: ' + (j && j.detail ? j.detail : 'HTTP ' + r.status));
+	return { faces: j.faces || [], person: await loadImage('data:image/png;base64,' + j.person) };
+}
+
 /** Paint below the chin, as wide as arms reach (the body), or just the face. */
 export function lookArea(width, height, face, area) {
 	const m = document.createElement('canvas');
@@ -713,6 +745,15 @@ async function lookRequest(look, text) {
 	const described = more ? look.prompt + ', ' + more : look.prompt;
 	if (!current) throw new Error('Önce + ile bir fotoğraf ekle.');
 	if (paintMask) return aiRequest(described, paintMask, look.strength);
+	if (look.area === 'body') {
+		const found = await findPerson(current);
+		if (!found.faces.length) {
+			throw new Error('Fotoğrafta yüz bulamadım. “Değişecek yeri boya” ile değişecek yeri boyayıp yeniden “' + look.name + '” yaz.');
+		}
+		const area = bodyArea(found.person, found.faces[0]);
+		if (!hasPaint(area)) throw new Error('Fotoğrafta vücut bulamadım. “Değişecek yeri boya” ile kolları ve gövdeyi boyayıp yeniden “' + look.name + '” yaz.');
+		return aiRequest(described, area, look.strength);
+	}
 	const faces = await findFaces(current);
 	if (!faces.length) {
 		throw new Error('Fotoğrafta yüz bulamadım. “Değişecek yeri boya” ile değişecek yeri boyayıp yeniden “' + look.name + '” yaz.');

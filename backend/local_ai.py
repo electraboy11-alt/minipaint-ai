@@ -337,6 +337,17 @@ def _model_gb(pipe: Any) -> float:
 def _place(pipe: Any, dev: str, fp32: bool) -> None:
     if dev == "cuda":
         mem = gpu()[1]
+        if mem < 6:
+            # Small cards: compute attention and decode in pieces. A little slower, but the
+            # card never runs short of memory or busy for long stretches, which can make
+            # Windows reset the graphics driver (the screen flickers and a sound plays).
+            for ease in ("enable_attention_slicing", "enable_vae_slicing"):
+                fn = getattr(pipe, ease, None)
+                if callable(fn):
+                    try:
+                        fn()
+                    except Exception as e:  # not every pipeline has every part
+                        _note(f"{ease} not available: {e}")
         if _model_gb(pipe) < mem * 0.7:
             # It fits on the card with room to work: move it there whole, which also frees
             # the computer's memory.

@@ -1,9 +1,13 @@
-"""Finds faces in a picture, so a character change can keep them as they are.
+"""Finds faces and people in a picture, so a change can keep the face and touch only the person.
 
-Uses YuNet (backend/models/face_detection_yunet_2023mar.onnx, about 230 KB, MIT licence,
-from the OpenCV model zoo; see face_detection_yunet.LICENSE) through OpenCV. It runs on the
-processor in a fraction of a second and needs no download. Without OpenCV `available()` is
-False and the app says so.
+- Faces: YuNet (backend/models/face_detection_yunet_2023mar.onnx, about 230 KB, MIT licence;
+  see face_detection_yunet.LICENSE).
+- People: PP-HumanSeg (backend/models/human_segmentation_pphumanseg_2023mar.onnx, about 6 MB,
+  Apache 2.0, PaddlePaddle Authors; see human_segmentation_pphumanseg.LICENSE), which marks
+  the pixels that belong to a person, so "Kaslı yap" leaves the room and the things in it alone.
+
+Both come from the OpenCV model zoo and run through OpenCV on the processor in a fraction of
+a second; nothing is downloaded. Without OpenCV `available()` is False and the app says so.
 """
 
 from __future__ import annotations
@@ -14,13 +18,16 @@ from typing import Any
 
 from PIL import Image
 
-MODEL = os.path.join(os.path.dirname(os.path.abspath(__file__)), "models", "face_detection_yunet_2023mar.onnx")
+MODELS = os.path.join(os.path.dirname(os.path.abspath(__file__)), "models")
+MODEL = os.path.join(MODELS, "face_detection_yunet_2023mar.onnx")
+PERSON_MODEL = os.path.join(MODELS, "human_segmentation_pphumanseg_2023mar.onnx")
+PERSON_SIDE = 192  # the size PP-HumanSeg works at
 # Faces are looked for in a copy at most this wide/high: faster, and YuNet is made for it.
 SEARCH_SIDE = 1024
 
 
 def available() -> bool:
-    return importlib.util.find_spec("cv2") is not None and os.path.isfile(MODEL)
+    return importlib.util.find_spec("cv2") is not None and os.path.isfile(MODEL) and os.path.isfile(PERSON_MODEL)
 
 
 def find(img: Image.Image, min_score: float = 0.7) -> list[dict[str, Any]]:
@@ -44,3 +51,24 @@ def find(img: Image.Image, min_score: float = 0.7) -> list[dict[str, Any]]:
             faces.append({"x": round(x0), "y": round(y0), "w": round(x1 - x0), "h": round(y1 - y0), "score": round(float(row[-1]), 3)})
     faces.sort(key=lambda f: f["w"] * f["h"], reverse=True)
     return faces
+
+
+def person_mask(img: Image.Image, grow: int = 0) -> Image.Image:
+    """White where a person is, black elsewhere, at the picture's size; widened by `grow`
+    pixels (room for bigger arms and shoulders)."""
+    import cv2
+    import numpy as np
+
+    rgb = np.asarray(img.convert("RGB").resize((PERSON_SIDE, PERSON_SIDE), Image.BILINEAR), dtype=np.float32)
+    net = cv2.dnn.readNet(PERSON_MODEL)
+    net.setInput(cv2.dnn.blobFromImage((rgb / 255.0 - 0.5) / 0.5))
+    scores = net.forward()[0]  # (background, person) x 192 x 192
+    small = ((scores[1] > scores[0]).astype(np.uint8)) * 255
+    # Grown at a working size of at most 512 px: fast, and smooth enough for a mask.
+    scale = min(1.0, 512 / max(img.size))
+    work = (max(1, round(img.width * scale)), max(1, round(img.height * scale)))
+    mask = cv2.resize(small, work, interpolation=cv2.INTER_LINEAR)
+    r = max(0, round(grow * scale))
+    if r:
+        mask = cv2.dilate(mask, cv2.getStructuringElement(cv2.MORPH_ELLIPSE, (2 * r + 1, 2 * r + 1)))
+    return Image.fromarray(mask).resize(img.size, Image.BILINEAR).point(lambda v: 255 if v >= 128 else 0)

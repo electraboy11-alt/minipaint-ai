@@ -251,6 +251,27 @@ async def find_faces(image: UploadFile = File(...)) -> dict[str, Any]:
     return {"faces": await run_in_threadpool(faces.find, img)}
 
 
+@app.post("/api/person")
+async def find_person(image: UploadFile = File(...)) -> dict[str, Any]:
+    """The faces and a mask of the people in the picture (red where a person is, a little
+    wider than they are, transparent elsewhere; base64 PNG at the picture's size)."""
+    _, _, img = await read_png(image, "image")
+    if not faces.available():
+        raise HTTPException(503, "yüz bulucu kurulu değil: uygulamayı kapatıp yeniden aç, eksik paket açılışta kurulur (olmazsa klasördeki Meme-Atolyesi-Windows dosyasına çift tıkla)")
+
+    def work() -> dict[str, Any]:
+        found = faces.find(img)
+        grow = round(found[0]["w"] * 0.3) if found else round(max(img.size) * 0.03)
+        area = faces.person_mask(img, grow)
+        red = Image.new("RGBA", img.size, (255, 59, 48, 255))
+        red.putalpha(area)
+        buf = io.BytesIO()
+        red.save(buf, format="PNG")
+        return {"faces": found, "person": base64.b64encode(buf.getvalue()).decode("ascii")}
+
+    return await run_in_threadpool(work)
+
+
 def console_python() -> str:
     """python.exe next to pythonw.exe: the app runs windowless, the setup needs a console."""
     exe = sys.executable
