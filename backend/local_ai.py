@@ -166,8 +166,19 @@ def edit_model() -> str:
 
 
 # The original repository was withdrawn; these hold the same model.
-INPAINT_MODELS = ("sd-legacy/stable-diffusion-inpainting", "stable-diffusion-v1-5/stable-diffusion-inpainting")
-NEGATIVE = "blurry, deformed, bad anatomy, extra limbs, extra fingers, distorted face, low quality, watermark, text"
+# Best first. Absolute Reality and Realistic Vision are Stable Diffusion 1.5 inpainting models
+# trained further on photographs (skin, muscles, light); the plain one is the fallback. All are
+# about 2 GB in fp16 and fit a 4 GB card. Licence: CreativeML OpenRAIL-M.
+INPAINT_MODELS = (
+    "Lykon/absolute-reality-1.6525-inpainting",
+    "Uminosachi/realisticVisionV51_v51VAE-inpainting",
+    "sd-legacy/stable-diffusion-inpainting",
+    "stable-diffusion-v1-5/stable-diffusion-inpainting",
+)
+NEGATIVE = (
+    "blurry, deformed, bad anatomy, extra limbs, extra fingers, distorted face, low quality, watermark, "
+    "cartoon, painting, 3d render, nsfw, nude"
+)
 
 
 def inpaint_models() -> tuple[str, ...]:
@@ -278,8 +289,9 @@ def _is_turbo(model: str) -> bool:
     return "turbo" in model.lower()
 
 
-def _load(kind: str, model: str, loader: Any) -> Any:
-    """A pipeline, loaded once; from the cache when it is there, else downloaded."""
+def _load(kind: str, model: str, loader: Any, download: bool = True) -> Any:
+    """A pipeline, loaded once; from the cache when it is there, else downloaded (unless
+    download is False)."""
     key = f"{kind}:{model}"
     if key in _pipes:
         return _pipes[key]
@@ -301,7 +313,7 @@ def _load(kind: str, model: str, loader: Any) -> Any:
     # The cache first, so no internet is needed once the model is here. The fp16 files are
     # half the download and also serve fp32 (they are widened on loading), but not every
     # model has them.
-    for local_only in (True, False):
+    for local_only in (True, False) if download else (True,):
         for variant in (("fp16", None) if dev in ("cuda", "mps") else (None,)):
             try:
                 pipe = loader.from_pretrained(model, dtype=dtype, variant=variant, local_files_only=local_only)
@@ -379,11 +391,14 @@ def _inpaint() -> tuple[Any, bool]:
             return _pipes[f"inpaint:{model}"], True
     global _inpaint_missing
     errors = []
-    for model in () if _inpaint_missing else inpaint_models():
-        try:
-            return _load("inpaint", model, AutoPipelineForInpainting), True
-        except Exception as e:  # not downloaded yet and no internet, or the repository moved
-            errors.append(f"{model}: {e}")
+    # What is already on this computer first, best first: a request never waits for a
+    # download while an older model is here (the setup downloads the best one).
+    for download in (False, True):
+        for model in () if _inpaint_missing else inpaint_models():
+            try:
+                return _load("inpaint", model, AutoPipelineForInpainting, download=download), True
+            except Exception as e:  # not downloaded yet and no internet, or the repository moved
+                errors.append(f"{model}: {e}")
     if not _inpaint_missing:
         # Not again until the app restarts: each try can wait on the network.
         _inpaint_missing = True
@@ -560,7 +575,8 @@ def _fill(prompt: str, rgb: Image.Image, mask: Image.Image, strength: float | No
     if box is None:
         raise RuntimeError("değişecek yer boyanmamış (the mask is empty)")
     crop, crop_area = rgb.crop(box), area.crop(box)
-    long_side = 512 if device() == "cpu" or gpu()[1] < 6 else 768
+    # A 4 GB card manages 640 with attention slicing; more detail where the photo is sharp.
+    long_side = 512 if device() == "cpu" else 640 if gpu()[1] < 6 else 768
     w, h = work_size(*crop.size, long_side=long_side)
     scale = long_side / max(crop.size)
     if scale > 1:  # a small area: enlarge it, the model draws detail at its own size
@@ -613,9 +629,15 @@ def warm_up() -> list[str]:
         _instruct()
         names.append(edit_model())
         unload()
-        pipe, dedicated = _inpaint()
-        if dedicated:
-            names.append(next(m for m in inpaint_models() if f"inpaint:{m}" in _pipes))
+        from diffusers import AutoPipelineForInpainting
+
+        for model in inpaint_models():  # the best one that can be had
+            try:
+                _load("inpaint", model, AutoPipelineForInpainting)
+                names.append(model)
+                break
+            except Exception as e:
+                _note(f"inpainting model {model} not available: {e}")
         unload()
     try:
         _load_translator()

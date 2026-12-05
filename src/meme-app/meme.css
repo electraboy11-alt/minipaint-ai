@@ -1,3 +1,8 @@
+/* Caption fonts, SIL Open Font License 1.1 (see fonts/OFL-*.txt). */
+@font-face { font-family: "Meme Anton"; src: url("fonts/Anton-Regular.ttf") format("truetype"); font-display: swap; }
+@font-face { font-family: "Meme Bebas Neue"; src: url("fonts/BebasNeue-Regular.ttf") format("truetype"); font-display: swap; }
+@font-face { font-family: "Meme Bangers"; src: url("fonts/Bangers-Regular.ttf") format("truetype"); font-display: swap; }
+
 :root {
 	--bg: #000;
 	--surface: #1c1c1e;
@@ -209,3 +214,9 @@ textarea:focus { outline: none; }
 .field input:focus-visible, .field textarea:focus-visible { outline: 2px solid var(--accent); }
 
 .msg progress { display: block; width: 220px; margin-top: 6px; accent-color: var(--accent); }
+
+.mode select {
+	font: inherit; font-size: 14px; color: var(--text); background: var(--surface-2);
+	border: 1px solid #3a3a3c; border-radius: 999px; padding: 4px 10px;
+}
+.mode select:focus-visible { outline: 2px solid var(--accent); }

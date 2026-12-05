@@ -45,7 +45,7 @@
 			<button type="button" class="chip-x" id="attachment-clear" aria-label="Fotoğrafı kaldır">&times;</button>
 		</div>
 		<div class="modes" id="looks" role="group" aria-labelledby="looks-title" hidden>
-			<span class="modes-title" id="looks-title">Görünüm (duruş ve kıyafet korunur):</span>
+			<span class="modes-title" id="looks-title">Görünüm (yüz ve arka plan aynı kalır):</span>
 			<span id="look-list"></span>
 		</div>
 		<div class="modes" id="modes" role="group" aria-labelledby="modes-title" hidden>
@@ -55,6 +55,13 @@
 		</div>
 		<div class="mode" id="mode" hidden>
 			<span>Meme yazısı · <kbd>Üst yazı | Alt yazı</kbd></span>
+			<label class="sr-only" for="caption-font">Yazı tipi</label>
+			<select id="caption-font" title="Yazı tipi">
+				<option value="impact">Impact (klasik)</option>
+				<option value="anton">Anton</option>
+				<option value="bebas">Bebas Neue</option>
+				<option value="bangers">Bangers (çizgi roman)</option>
+			</select>
 			<button type="button" class="chip-x" id="mode-clear" aria-label="Meme yazısı modunu kapat">&times;</button>
 		</div>
 		<div class="bar">

@@ -198,3 +198,36 @@ def test_faces_are_given_in_the_photo_own_pixels_biggest_first(monkeypatch):
     assert (big["x"], big["y"], big["w"], big["h"]) == (200, 100, 120, 160)  # scaled back up by 2
     edge = next(f for f in found if f["x"] == 1000)
     assert edge["y"] + edge["h"] <= 1536 and edge["x"] + edge["w"] <= 2048  # kept inside the photo
+
+
+def test_a_model_already_here_is_used_before_downloading_a_better_one(card, monkeypatch):
+    """The setup downloads the best inpainting model; until then a request must not stall on it."""
+    import sys
+    from types import SimpleNamespace
+
+    card("NVIDIA GeForce GTX 1650", 4.0)
+    cached = {local_ai.INPAINT_MODELS[2]}
+    downloads = []
+
+    class Loader:
+        @staticmethod
+        def from_pretrained(model, local_files_only, **_):
+            if not local_files_only:
+                downloads.append(model)
+            if local_files_only and model not in cached:
+                raise OSError("not cached")
+            return SimpleNamespace(set_progress_bar_config=lambda **_: None, scheduler=SimpleNamespace(config={}))
+
+    monkeypatch.setattr(local_ai, "_place", lambda *a: None)
+    monkeypatch.setattr(local_ai, "unload", local_ai._pipes.clear)
+    monkeypatch.setitem(sys.modules, "diffusers", SimpleNamespace(
+        AutoPipelineForInpainting=Loader,
+        DPMSolverMultistepScheduler=SimpleNamespace(from_config=lambda *a, **k: "dpm"),
+    ))
+    monkeypatch.setitem(sys.modules, "torch", SimpleNamespace(float32="f32", float16="f16", backends=SimpleNamespace(cudnn=SimpleNamespace(benchmark=False))))
+    monkeypatch.delenv("LOCAL_INPAINT_MODEL", raising=False)
+    local_ai._pipes.clear()
+    pipe, dedicated = local_ai._inpaint()
+    assert dedicated and downloads == [] and list(local_ai._pipes) == [f"inpaint:{local_ai.INPAINT_MODELS[2]}"]
+    assert pipe.scheduler == "dpm"
+    local_ai._pipes.clear()

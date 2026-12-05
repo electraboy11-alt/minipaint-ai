@@ -261,7 +261,7 @@ async def find_person(image: UploadFile = File(...)) -> dict[str, Any]:
 
     def work() -> dict[str, Any]:
         found = faces.find(img)
-        grow = round(found[0]["w"] * 0.3) if found else round(max(img.size) * 0.03)
+        grow = round(found[0]["w"] * 0.45) if found else round(max(img.size) * 0.03)
         area = faces.person_mask(img, grow)
         red = Image.new("RGBA", img.size, (255, 59, 48, 255))
         red.putalpha(area)

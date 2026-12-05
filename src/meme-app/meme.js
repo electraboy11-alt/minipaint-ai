@@ -11,7 +11,18 @@ const BACKEND_KEY = 'ai_backend_url';
 // the editor's dev server (npm run server, port 8080): the backend's default port.
 const DEFAULT_BACKEND = location.protocol.startsWith('http') && location.port !== '8080' ? location.origin : 'http://localhost:8787';
 const MAX_SIDE = 1536;
-const CAPTION_FONT = 'Impact, "Anton", "Arial Black", "Helvetica Neue", sans-serif';
+const FALLBACK_FONTS = '"Meme Anton", Impact, "Arial Black", "Helvetica Neue", sans-serif';
+/** Caption fonts: Impact comes with Windows; the others are in src/meme-app/fonts (OFL). */
+const CAPTION_FONTS = {
+	impact: 'Impact, ' + FALLBACK_FONTS,
+	anton: FALLBACK_FONTS,
+	bebas: '"Meme Bebas Neue", ' + FALLBACK_FONTS,
+	bangers: '"Meme Bangers", ' + FALLBACK_FONTS,
+};
+const FONT_KEY = 'caption_font';
+function captionFont() {
+	return CAPTION_FONTS[document.getElementById('caption-font').value] || CAPTION_FONTS.impact;
+}
 
 const $ = (id) => document.getElementById(id);
 const chat = $('chat');
@@ -254,7 +265,7 @@ function upper(text) {
 }
 
 /** `current` with the top | bottom captions drawn on it, as a new canvas. */
-export function drawCaptions(source, text) {
+export function drawCaptions(source, text, font = captionFont()) {
 	const parts = text.split('|');
 	const top = upper((parts[0] || '').trim());
 	const bottom = upper(parts.slice(1).join('|').trim());
@@ -269,7 +280,7 @@ export function drawCaptions(source, text) {
 	const boxW = Math.max(1, W - 2 * margin);
 	const boxH = Math.max(1, H * MAX_BOX_SHARE);
 	const measureAt = (size) => {
-		ctx.font = 'bold ' + size + 'px ' + CAPTION_FONT;
+		ctx.font = 'bold ' + size + 'px ' + font;
 		return (s) => ctx.measureText(s).width;
 	};
 	for (const [edge, caption] of [['top', top], ['bottom', bottom]]) {
@@ -278,7 +289,7 @@ export function drawCaptions(source, text) {
 		const lineH = fit.size * LINE_HEIGHT;
 		const blockH = fit.lines.length * lineH;
 		let y = edge === 'top' ? margin : H - margin - blockH;
-		ctx.font = 'bold ' + fit.size + 'px ' + CAPTION_FONT;
+		ctx.font = 'bold ' + fit.size + 'px ' + font;
 		ctx.textAlign = 'center';
 		ctx.textBaseline = 'top';
 		ctx.lineJoin = 'round';
@@ -324,7 +335,7 @@ async function submit(chosen = null) {
 	try {
 		if (captionMode) {
 			if (document.fonts && document.fonts.load) {
-				await document.fonts.load('bold 40px ' + CAPTION_FONT).catch(() => null);
+				await document.fonts.load('bold 40px ' + captionFont()).catch(() => null);
 			}
 			showResult(el, drawCaptions(current, text), 'Meme: ' + text);
 		} else {
@@ -674,11 +685,11 @@ function allModes() {
 	return own.map((m) => ({ ...m, own: true })).concat(BUILTIN_MODES.filter((m) => !names.has(lower(m.name))));
 }
 
-/* Looks: change the body or the face a little and keep the rest (strength below 1 keeps the
- * pose, the clothes and the light). */
+/* Looks: change the body or the face and keep the rest (strength below 1 keeps the colours
+ * and roughly the pose; Kaslı yap goes far enough that the pose may change a little). */
 const LOOKS = [
-	{ name: 'Kaslı yap', area: 'body', strength: 0.6, prompt: 'muscular, bodybuilder physique, broad shoulders, big defined arms, photorealistic, natural lighting' },
-	{ name: 'Hafif fit', area: 'body', strength: 0.45, prompt: 'fit, athletic, toned body, photorealistic, natural lighting' },
+	{ name: 'Kaslı yap', area: 'body', strength: 0.8, prompt: 'photo of a very muscular athletic body, huge defined biceps, broad shoulders, big chest, visible veins on the arms, tight t-shirt, photorealistic, natural lighting, sharp focus' },
+	{ name: 'Hafif fit', area: 'body', strength: 0.6, prompt: 'photo of a fit athletic toned body, defined arms, photorealistic, natural lighting, sharp focus' },
 	{ name: 'Yakışıklı', area: 'face', strength: 0.3, prompt: 'handsome face, sharp jawline, clear skin, photorealistic, natural lighting' },
 ];
 
@@ -922,3 +933,12 @@ $('mode-form').addEventListener('submit', (e) => {
 renderLooks();
 renderModes();
 updateModes();
+
+{
+	const select = $('caption-font');
+	try { const saved = localStorage.getItem(FONT_KEY); if (saved && CAPTION_FONTS[saved]) select.value = saved; } catch (e) { /* default */ }
+	select.addEventListener('change', () => {
+		try { localStorage.setItem(FONT_KEY, select.value); } catch (e) { /* this time only */ }
+		prompt.focus();
+	});
+}
