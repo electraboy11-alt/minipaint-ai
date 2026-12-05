@@ -526,8 +526,25 @@ def give_streams() -> None:
         sys.stderr = log
 
 
+def watch_crashes() -> None:
+    """A crash inside native code (the graphics driver, running out of memory) leaves no
+    Python error; faulthandler still writes where it happened into the log."""
+    import faulthandler
+
+    try:
+        global _crash_log
+        _crash_log = open(LOG, "a", encoding="utf-8", buffering=1)
+        faulthandler.enable(file=_crash_log, all_threads=True)
+    except OSError:
+        pass
+
+
+_crash_log = None
+
+
 def main() -> None:
     give_streams()
+    watch_crashes()
     args = sys.argv[1:]
     try:
         if "--install-shortcut" in args:

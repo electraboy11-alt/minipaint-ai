@@ -164,7 +164,9 @@ async function callBackend(path, options) {
 	try {
 		r = await fetch(backendUrl() + path, options);
 	} catch (e) {
-		throw new Error('Yapay zekâ sunucusuna ulaşılamadı (' + backendUrl() + '). Backend çalışıyor mu?');
+		throw new Error(localAI
+			? 'Uygulama kapandı: yapay zekâ çalışırken çökmüş olabilir. Masaüstündeki simgeden yeniden aç. Yine olursa uygulama klasöründeki backend\\launch.log dosyasının son satırlarını gönder.'
+			: 'Yapay zekâ sunucusuna ulaşılamadı (' + backendUrl() + '). Uygulama kapalı olabilir: masaüstündeki simgeden yeniden aç.');
 	}
 	let j = null;
 	try { j = await r.json(); } catch (e) { j = null; }

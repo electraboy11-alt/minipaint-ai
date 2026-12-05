@@ -162,6 +162,7 @@ def _load(kind: str, model: str, loader: Any) -> Any:
     # One model in memory: drop the other one before loading this.
     if _pipes:
         unload()
+    _note(f"loading {model} (RAM {total_ram_gb():.1f} GB, free {free_ram_gb():.1f} GB)")
     import torch
 
     dev = device()
@@ -290,7 +291,9 @@ def is_black(img: Image.Image) -> bool:
 def _checked(make: Any) -> Image.Image:
     """Runs make() (which fetches its pipeline itself) and handles a black result: once more
     in full precision, then an error."""
+    _note("making a picture")
     out = make()
+    _note(f"picture made (free RAM {free_ram_gb():.1f} GB)")
     if is_black(out) and device() == "cuda" and not full_precision():
         remember_full_precision("a black picture in fp16")
         unload()
@@ -373,7 +376,16 @@ def warm_up() -> list[str]:
     return names
 
 
+def free_ram_gb() -> float:
+    """Memory still free in GB, or 0 when it cannot be read."""
+    return _ram(free=True)
+
+
 def total_ram_gb() -> float:
+    return _ram(free=False)
+
+
+def _ram(free: bool) -> float:
     """The computer's memory in GB, or 0 when it cannot be read."""
     try:
         if os.name == "nt":
@@ -389,9 +401,10 @@ def total_ram_gb() -> float:
             status = Status()
             status.dwLength = ctypes.sizeof(Status)
             if ctypes.windll.kernel32.GlobalMemoryStatusEx(ctypes.byref(status)):
-                return status.ullTotalPhys / 1024**3
+                return (status.ullAvailPhys if free else status.ullTotalPhys) / 1024**3
             return 0.0
-        return os.sysconf("SC_PAGE_SIZE") * os.sysconf("SC_PHYS_PAGES") / 1024**3
+        pages = os.sysconf("SC_AVPHYS_PAGES" if free else "SC_PHYS_PAGES")
+        return os.sysconf("SC_PAGE_SIZE") * pages / 1024**3
     except (AttributeError, OSError, ValueError):
         return 0.0
 
