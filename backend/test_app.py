@@ -254,3 +254,42 @@ def test_the_prompt_the_local_model_used_is_returned(local):
     r = client.post("/api/generate", json={"prompt": "güneş gözlüklü bir kedi"})
     assert r.status_code == 200 and r.json()["prompt_used"] == "a cat wearing sunglasses"
 
+
+
+def test_progress_lines_from_the_worker_are_shown_and_do_not_end_the_request(tmp_path, monkeypatch):
+    """The worker reports steps before its answer; the request must wait for the answer."""
+    import base64
+    import threading
+
+    import local_client
+
+    gate = tmp_path / "go"
+    worker = tmp_path / "steps.py"
+    worker.write_text(
+        "import json, os, sys, time, base64\n"
+        "sys.stdin.readline()\n"
+        "say = lambda m: (sys.stdout.write(json.dumps(m) + '\\n'), sys.stdout.flush())\n"
+        "say({'stage': 'load', 'what': 'm'})\n"
+        "say({'progress': 3, 'steps': 20})\n"
+        f"while not os.path.exists({str(gate)!r}): time.sleep(0.05)\n"
+        f"say({{'ok': True, 'image': {base64.b64encode(png(4, 2)).decode()!r}, 'prompt': 'a cat'}})\n"
+    )
+    monkeypatch.setattr(local_client, "WORKER", [str(worker)])
+    monkeypatch.setattr(local_client, "LOG", str(tmp_path / "worker.log"))
+    monkeypatch.setattr(local_client, "available", lambda: True)
+    monkeypatch.setenv("AI_PROVIDER", "local")
+    done = {}
+    t = threading.Thread(target=lambda: done.setdefault("r", client.post("/api/generate", json={"prompt": "a cat"})))
+    t.start()
+    for _ in range(200):
+        p = client.get("/api/progress").json()
+        if p["stage"] == "steps":
+            break
+        __import__("time").sleep(0.05)
+    assert p["busy"] and (p["step"], p["steps"]) == (3, 20)
+    assert "r" not in done  # still waiting for the picture
+    gate.write_text("")
+    t.join(10)
+    assert done["r"].status_code == 200 and done["r"].json()["image"]
+    assert not client.get("/api/progress").json()["busy"]
+    local_client._proc = None

@@ -99,6 +99,31 @@ def exit_reason(code: int) -> str:
     return f"çıkış kodu {code} (0x{unsigned:08X}{', ' + name if name else ''})"
 
 
+_status: dict[str, Any] = {"busy": False, "stage": None, "step": 0, "steps": 0, "since": 0.0}
+
+
+def _report(line: bytes) -> bool:
+    """Takes in a progress line from the worker; False for anything else (the answer)."""
+    try:
+        message = json.loads(line)
+    except ValueError:
+        return False
+    if "progress" in message:
+        _status.update(stage="steps", step=int(message["progress"]), steps=int(message.get("steps") or 0))
+        return True
+    if "stage" in message:
+        _status.update(stage=str(message["stage"]), step=0, steps=0)
+        return True
+    return False
+
+
+def progress() -> dict[str, Any]:
+    """What the running request is doing: stage (start, load, steps), step of steps, seconds."""
+    s = dict(_status)
+    s["seconds"] = round(time.time() - s.pop("since"), 1) if s["busy"] else 0
+    return s
+
+
 def _ask(request: dict[str, Any]) -> tuple[bytes, str]:
     global _proc
     with _lock:
@@ -107,11 +132,17 @@ def _ask(request: dict[str, Any]) -> tuple[bytes, str]:
         proc = _proc
         try:
             assert proc.stdin is not None and proc.stdout is not None
+            _status.update(busy=True, stage="start", step=0, steps=0, since=time.time())
             proc.stdin.write((json.dumps(request) + "\n").encode())
             proc.stdin.flush()
-            line = proc.stdout.readline()
+            while True:
+                line = proc.stdout.readline()
+                if not line or not _report(line):
+                    break
         except (BrokenPipeError, OSError):
             line = b""
+        finally:
+            _status.update(busy=False, stage=None)
         if not line:
             code = proc.wait(timeout=30)
             _proc = None

@@ -79,6 +79,43 @@ function workingMessage(note) {
 	});
 }
 
+/** While the computer works: how far it is ("Adım 7/20 · ~12 sn kaldı"), from /api/progress. Returns a stop function. */
+function watchProgress(el) {
+	const bar = document.createElement('progress');
+	bar.max = 1;
+	bar.hidden = true;
+	bar.setAttribute('aria-label', 'İlerleme');
+	const text = document.createElement('span');
+	text.className = 'note';
+	el.append(bar, text);
+	let stopped = false;
+	let firstStep = null;
+	const tick = async () => {
+		if (stopped) return;
+		let s = null;
+		try { s = await (await fetch(backendUrl() + '/api/progress')).json(); } catch (e) { s = null; }
+		if (stopped) return;
+		if (s && s.busy) {
+			if (s.stage === 'load') {
+				text.textContent = 'Model yükleniyor… (' + Math.round(s.seconds) + ' sn)';
+				bar.hidden = true;
+				firstStep = null;
+			} else if (s.stage === 'steps' && s.steps > 0) {
+				if (firstStep === null || s.step < firstStep.step) firstStep = { step: s.step, seconds: s.seconds };
+				const done = s.step - firstStep.step;
+				const per = done > 0 ? (s.seconds - firstStep.seconds) / done : 0;
+				const left = per > 0 ? Math.max(1, Math.round(per * (s.steps - s.step))) : null;
+				text.textContent = 'Adım ' + s.step + '/' + s.steps + (left ? ' · yaklaşık ' + left + ' sn kaldı' : '');
+				bar.hidden = false;
+				bar.value = s.step / s.steps;
+			}
+		}
+		setTimeout(tick, 1000);
+	};
+	setTimeout(tick, 700);
+	return () => { stopped = true; };
+}
+
 function showError(el, text) {
 	el.className = 'msg bot error';
 	el.removeAttribute('aria-label');
@@ -270,7 +307,7 @@ async function submit(chosen = null) {
 	busy = true;
 	send.disabled = true;
 	const mode = captionMode ? null : chosen || modeIn(text);
-	const shown = mode && current && !paintMask ? text + ' (yüz aynı kalır)' : text;
+	const shown = mode && current && !paintMask ? text + (mode.area ? '' : ' (yüz aynı kalır)') : text;
 	userMessage(shown, captionMode ? null : current && paintMask ? withPaint(current, paintMask) : current);
 	if (!chosen) prompt.value = '';
 	autoGrow();
@@ -283,6 +320,7 @@ async function submit(chosen = null) {
 		localAIUsed = true;
 	}
 	const el = workingMessage(note);
+	const stopProgress = localAI && !captionMode ? watchProgress(el) : () => {};
 	try {
 		if (captionMode) {
 			if (document.fonts && document.fonts.load) {
@@ -303,6 +341,7 @@ async function submit(chosen = null) {
 	} catch (e) {
 		showError(el, e.message || String(e));
 	} finally {
+		stopProgress();
 		busy = false;
 		send.disabled = false;
 		prompt.focus();
@@ -386,6 +425,7 @@ const healthChecked = (async () => {
 		j = null;
 	}
 	localAI = !!(j && j.provider === 'local');
+	if (localAI && j.page_file_gb !== null && j.page_file_gb !== undefined && j.ram_gb && j.ram_gb < 16 && j.page_file_gb < 16) pageFileNote(j.page_file_gb);
 	// Older backends have no "ready"; for them a key means ready.
 	if (j && (j.ready === undefined ? j.key_configured : j.ready)) return;
 	const el = addMessage('bot', () => {});
@@ -634,10 +674,56 @@ function allModes() {
 	return own.map((m) => ({ ...m, own: true })).concat(BUILTIN_MODES.filter((m) => !names.has(lower(m.name))));
 }
 
+/* Looks: change the body or the face a little and keep the rest (strength below 1 keeps the
+ * pose, the clothes and the light). */
+const LOOKS = [
+	{ name: 'Kaslı yap', area: 'body', strength: 0.6, prompt: 'muscular, bodybuilder physique, broad shoulders, big defined arms, photorealistic, natural lighting' },
+	{ name: 'Hafif fit', area: 'body', strength: 0.45, prompt: 'fit, athletic, toned body, photorealistic, natural lighting' },
+	{ name: 'Yakışıklı', area: 'face', strength: 0.3, prompt: 'handsome face, sharp jawline, clear skin, photorealistic, natural lighting' },
+];
+
+/** Paint below the chin, as wide as arms reach (the body), or just the face. */
+export function lookArea(width, height, face, area) {
+	const m = document.createElement('canvas');
+	m.width = width;
+	m.height = height;
+	const ctx = m.getContext('2d');
+	ctx.fillStyle = PAINT;
+	const cx = face.x + face.w / 2;
+	const cy = face.y + face.h / 2;
+	if (area === 'face') {
+		ctx.beginPath();
+		ctx.ellipse(cx, cy, face.w * 0.55, face.h * 0.55, 0, 0, Math.PI * 2);
+		ctx.fill();
+		return m;
+	}
+	const top = face.y + face.h * 0.9;
+	ctx.fillRect(Math.max(0, cx - face.w * 3.2), top, face.w * 6.4, height - top);
+	// Never into the face itself.
+	ctx.globalCompositeOperation = 'destination-out';
+	ctx.beginPath();
+	ctx.ellipse(cx, cy, face.w * 0.58, face.h * 0.56, 0, 0, Math.PI * 2);
+	ctx.fill();
+	ctx.globalCompositeOperation = 'source-over';
+	return m;
+}
+
+async function lookRequest(look, text) {
+	const more = extra(text, look);
+	const described = more ? look.prompt + ', ' + more : look.prompt;
+	if (!current) throw new Error('Önce + ile bir fotoğraf ekle.');
+	if (paintMask) return aiRequest(described, paintMask, look.strength);
+	const faces = await findFaces(current);
+	if (!faces.length) {
+		throw new Error('Fotoğrafta yüz bulamadım. “Değişecek yeri boya” ile değişecek yeri boyayıp yeniden “' + look.name + '” yaz.');
+	}
+	return aiRequest(described, lookArea(current.width, current.height, faces[0], look.area), look.strength);
+}
+
 /** The mode a typed message names ("mogger king yap"), longest name first, or null. */
 export function modeIn(text) {
 	const t = lower(text);
-	return allModes().slice().sort((a, b) => b.name.length - a.name.length).find((m) => t.includes(lower(m.name))) || null;
+	return LOOKS.concat(allModes()).sort((a, b) => b.name.length - a.name.length).find((m) => t.includes(lower(m.name))) || null;
 }
 
 /** The words of the message beyond the mode's name ("mogger king, gözlüklü" -> "gözlüklü"). */
@@ -682,6 +768,7 @@ export function everythingButFaces(width, height, faces) {
 }
 
 async function modeRequest(mode, text) {
+	if (mode.area) return lookRequest(mode, text);
 	const more = extra(text, mode);
 	const described = more ? mode.prompt + ', ' + more : mode.prompt;
 	if (!current) return aiRequest(described);
@@ -696,6 +783,49 @@ async function modeRequest(mode, text) {
 
 function updateModes() {
 	$('modes').hidden = !current || captionMode;
+	$('looks').hidden = !current || captionMode;
+}
+
+function renderLooks() {
+	const list = $('look-list');
+	list.textContent = '';
+	for (const look of LOOKS) {
+		const b = document.createElement('button');
+		b.type = 'button';
+		b.className = 'chip-btn';
+		b.textContent = look.name;
+		b.addEventListener('click', () => submit(look));
+		list.appendChild(b);
+	}
+}
+
+let pageFileShown = false;
+function pageFileNote(gb) {
+	if (pageFileShown) return;
+	pageFileShown = true;
+	try { if (localStorage.getItem('page_file_note') === 'hidden') return; } catch (e) { /* show it */ }
+	const el = addMessage('bot', (m) => {
+		m.innerHTML = '<p>Bilgisayarının <b>sanal belleği</b> (diske yazılan ek bellek) ' + Math.round(gb) + ' GB. 8 GB RAM ile model yüklenirken çökme ya da donma olabilir; 16-24 GB yapman önerilir:</p>'
+			+ '<ol><li>Başlat\'a <i>Gelişmiş sistem ayarlarını görüntüle</i> yaz ve aç.</li>'
+			+ '<li>Performans bölümünde <b>Ayarlar</b> → <b>Gelişmiş</b> → Sanal bellek: <b>Değiştir</b>.</li>'
+			+ '<li><i>Otomatik yönet</i> işaretini kaldır, C: sürücüsünü seç.</li>'
+			+ '<li><b>Özel boyut</b>: Başlangıç boyutu 16384, En büyük boyut 24576 (MB). <b>Ayarla</b>, <b>Tamam</b>.</li>'
+			+ '<li>Bilgisayarı yeniden başlat.</li></ol>';
+	});
+	const actions = document.createElement('div');
+	actions.className = 'actions';
+	const hide = document.createElement('button');
+	hide.type = 'button';
+	hide.textContent = 'Yaptım, bir daha gösterme';
+	hide.addEventListener('click', () => {
+		try { localStorage.setItem('page_file_note', 'hidden'); } catch (e) { /* only this time */ }
+		el.remove();
+		if (!chat.querySelector('.msg')) empty.hidden = false;
+		prompt.focus();
+	});
+	actions.appendChild(hide);
+	el.appendChild(actions);
+	empty.hidden = false;
 }
 
 function renderModes() {
@@ -748,5 +878,6 @@ $('mode-form').addEventListener('submit', (e) => {
 	renderModes();
 	prompt.focus();
 });
+renderLooks();
 renderModes();
 updateModes();

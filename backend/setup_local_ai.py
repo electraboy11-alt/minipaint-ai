@@ -116,16 +116,24 @@ def main() -> int:
 
     sys.path.insert(0, HERE)
     try:
-        from local_ai import total_ram_gb
+        from local_ai import page_file_gb, total_ram_gb
 
-        ram = total_ram_gb()
+        ram, page = total_ram_gb(), page_file_gb()
     except Exception:
-        ram = 0.0
+        ram, page = 0.0, None
     if ram:
         say(f"Bellek (RAM): {ram:.0f} GB.")
         if ram < 12:
             say("UYARI: 12 GB'tan az bellek var. Kurulum sırasında diğer programları (oyun, Chrome/Opera sekmeleri) kapat.")
 
+    if page is not None and ram and ram < 16 and page < 16:
+        say(f"\nUYARI: Windows sanal belleği (disk üzerindeki ek bellek) {page:.0f} GB. Bellek 8-16 GB olan bilgisayarlarda")
+        say("model yüklenirken uygulama çökebilir ya da bilgisayar donabilir. 16-24 GB'a çıkarman önerilir:")
+        say("  1. Başlat'a 'Gelişmiş sistem ayarlarını görüntüle' yaz ve aç.")
+        say("  2. Performans bölümünde Ayarlar > Gelişmiş sekmesi > Sanal bellek: Değiştir.")
+        say("  3. 'Tüm sürücüler için disk belleği dosyası boyutunu otomatik yönet' işaretini kaldır.")
+        say("  4. C: sürücüsünü seç, Özel boyut: Başlangıç boyutu 16384, En büyük boyut 24576 (MB) yaz, Ayarla, Tamam.")
+        say("  5. Bilgisayarı yeniden başlat. (Kurulum yine de devam ediyor.)")
     nvidia = has_nvidia() if SYSTEM != "Darwin" else False
     say("NVIDIA ekran kartı bulundu." if nvidia else "NVIDIA ekran kartı bulunamadı.")
     state = install_torch(nvidia)

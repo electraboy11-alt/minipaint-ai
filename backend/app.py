@@ -43,6 +43,7 @@ from PIL import Image, UnidentifiedImageError
 from pydantic import BaseModel, Field
 
 import faces
+import local_ai
 import local_client
 
 HERE = os.path.dirname(os.path.abspath(__file__))
@@ -189,7 +190,8 @@ def health() -> dict[str, Any]:
     key = bool(os.environ.get("OPENAI_API_KEY", "").strip())
     if provider() == "local":
         info = app.state.local.describe()
-        return {"ok": True, "provider": "local", "ready": info["ready"], "device": info["device"], "model": info["model"], "key_configured": key}
+        memory = {"ram_gb": round(local_ai.total_ram_gb(), 1), "page_file_gb": local_ai.page_file_gb()}
+        return {"ok": True, "provider": "local", "ready": info["ready"], "device": info["device"], "model": info["model"], "key_configured": key, **memory}
     return {"ok": True, "provider": "openai", "ready": key, "model": MODEL, "key_configured": key}
 
 
@@ -230,6 +232,14 @@ async def edit(
     kwargs["image"] = ("image.png", image_bytes, "image/png")
     client = app.state.client_factory()
     return first_image(call(lambda: client.images.edit(**kwargs)))
+
+
+@app.get("/api/progress")
+def progress() -> dict[str, Any]:
+    """How far the picture being made on this computer is (for the page's progress bar)."""
+    if provider() != "local" or not hasattr(app.state.local, "progress"):
+        return {"busy": False, "stage": None, "step": 0, "steps": 0, "seconds": 0}
+    return app.state.local.progress()
 
 
 @app.post("/api/faces")

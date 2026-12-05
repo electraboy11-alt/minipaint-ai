@@ -57,6 +57,24 @@ _pipes: dict[str, Any] = {}
 
 _device: str | None = None
 _inpaint_missing = False
+# Set by the worker to report progress: on_step(step, steps) and on_stage("load", model).
+on_step: Any = None
+on_stage: Any = None
+
+
+def _progress(pipe: Any) -> dict[str, Any]:
+    """Pipeline arguments that report each finished step to on_step."""
+    if on_step is None:
+        return {}
+
+    def step_end(p: Any, i: int, _t: Any, kwargs: dict[str, Any]) -> dict[str, Any]:
+        try:
+            on_step(i + 1, int(getattr(p, "num_timesteps", 0) or 0))
+        except Exception:
+            pass  # progress is a nicety; never let it stop a picture
+        return kwargs
+
+    return {"callback_on_step_end": step_end}
 
 
 def available() -> bool:
@@ -269,6 +287,8 @@ def _load(kind: str, model: str, loader: Any) -> Any:
     if _pipes:
         unload()
     _note(f"loading {model} (RAM {total_ram_gb():.1f} GB, free {free_ram_gb():.1f} GB)")
+    if on_stage is not None:
+        on_stage("load", model)
     import torch
 
     dev = device()
@@ -292,6 +312,11 @@ def _load(kind: str, model: str, loader: Any) -> Any:
             break
     if pipe is None:
         raise RuntimeError(f"model {model} could not be loaded: {errors[-1] if errors else 'unknown error'}")
+    if kind == "inpaint":
+        # DPM++ 2M Karras: as good in 20 steps as the default sampler in 30 or more.
+        from diffusers import DPMSolverMultistepScheduler
+
+        pipe.scheduler = DPMSolverMultistepScheduler.from_config(pipe.scheduler.config, use_karras_sigmas=True)
     _place(pipe, dev, fp32)
     pipe.set_progress_bar_config(disable=True)
     _pipes[key] = pipe
@@ -445,6 +470,7 @@ def generate(prompt: str, api_size: str) -> bytes:
             height=h,
             num_inference_steps=_steps(1, 25),
             guidance_scale=0.0 if turbo else 7.0,
+            **_progress(pipe),
         ).images[0]
 
     with _lock:
@@ -473,6 +499,7 @@ def edit(prompt: str, image: Image.Image, mask: Image.Image | None, strength: fl
             num_inference_steps=int(os.environ.get("LOCAL_EDIT_STEPS", "20") or 20),
             image_guidance_scale=1.5,
             guidance_scale=7.5,
+            **_progress(pipe),
         )
         _refuse_hidden(result)
         return result.images[0]
@@ -541,9 +568,10 @@ def _fill(prompt: str, rgb: Image.Image, mask: Image.Image, strength: float | No
         width=w,
         height=h,
         strength=strength if strength is not None else 1.0 if dedicated else 0.9 if turbo else 0.99,
-        num_inference_steps=int(os.environ.get("LOCAL_INPAINT_STEPS", "") or 0) or (4 if turbo else 25),
+        num_inference_steps=int(os.environ.get("LOCAL_INPAINT_STEPS", "") or 0) or (4 if turbo else 20 if dedicated else 25),
         guidance_scale=0.0 if turbo else 7.5,
         **kwargs,
+        **_progress(pipe),
     )
     _refuse_hidden(result)
     drawn = result.images[0]
@@ -595,21 +623,42 @@ def total_ram_gb() -> float:
     return _ram(free=False)
 
 
+def page_file_gb() -> float | None:
+    """Windows' page file (virtual memory on disk) in GB; None where it cannot be read."""
+    if os.name != "nt":
+        return None
+    try:
+        import ctypes
+
+        status = _MemoryStatus()
+        status.dwLength = ctypes.sizeof(_MemoryStatus)
+        if not ctypes.windll.kernel32.GlobalMemoryStatusEx(ctypes.byref(status)):
+            return None
+        # The commit limit is the memory plus the page file.
+        return max(0.0, (status.ullTotalPageFile - status.ullTotalPhys) / 1024**3)
+    except (AttributeError, OSError, ValueError):
+        return None
+
+
+if os.name == "nt":
+    import ctypes as _ctypes
+
+    class _MemoryStatus(_ctypes.Structure):
+        _fields_ = [("dwLength", _ctypes.c_ulong), ("dwMemoryLoad", _ctypes.c_ulong),
+                    ("ullTotalPhys", _ctypes.c_ulonglong), ("ullAvailPhys", _ctypes.c_ulonglong),
+                    ("ullTotalPageFile", _ctypes.c_ulonglong), ("ullAvailPageFile", _ctypes.c_ulonglong),
+                    ("ullTotalVirtual", _ctypes.c_ulonglong), ("ullAvailVirtual", _ctypes.c_ulonglong),
+                    ("ullAvailExtendedVirtual", _ctypes.c_ulonglong)]
+
+
 def _ram(free: bool) -> float:
     """The computer's memory in GB, or 0 when it cannot be read."""
     try:
         if os.name == "nt":
             import ctypes
 
-            class Status(ctypes.Structure):
-                _fields_ = [("dwLength", ctypes.c_ulong), ("dwMemoryLoad", ctypes.c_ulong),
-                            ("ullTotalPhys", ctypes.c_ulonglong), ("ullAvailPhys", ctypes.c_ulonglong),
-                            ("ullTotalPageFile", ctypes.c_ulonglong), ("ullAvailPageFile", ctypes.c_ulonglong),
-                            ("ullTotalVirtual", ctypes.c_ulonglong), ("ullAvailVirtual", ctypes.c_ulonglong),
-                            ("ullAvailExtendedVirtual", ctypes.c_ulonglong)]
-
-            status = Status()
-            status.dwLength = ctypes.sizeof(Status)
+            status = _MemoryStatus()
+            status.dwLength = ctypes.sizeof(_MemoryStatus)
             if ctypes.windll.kernel32.GlobalMemoryStatusEx(ctypes.byref(status)):
                 return (status.ullAvailPhys if free else status.ullTotalPhys) / 1024**3
             return 0.0

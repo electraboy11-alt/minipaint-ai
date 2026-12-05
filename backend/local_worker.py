@@ -6,7 +6,8 @@ per line on stdout, both JSON:
 
     {"op": "generate", "prompt": "...", "size": "1024x1024"}
     {"op": "edit", "prompt": "...", "image": "<base64 PNG>", "mask": "<base64 PNG>" | null}
-    -> {"ok": true, "image": "<base64 PNG>", "prompt": "<the English prompt used>"}
+    -> {"stage": "load", "what": "<model>"} and {"progress": 3, "steps": 20} lines, then
+       {"ok": true, "image": "<base64 PNG>", "prompt": "<the English prompt used>"}
      | {"ok": false, "error": "..."}
 
 A Turkish prompt is translated to English first (local_ai.english).
@@ -37,6 +38,14 @@ def main() -> int:
 
     def picture(data: str | None) -> Image.Image | None:
         return None if data is None else Image.open(io.BytesIO(base64.b64decode(data)))
+
+    def tell(message: dict) -> None:
+        answers.write(json.dumps(message) + "\n")
+        answers.flush()
+
+    # Progress lines come before the answer; the app shows them while the user waits.
+    local_ai.on_step = lambda step, steps: tell({"progress": step, "steps": steps})
+    local_ai.on_stage = lambda stage, what: tell({"stage": stage, "what": what})
 
     for line in sys.stdin:
         if not line.strip():
