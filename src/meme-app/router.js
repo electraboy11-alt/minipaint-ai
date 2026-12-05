@@ -1,0 +1,69 @@
+/*
+ * Picks the tool for a message about a photo, so each kind of request gets the treatment that
+ * suits it instead of one model doing everything:
+ *
+ *   caption     'üstüne "GÜÇ BENDE" yaz'   text drawn with a real font (no AI)
+ *   background  'arka planı uzay yap'      everything but the person is repainted
+ *   clothes     'takım elbise giydir'      the body below the face is repainted, strongly
+ *   hair        'sarı saç yap'             the hair above the face
+ *   face        'güneş gözlüğü tak'        the face, a little (identity kept)
+ *   body        'kaslı yap'                the body below the face
+ *   edit        'kış yap', anything else   the whole picture, by the instruction editor
+ *
+ * The rules are word lists, Turkish (with or without Turkish letters) and English; the order
+ * matters ("arka planı uzay yap" is about the background, not a character). Character modes
+ * (Büyücü, Mogger King, ...) are matched by name before this.
+ */
+
+/** Lower case by Turkish rules, Turkish letters folded to plain ones: "Kaslı" -> "kasli". */
+export function fold(text) {
+	let t;
+	try { t = text.toLocaleLowerCase('tr'); } catch (e) { t = text.toLowerCase(); }
+	return t.replace(/[çğıöşü]/g, (c) => ({ ç: 'c', ğ: 'g', ı: 'i', ö: 'o', ş: 's', ü: 'u' })[c]).replace(/i̇/g, 'i');
+}
+
+const has = (words) => new RegExp('(^|[^a-z])(' + words.join('|') + ')', 'i');
+
+const BACKGROUND = has(['arka ?plan', 'arkada', 'arkasi', 'arkasina', 'arkaya', 'background', 'backdrop', 'mekan', 'ortam']);
+const CLOTHES = has(['tisort', 't-shirt', 'tshirt', 'gomlek', 'ceket', 'kazak', 'elbise', 'takim', 'kiyafet', 'giydir', 'giysi', 'hoodie', 'forma', 'mont', 'palto', 'kostum', 'shirt', 'suit', 'jacket', 'dress', 'outfit', 'wearing']);
+const HAIR = has(['sac', 'kel\\b', 'percem', 'hair', 'bald', 'kafasina sapka', 'sapka']);
+const FACE_THING = has(['gozlu', 'sakal', 'biyi', 'makyaj', 'kupe', 'glasses', 'sunglasses', 'beard', 'mustache', 'makeup']);
+const FACE_LOOK = has(['yakisikli', 'guzel', 'cekici', 'genc', 'yasli', 'gulumse', 'gulen', 'handsome', 'beautiful', 'younger', 'older', 'smile', 'jawline', 'cene']);
+const BODY = has(['kasl', 'kas\\b', 'fit\\b', 'zayif', 'sisman', 'gobek', 'karin', 'omuz', 'pazu', 'dovme', 'muscular', 'muscle', 'abs\\b', 'biceps', 'shoulder', 'tattoo', 'slim', 'fat\\b']);
+const QUOTED = /["“”«»]([^"“”«»]+)["“”«»]/;
+const WRITE = has(['yaz', 'ekle', 'write', 'caption']);
+const BOTTOM = has(['alt', 'alta', 'altina', 'asagi', 'bottom']);
+
+const PHOTO = ', photorealistic, natural lighting, sharp focus';
+
+/**
+ * The tool for `text` about a photo: { tool, area, strength, label, prompt } or, for a caption,
+ * { tool: 'caption', caption: 'top | bottom', label }. `edit` means the whole picture.
+ */
+export function route(text) {
+	const t = fold(text);
+	const quoted = text.match(QUOTED);
+	if (quoted && WRITE.test(t)) {
+		const words = quoted[1].trim();
+		return { tool: 'caption', caption: BOTTOM.test(t) ? ' | ' + words : words, label: 'Yazı ekleniyor' };
+	}
+	if (BACKGROUND.test(t)) {
+		return { tool: 'background', area: 'background', strength: 1.0, prompt: text + ', background scenery' + PHOTO, label: 'Arka plan değişiyor, kişi aynı kalır' };
+	}
+	if (CLOTHES.test(t)) {
+		return { tool: 'clothes', area: 'body', strength: 0.95, prompt: text + PHOTO, label: 'Kıyafet değişiyor, yüz ve arka plan aynı kalır' };
+	}
+	if (HAIR.test(t)) {
+		return { tool: 'hair', area: 'hair', strength: 0.85, prompt: text + PHOTO, label: 'Saç değişiyor, yüz aynı kalır' };
+	}
+	if (FACE_THING.test(t)) {
+		return { tool: 'face', area: 'face', strength: 0.75, prompt: text + PHOTO, label: 'Yüze ekleniyor' };
+	}
+	if (FACE_LOOK.test(t)) {
+		return { tool: 'face', area: 'face', strength: 0.4, prompt: text + PHOTO, label: 'Yüz biraz değişiyor, kişi tanınır kalır' };
+	}
+	if (BODY.test(t)) {
+		return { tool: 'body', area: 'body', strength: 0.8, prompt: text + PHOTO, label: 'Vücut değişiyor, yüz ve arka plan aynı kalır' };
+	}
+	return { tool: 'edit', label: '' };
+}

@@ -252,17 +252,19 @@ async def find_faces(image: UploadFile = File(...)) -> dict[str, Any]:
 
 
 @app.post("/api/person")
-async def find_person(image: UploadFile = File(...)) -> dict[str, Any]:
-    """The faces and a mask of the people in the picture (red where a person is, a little
-    wider than they are, transparent elsewhere; base64 PNG at the picture's size)."""
+async def find_person(image: UploadFile = File(...), grow: float = Form(0.45)) -> dict[str, Any]:
+    """The faces and a mask of the people in the picture (red where a person is, transparent
+    elsewhere; base64 PNG at the picture's size), widened by `grow` times the face's width."""
     _, _, img = await read_png(image, "image")
+    if not 0 <= grow <= 1:
+        raise HTTPException(422, "grow must be between 0 and 1")
     if not faces.available():
         raise HTTPException(503, "yüz bulucu kurulu değil: uygulamayı kapatıp yeniden aç, eksik paket açılışta kurulur (olmazsa klasördeki Meme-Atolyesi-Windows dosyasına çift tıkla)")
 
     def work() -> dict[str, Any]:
         found = faces.find(img)
-        grow = round(found[0]["w"] * 0.45) if found else round(max(img.size) * 0.03)
-        area = faces.person_mask(img, grow)
+        pixels = round(found[0]["w"] * grow) if found else round(max(img.size) * 0.07 * grow)
+        area = faces.person_mask(img, pixels)
         red = Image.new("RGBA", img.size, (255, 59, 48, 255))
         red.putalpha(area)
         buf = io.BytesIO()

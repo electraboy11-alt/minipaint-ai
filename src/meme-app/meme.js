@@ -5,6 +5,7 @@
  * no cost). Talks to the same Python backend as the editor (backend/), which holds the key.
  */
 import { LINE_HEIGHT, MAX_BOX_SHARE, MAX_SIZE_SHARE, fit_caption } from '../js/libs/meme-fit.js';
+import { route } from './router.js';
 
 const BACKEND_KEY = 'ai_backend_url';
 // Served by the backend itself (the desktop launcher): talk to the same address. Served by
@@ -318,7 +319,10 @@ async function submit(chosen = null) {
 	busy = true;
 	send.disabled = true;
 	const mode = captionMode ? null : chosen || modeIn(text);
-	const shown = mode && current && !paintMask ? text + (mode.area ? '' : ' (yüz aynı kalır)') : text;
+	// A photo and free text: pick the tool for it (background, hair, body, a caption, ...).
+	const routed = !captionMode && !mode && current ? route(text) : null;
+	const tool = routed && (routed.tool === 'caption' || (!paintMask && routed.tool !== 'edit')) ? routed : null;
+	const shown = tool ? text + ' → ' + tool.label : mode && current && !paintMask ? text + (mode.area ? '' : ' (yüz aynı kalır)') : text;
 	userMessage(shown, captionMode ? null : current && paintMask ? withPaint(current, paintMask) : current);
 	if (!chosen) prompt.value = '';
 	autoGrow();
@@ -333,11 +337,15 @@ async function submit(chosen = null) {
 	const el = workingMessage(note);
 	const stopProgress = localAI && !captionMode ? watchProgress(el) : () => {};
 	try {
-		if (captionMode) {
+		if (captionMode || (tool && tool.tool === 'caption')) {
 			if (document.fonts && document.fonts.load) {
 				await document.fonts.load('bold 40px ' + captionFont()).catch(() => null);
 			}
-			showResult(el, drawCaptions(current, text), 'Meme: ' + text);
+			const words = tool ? tool.caption : text;
+			showResult(el, drawCaptions(current, words), 'Meme: ' + words);
+		} else if (tool) {
+			lastPromptUsed = null;
+			showResult(el, await toolRequest(tool), 'Yapay zekâ sonucu: ' + text);
 		} else {
 			lastPromptUsed = null;
 			showResult(el, await (mode ? modeRequest(mode, text) : aiRequest(text)), 'Yapay zekâ sonucu: ' + text);
@@ -709,9 +717,11 @@ export function bodyArea(person, face) {
 	return m;
 }
 
-async function findPerson(canvas) {
+/** grow: room left around the person, as a share of the face's width (more for bigger arms). */
+async function findPerson(canvas, grow = null) {
 	const body = new FormData();
 	body.append('image', await new Promise((res) => canvas.toBlob(res, 'image/png')), 'image.png');
+	if (grow !== null) body.append('grow', String(grow));
 	let r;
 	try {
 		r = await fetch(backendUrl() + '/api/person', { method: 'POST', body });
@@ -723,6 +733,56 @@ async function findPerson(canvas) {
 	if (r.status === 404) throw new Error('Bu sürümde kişi bulma yok: uygulamayı kapatıp yeni sürümü kur.');
 	if (!r.ok) throw new Error('Kişi bulunamadı: ' + (j && j.detail ? j.detail : 'HTTP ' + r.status));
 	return { faces: j.faces || [], person: await loadImage('data:image/png;base64,' + j.person) };
+}
+
+/** The hair: the person above the middle of the face, but not the face. */
+export function hairArea(person, face) {
+	const m = document.createElement('canvas');
+	m.width = person.width;
+	m.height = person.height;
+	const ctx = m.getContext('2d');
+	ctx.drawImage(person, 0, 0);
+	ctx.clearRect(0, face.y + face.h * 0.45, m.width, m.height);
+	ctx.globalCompositeOperation = 'destination-out';
+	ctx.beginPath();
+	ctx.ellipse(face.x + face.w / 2, face.y + face.h / 2, face.w * 0.5, face.h * 0.5, 0, 0, Math.PI * 2);
+	ctx.fill();
+	ctx.globalCompositeOperation = 'source-over';
+	return m;
+}
+
+/** Everything but the person. */
+export function backgroundArea(person) {
+	const m = document.createElement('canvas');
+	m.width = person.width;
+	m.height = person.height;
+	const ctx = m.getContext('2d');
+	ctx.fillStyle = PAINT;
+	ctx.fillRect(0, 0, m.width, m.height);
+	ctx.globalCompositeOperation = 'destination-out';
+	ctx.drawImage(person, 0, 0);
+	ctx.globalCompositeOperation = 'source-over';
+	return m;
+}
+
+/** A request the router chose a tool for: the area comes from the face and person finders. */
+async function toolRequest(tool) {
+	const noFace = 'Fotoğrafta yüz bulamadım. “Değişecek yeri boya” ile değişecek yeri boyayıp aynı isteği yeniden yaz.';
+	let area;
+	if (tool.area === 'background') {
+		const found = await findPerson(current, 0);
+		area = backgroundArea(found.person);
+	} else if (tool.area === 'face') {
+		const faces = await findFaces(current);
+		if (!faces.length) throw new Error(noFace);
+		area = lookArea(current.width, current.height, faces[0], 'face');
+	} else {
+		const found = await findPerson(current);
+		if (!found.faces.length) throw new Error(noFace);
+		area = tool.area === 'hair' ? hairArea(found.person, found.faces[0]) : bodyArea(found.person, found.faces[0]);
+	}
+	if (!hasPaint(area)) throw new Error('Değişecek yeri bulamadım. “Değişecek yeri boya” ile o yeri boyayıp aynı isteği yeniden yaz.');
+	return aiRequest(tool.prompt, area, tool.strength);
 }
 
 /** Paint below the chin, as wide as arms reach (the body), or just the face. */
