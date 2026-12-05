@@ -66,6 +66,15 @@ def default_client() -> Any:
 
 app = FastAPI(title="miniPaint AI backend")
 app.add_middleware(CORSMiddleware, allow_origins=ORIGINS, allow_methods=["GET", "POST"], allow_headers=["*"])
+
+
+@app.middleware("http")
+async def no_stale_pages(request: Request, call_next: Callable[[Request], Any]) -> Any:
+    """The browser must check for a newer page and script on every load, or after an update
+    it keeps running the old ones from its cache."""
+    response = await call_next(request)
+    response.headers.setdefault("Cache-Control", "no-cache")
+    return response
 # Tests replace this to avoid real (paid) calls.
 app.state.client_factory: Callable[[], Any] = default_client
 # The on-this-computer models; tests replace it as well.

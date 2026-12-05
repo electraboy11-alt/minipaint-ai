@@ -242,3 +242,8 @@ def test_a_crashing_worker_is_reported_and_the_app_stays_up(tmp_path, monkeypatc
     assert client.get("/api/health").status_code == 200
     # The next request starts a new worker instead of reusing the dead one.
     assert client.post("/api/generate", json={"prompt": "a cat"}).status_code == 502
+
+
+def test_pages_are_not_kept_stale_by_the_browser():
+    for path in ["/meme.html", "/src/meme-app/meme.js"]:
+        assert client.get(path).headers["cache-control"] == "no-cache", path
