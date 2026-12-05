@@ -99,7 +99,7 @@ def exit_reason(code: int) -> str:
     return f"çıkış kodu {code} (0x{unsigned:08X}{', ' + name if name else ''})"
 
 
-def _ask(request: dict[str, Any]) -> bytes:
+def _ask(request: dict[str, Any]) -> tuple[bytes, str]:
     global _proc
     with _lock:
         if _proc is None or _proc.poll() is not None:
@@ -120,7 +120,7 @@ def _ask(request: dict[str, Any]) -> bytes:
     answer = json.loads(line)
     if not answer.get("ok"):
         raise RuntimeError(answer.get("error") or "unknown error")
-    return base64.b64decode(answer["image"])
+    return base64.b64decode(answer["image"]), str(answer.get("prompt") or request["prompt"])
 
 
 def _b64png(img: Image.Image | None) -> str | None:
@@ -131,9 +131,10 @@ def _b64png(img: Image.Image | None) -> str | None:
     return base64.b64encode(buf.getvalue()).decode("ascii")
 
 
-def generate(prompt: str, api_size: str) -> bytes:
+def generate(prompt: str, api_size: str) -> tuple[bytes, str]:
+    """The PNG and the (English) prompt the model was given."""
     return _ask({"op": "generate", "prompt": prompt, "size": api_size})
 
 
-def edit(prompt: str, image: Image.Image, mask: Image.Image | None) -> bytes:
+def edit(prompt: str, image: Image.Image, mask: Image.Image | None) -> tuple[bytes, str]:
     return _ask({"op": "edit", "prompt": prompt, "image": _b64png(image), "mask": _b64png(mask)})

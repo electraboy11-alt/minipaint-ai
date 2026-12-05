@@ -6,7 +6,8 @@
 
 It installs PyTorch (the build for an NVIDIA graphics card when there is one), diffusers and
 the other packages in requirements-local.txt into this Python, downloads the models once
-(about 10-12 GB, into the Hugging Face cache in the home folder) and writes AI_PROVIDER=local
+(about 10-12 GB with the Turkish-to-English translator, into the Hugging Face cache in
+the home folder) and writes AI_PROVIDER=local
 into backend/.env. Run it with the app's Python: the Yerel-Yapay-Zeka-Kur launchers do.
 """
 
@@ -136,6 +137,9 @@ def main() -> int:
     if not pip("-r", os.path.join(HERE, "requirements-local.txt")):
         say("\nPaketler kurulamadı. Yukarıdaki hatayı bana gönder.")
         return 1
+    # For translating Turkish prompts; optional, so a failure does not stop the setup.
+    if not pip("sentencepiece"):
+        say("\nÇeviri paketi kurulamadı; Türkçe istekler çevrilmeden gider (İngilizce yazabilirsin).")
 
     say("\nModeller indiriliyor ve deneniyor (ilk seferde uzun sürer)...")
     sys.path.insert(0, HERE)

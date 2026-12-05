@@ -20,7 +20,11 @@ Cards under 6 GB (and fp32 on cards under 12 GB) use sd-turbo, which is small en
 sit entirely on a 4 GB card in fp16. A picture that is still black is reported as an
 error, never returned as a result.
 
-Only one model is held in memory at a time (generation and masked edits share one): in
+The image models understand English only. A Turkish prompt is first translated on this
+computer (LOCAL_TRANSLATE_MODEL, Helsinki-NLP/opus-mt-tr-en, about 300 MB, on the processor,
+licence CC BY 4.0); without that model the prompt goes as it is.
+
+Only one image model is held in memory at a time (generation and masked edits share one): in
 fp32 each takes several GB, and two at once can fill an 8 GB computer until it freezes.
 
 The packages (torch, diffusers, ...) are optional: without them `available()` is False and
@@ -148,6 +152,71 @@ def describe() -> dict[str, Any]:
         name, mem = gpu()
         info.update(gpu=name, gpu_memory_gb=round(mem, 1), precision="fp32" if full_precision() else "fp16")
     return info
+
+
+TURKISH_LETTERS = set("çğıöşüÇĞİÖŞÜ")
+# Common Turkish words that are written without Turkish letters.
+TURKISH_WORDS = {
+    "bir", "ve", "ile", "gibi", "bu", "su", "olan", "icin", "yap", "ekle", "kedi", "kopek",
+    "adam", "kadin", "cocuk", "arka", "plan", "renkli", "komik", "uzay", "deniz", "araba",
+    "ev", "orman", "sapka", "takim", "elbise", "gece", "sabah", "yaz", "kis", "kirmizi",
+    "mavi", "yesil", "sari", "siyah", "beyaz", "buyuk", "kucuk", "giymis", "takmis", "olsun",
+    "yapar", "mi", "mu", "da", "de", "ama", "cok", "en", "daha", "resmi", "fotograf",
+}
+_translator: tuple[Any, Any] | None = None
+
+
+def looks_turkish(text: str) -> bool:
+    if any(c in TURKISH_LETTERS for c in text):
+        return True
+    words = {w.strip(".,!?;:'\"()").lower() for w in text.split()}
+    return len(words & TURKISH_WORDS) >= 1
+
+
+def translate_model() -> str:
+    return os.environ.get("LOCAL_TRANSLATE_MODEL", "").strip() or "Helsinki-NLP/opus-mt-tr-en"
+
+
+def _load_translator() -> tuple[Any, Any]:
+    global _translator
+    if _translator is None:
+        from transformers import MarianMTModel, MarianTokenizer
+
+        name = translate_model()
+        last: Exception | None = None
+        for local_only in (True, False):
+            try:
+                tok = MarianTokenizer.from_pretrained(name, local_files_only=local_only)
+                model = MarianMTModel.from_pretrained(name, local_files_only=local_only)
+                break
+            except Exception as e:  # not cached yet, or no internet
+                last = e
+        else:
+            raise RuntimeError(f"translation model {name} could not be loaded: {last}")
+        model.eval()  # small: stays on the processor, the card keeps its memory for images
+        _translator = (tok, model)
+        _note(f"loaded translation model {name}")
+    return _translator
+
+
+def english(prompt: str) -> str:
+    """The prompt in English for the image models: Turkish is translated, anything else and
+    any failure leave it as it is."""
+    if not looks_turkish(prompt):
+        return prompt
+    try:
+        import torch
+
+        tok, model = _load_translator()
+        with torch.no_grad():
+            batch = tok([prompt], return_tensors="pt", truncation=True, max_length=256)
+            out = model.generate(**batch, max_new_tokens=128, num_beams=4)
+        text = tok.decode(out[0], skip_special_tokens=True).strip()
+    except Exception as e:
+        _note(f"translation failed, prompt used as written: {type(e).__name__}: {e}")
+        return prompt
+    _note(f"translated {prompt!r} -> {text!r}")
+    return text or prompt
 
 
 def describe_without_torch() -> dict[str, Any]:
@@ -380,6 +449,11 @@ def warm_up() -> list[str]:
         _instruct()
         names.append(edit_model())
         unload()
+    try:
+        _load_translator()
+        names.append(translate_model())
+    except Exception as e:  # optional: without it Turkish prompts go untranslated
+        _note(f"translation model not available: {e}")
     return names
 
 

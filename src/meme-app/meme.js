@@ -60,6 +60,8 @@ function userMessage(text, canvas) {
 
 /** Set from /api/health: the AI runs on this computer, so the first answer waits for the model to load. */
 let localAI = false;
+/** The prompt the local model was actually given (translated to English), from the last answer. */
+let lastPromptUsed = null;
 let localAIUsed = false;
 
 function workingMessage(note) {
@@ -175,6 +177,7 @@ async function callBackend(path, options) {
 		throw new Error('İstek başarısız: ' + detail);
 	}
 	if (!j || !j.image) throw new Error('Sunucu görsel döndürmedi.');
+	lastPromptUsed = j.prompt_used || null;
 	const img = await loadImage('data:image/png;base64,' + j.image);
 	return toCanvas(img, img.width, img.height);
 }
@@ -275,7 +278,15 @@ async function submit() {
 			}
 			showResult(el, drawCaptions(current, text), 'Meme: ' + text);
 		} else {
+			lastPromptUsed = null;
 			showResult(el, await aiRequest(text), 'Yapay zekâ sonucu: ' + text);
+			if (lastPromptUsed && lastPromptUsed !== text) {
+				const used = document.createElement('p');
+				used.className = 'note';
+				used.textContent = 'Modele İngilizce gitti: “' + lastPromptUsed + '”';
+				el.appendChild(used);
+				scrollDown();
+			}
 		}
 	} catch (e) {
 		showError(el, e.message || String(e));

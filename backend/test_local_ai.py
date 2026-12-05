@@ -87,3 +87,20 @@ def test_only_one_model_is_kept_in_memory(card, monkeypatch):
 
 def test_total_ram_is_read():
     assert local_ai.total_ram_gb() > 0
+
+
+def test_turkish_prompts_are_recognised_and_english_ones_left_alone():
+    assert local_ai.looks_turkish("güneş gözlüklü bir kedi")
+    assert local_ai.looks_turkish("kedi ve kopek")  # no Turkish letters
+    assert not local_ai.looks_turkish("a cat wearing sunglasses")
+    assert local_ai.english("a cat wearing sunglasses") == "a cat wearing sunglasses"
+
+
+def test_without_the_translator_the_prompt_goes_as_written(monkeypatch, tmp_path):
+    monkeypatch.setattr(local_ai, "HERE", str(tmp_path))
+
+    def missing():
+        raise RuntimeError("not downloaded")
+
+    monkeypatch.setattr(local_ai, "_load_translator", missing)
+    assert local_ai.english("güneş gözlüklü bir kedi") == "güneş gözlüklü bir kedi"

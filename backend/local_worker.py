@@ -6,7 +6,10 @@ per line on stdout, both JSON:
 
     {"op": "generate", "prompt": "...", "size": "1024x1024"}
     {"op": "edit", "prompt": "...", "image": "<base64 PNG>", "mask": "<base64 PNG>" | null}
-    -> {"ok": true, "image": "<base64 PNG>"} | {"ok": false, "error": "..."}
+    -> {"ok": true, "image": "<base64 PNG>", "prompt": "<the English prompt used>"}
+     | {"ok": false, "error": "..."}
+
+A Turkish prompt is translated to English first (local_ai.english).
 
 Everything else the libraries print goes to stderr, which the app sends to a log file.
 """
@@ -40,17 +43,21 @@ def main() -> int:
             continue
         try:
             req = json.loads(line)
+            prompt = local_ai.english(req["prompt"])
             if req.get("op") == "generate":
-                png = local_ai.generate(req["prompt"], req.get("size", "auto"))
+                png = local_ai.generate(prompt, req.get("size", "auto"))
             elif req.get("op") == "edit":
-                png = local_ai.edit(req["prompt"], picture(req["image"]), picture(req.get("mask")))
+                png = local_ai.edit(prompt, picture(req["image"]), picture(req.get("mask")))
             else:
                 raise ValueError(f"unknown op {req.get('op')!r}")
-            answer = {"ok": True, "image": base64.b64encode(png).decode("ascii")}
+            answer = {"ok": True, "image": base64.b64encode(png).decode("ascii"), "prompt": prompt}
         except Exception as e:
             answer = {"ok": False, "error": f"{type(e).__name__}: {e}"}
-        answers.write(json.dumps(answer) + "\n")
-        answers.flush()
+        try:
+            answers.write(json.dumps(answer) + "\n")
+            answers.flush()
+        except OSError:
+            return 0  # the app has quit (Windows reports a closed pipe as EINVAL)
     return 0
 
 

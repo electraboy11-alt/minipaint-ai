@@ -255,12 +255,25 @@ def quit_window(on_quit) -> bool:
         import tkinter as tk
     except ImportError:
         return False
+    from tkinter import messagebox
+
     root = tk.Tk()
     root.title(NAME)
     root.resizable(False, False)
-    tk.Label(root, text=f"{NAME} çalışıyor.\nTarayıcıda açıldı: {URL}", padx=24, pady=16, justify="center").pack()
+    tk.Label(
+        root,
+        text=f"{NAME} çalışıyor.\nTarayıcıda açıldı: {URL}\n\nBu pencere açık kaldıkça uygulama çalışır.\nKapatma; istersen simge durumuna küçült.",
+        padx=24, pady=16, justify="center",
+    ).pack()
     tk.Button(root, text="Tarayıcıda yeniden aç", command=open_page).pack(pady=(0, 6))
     tk.Button(root, text="Uygulamayı kapat", command=root.destroy).pack(pady=(0, 16))
+
+    def ask_before_closing() -> None:
+        # The window's X is easy to press by mistake, and closing it ends the app.
+        if messagebox.askyesno(NAME, "Uygulama kapansın mı?\n\nKapanırsa sayfadaki yapay zekâ ve meme oluşturma çalışmaz.", parent=root):
+            root.destroy()
+
+    root.protocol("WM_DELETE_WINDOW", ask_before_closing)
     root.mainloop()
     on_quit()
     return True

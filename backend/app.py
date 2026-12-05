@@ -109,10 +109,14 @@ def local_engine() -> Any:
     return engine
 
 
-def local_call(fn: Callable[[], bytes]) -> dict[str, str]:
-    """Runs a local model, turning its failure into a 502 with a readable cause."""
+def local_call(fn: Callable[[], Any]) -> dict[str, str]:
+    """Runs a local model, turning its failure into a 502 with a readable cause. The engine
+    returns the PNG, or the PNG and the prompt it actually used (translated to English)."""
+    used = None
     try:
         data = fn()
+        if isinstance(data, tuple):
+            data, used = data
     except HTTPException:
         raise
     except Exception as e:
@@ -120,7 +124,10 @@ def local_call(fn: Callable[[], bytes]) -> dict[str, str]:
         if "out of memory" in text.lower():
             text = "ekran kartının belleği yetmedi; daha küçük bir resim dene ya da diğer programları kapat (" + text + ")"
         raise HTTPException(502, f"local model error: {text}") from e
-    return {"image": base64.b64encode(data).decode("ascii")}
+    answer = {"image": base64.b64encode(data).decode("ascii")}
+    if used:
+        answer["prompt_used"] = used
+    return answer
 
 
 class GenerateRequest(BaseModel):

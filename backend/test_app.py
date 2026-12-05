@@ -247,3 +247,9 @@ def test_a_crashing_worker_is_reported_and_the_app_stays_up(tmp_path, monkeypatc
 def test_pages_are_not_kept_stale_by_the_browser():
     for path in ["/meme.html", "/src/meme-app/meme.js"]:
         assert client.get(path).headers["cache-control"] == "no-cache", path
+
+
+def test_the_prompt_the_local_model_used_is_returned(local):
+    local.generate = lambda prompt, size: (png(4, 2), "a cat wearing sunglasses")
+    r = client.post("/api/generate", json={"prompt": "güneş gözlüklü bir kedi"})
+    assert r.status_code == 200 and r.json()["prompt_used"] == "a cat wearing sunglasses"
