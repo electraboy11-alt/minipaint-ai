@@ -136,5 +136,5 @@ def generate(prompt: str, api_size: str) -> tuple[bytes, str]:
     return _ask({"op": "generate", "prompt": prompt, "size": api_size})
 
 
-def edit(prompt: str, image: Image.Image, mask: Image.Image | None) -> tuple[bytes, str]:
-    return _ask({"op": "edit", "prompt": prompt, "image": _b64png(image), "mask": _b64png(mask)})
+def edit(prompt: str, image: Image.Image, mask: Image.Image | None, strength: float | None = None) -> tuple[bytes, str]:
+    return _ask({"op": "edit", "prompt": prompt, "image": _b64png(image), "mask": _b64png(mask), "strength": strength})

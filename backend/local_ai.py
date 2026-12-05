@@ -224,17 +224,27 @@ def english(prompt: str) -> str:
     any failure leave it as it is."""
     if not looks_turkish(prompt):
         return prompt
+    parts = [p.strip() for p in prompt.split(",") if p.strip()]
+    turkish = [looks_turkish(p) for p in parts]
+    # An English description with Turkish words added ("a wizard..., gözlüklü"): only the
+    # Turkish parts are translated, so the English stays as written.
+    pieces = parts if not all(turkish) else [prompt]
+    to_translate = [p for p, t in zip(parts, turkish) if t] if not all(turkish) else [prompt]
     try:
         import torch
 
         tok, model = _load_translator()
         with torch.no_grad():
-            batch = tok([prompt], return_tensors="pt", truncation=True, max_length=256)
+            batch = tok(to_translate, return_tensors="pt", padding=True, truncation=True, max_length=256)
             out = model.generate(**batch, max_new_tokens=128, num_beams=4)
-        text = tok.decode(out[0], skip_special_tokens=True).strip()
+        done = iter(tok.decode(o, skip_special_tokens=True).strip() for o in out)
     except Exception as e:
         _note(f"translation failed, prompt used as written: {type(e).__name__}: {e}")
         return prompt
+    if all(turkish):
+        text = next(done)
+    else:
+        text = ", ".join(next(done) or p if t else p for p, t in zip(pieces, turkish))
     _note(f"translated {prompt!r} -> {text!r}")
     return text or prompt
 
@@ -441,8 +451,9 @@ def generate(prompt: str, api_size: str) -> bytes:
         return _png(_checked(make))
 
 
-def edit(prompt: str, image: Image.Image, mask: Image.Image | None) -> bytes:
-    """The edited picture, at the size it came in."""
+def edit(prompt: str, image: Image.Image, mask: Image.Image | None, strength: float | None = None) -> bytes:
+    """The edited picture, at the size it came in. strength (masked edits): how far the
+    painted area may move from the photo; 1 ignores what was there, lower keeps the pose."""
     original_size = image.size
     rgb = image.convert("RGB")
     # The processor is many times slower than a graphics card: work on a smaller picture there.
@@ -451,7 +462,7 @@ def edit(prompt: str, image: Image.Image, mask: Image.Image | None) -> bytes:
 
     if mask is not None:
         with _lock:
-            out, _ = _checked(lambda: _fill(prompt, rgb, mask), drawn=lambda r: r[1])
+            out, _ = _checked(lambda: _fill(prompt, rgb, mask, strength), drawn=lambda r: r[1])
         return _png(out)
 
     def make() -> Image.Image:
@@ -501,7 +512,7 @@ def crop_box(area: Image.Image, side: int = 512) -> tuple[int, int, int, int] | 
     return x0, y0, x1, y1
 
 
-def _fill(prompt: str, rgb: Image.Image, mask: Image.Image) -> tuple[Image.Image, Image.Image]:
+def _fill(prompt: str, rgb: Image.Image, mask: Image.Image, strength: float | None = None) -> tuple[Image.Image, Image.Image]:
     """Fills the painted area. Returns the whole picture (unchanged outside the area) and
     what the model drew."""
     from PIL import ImageFilter
@@ -529,7 +540,7 @@ def _fill(prompt: str, rgb: Image.Image, mask: Image.Image) -> tuple[Image.Image
         mask_image=crop_area.filter(ImageFilter.MaxFilter(9)).resize((w, h), Image.NEAREST),
         width=w,
         height=h,
-        strength=1.0 if dedicated else 0.9 if turbo else 0.99,
+        strength=strength if strength is not None else 1.0 if dedicated else 0.9 if turbo else 0.99,
         num_inference_steps=int(os.environ.get("LOCAL_INPAINT_STEPS", "") or 0) or (4 if turbo else 25),
         guidance_scale=0.0 if turbo else 7.5,
         **kwargs,

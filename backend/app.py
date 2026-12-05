@@ -42,6 +42,7 @@ from fastapi.staticfiles import StaticFiles
 from PIL import Image, UnidentifiedImageError
 from pydantic import BaseModel, Field
 
+import faces
 import local_client
 
 HERE = os.path.dirname(os.path.abspath(__file__))
@@ -208,6 +209,7 @@ async def edit(
     image: UploadFile = File(...),
     mask: UploadFile | None = File(None),
     size: str = Form("auto"),
+    strength: float | None = Form(None),
 ) -> dict[str, str]:
     prompt, size = check_prompt(prompt), check_size(size)
     image_bytes, image_size, image_img = await read_png(image, "image")
@@ -222,10 +224,21 @@ async def edit(
         kwargs["mask"] = ("mask.png", mask_bytes, "image/png")
     if provider() == "local":
         engine = local_engine()
-        return await run_in_threadpool(local_call, lambda: engine.edit(prompt, image_img, mask_img))
+        if strength is not None and not 0.3 <= strength <= 1.0:
+            raise HTTPException(422, "strength must be between 0.3 and 1.0")
+        return await run_in_threadpool(local_call, lambda: engine.edit(prompt, image_img, mask_img, strength))
     kwargs["image"] = ("image.png", image_bytes, "image/png")
     client = app.state.client_factory()
     return first_image(call(lambda: client.images.edit(**kwargs)))
+
+
+@app.post("/api/faces")
+async def find_faces(image: UploadFile = File(...)) -> dict[str, Any]:
+    """Faces in the picture (boxes in its pixels, biggest first), found on this computer."""
+    _, _, img = await read_png(image, "image")
+    if not faces.available():
+        raise HTTPException(503, "yüz bulucu kurulu değil: uygulamayı kapatıp masaüstündeki simgeden yeniden aç (eksik paket kurulur)")
+    return {"faces": await run_in_threadpool(faces.find, img)}
 
 
 def console_python() -> str:

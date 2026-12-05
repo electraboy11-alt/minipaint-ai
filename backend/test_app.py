@@ -121,7 +121,7 @@ class FakeLocal:
         self.calls.append(("generate", prompt, size))
         return png(4, 2)
 
-    def edit(self, prompt, image, mask):
+    def edit(self, prompt, image, mask, strength=None):
         self.calls.append(("edit", prompt, image.size, mask is not None))
         return png(*image.size)
 
@@ -253,3 +253,4 @@ def test_the_prompt_the_local_model_used_is_returned(local):
     local.generate = lambda prompt, size: (png(4, 2), "a cat wearing sunglasses")
     r = client.post("/api/generate", json={"prompt": "güneş gözlüklü bir kedi"})
     assert r.status_code == 200 and r.json()["prompt_used"] == "a cat wearing sunglasses"
+

@@ -150,3 +150,51 @@ def test_a_hidden_result_is_reported_and_not_taken_for_the_fp16_fault(card, monk
     with pytest.raises(local_ai.Blocked, match="güvenlik"):
         local_ai.edit("x", Image.new("RGB", (64, 64)), masked((64, 64), (0, 0, 32, 32)))
     assert not local_ai.full_precision()
+
+
+def test_turkish_words_added_to_an_english_description_are_translated_alone(monkeypatch):
+    import contextlib
+    import sys
+    from types import SimpleNamespace
+
+    seen = []
+
+    class Tok:
+        def __call__(self, texts, **_):
+            seen.extend(texts)
+            return {"texts": texts}
+
+        def decode(self, out, **_):
+            return f"<{out}>"
+
+    model = SimpleNamespace(generate=lambda texts, **_: texts)
+    monkeypatch.setattr(local_ai, "_load_translator", lambda: (Tok(), model))
+    monkeypatch.setitem(sys.modules, "torch", SimpleNamespace(no_grad=contextlib.nullcontext))
+    out = local_ai.english("a person as a wizard, pointed hat, güneş gözlüklü")
+    assert seen == ["güneş gözlüklü"]
+    assert out == "a person as a wizard, pointed hat, <güneş gözlüklü>"  # only that piece replaced
+    seen.clear()
+    local_ai.english("güneş gözlüklü, şapkalı bir kedi")  # all Turkish: one piece, for context
+    assert seen == ["güneş gözlüklü, şapkalı bir kedi"]
+
+
+def test_faces_are_given_in_the_photo_own_pixels_biggest_first(monkeypatch):
+    import sys
+    from types import SimpleNamespace
+
+    import numpy as np
+
+    import faces
+
+    class Detector:
+        def detect(self, bgr):
+            assert max(bgr.shape[:2]) <= faces.SEARCH_SIDE  # searched in a smaller copy
+            return 1, np.array([[10, 10, 20, 20, 0.9], [100, 50, 60, 80, 0.95], [500, 300, 40, 40, 0.8]])
+
+    monkeypatch.setitem(sys.modules, "cv2", SimpleNamespace(FaceDetectorYN=SimpleNamespace(create=lambda *a: Detector())))
+    found = faces.find(Image.new("RGB", (2048, 1536)))
+    assert [f["w"] * f["h"] for f in found] == sorted((f["w"] * f["h"] for f in found), reverse=True)
+    big = found[0]
+    assert (big["x"], big["y"], big["w"], big["h"]) == (200, 100, 120, 160)  # scaled back up by 2
+    edge = next(f for f in found if f["x"] == 1000)
+    assert edge["y"] + edge["h"] <= 1536 and edge["x"] + edge["w"] <= 2048  # kept inside the photo

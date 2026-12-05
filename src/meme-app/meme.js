@@ -117,6 +117,7 @@ function setCurrent(canvas, label) {
 	current = canvas;
 	setPaintMask(null);
 	$('attachment').hidden = !canvas;
+	updateModes();
 	if (canvas) {
 		$('attachment-img').src = canvas.toDataURL('image/png');
 		$('attachment-label').textContent = label;
@@ -128,6 +129,7 @@ function setCaptionMode(on) {
 	captionMode = on;
 	$('mode').hidden = !on;
 	$('caption-toggle').setAttribute('aria-pressed', on ? 'true' : 'false');
+	updateModes();
 	updatePlaceholder();
 }
 
@@ -186,14 +188,16 @@ async function callBackend(path, options) {
 	return toCanvas(img, img.width, img.height);
 }
 
-async function aiRequest(text) {
+/** text goes to the model; with a photo, mask (painted pixels = change) and strength may be given. */
+async function aiRequest(text, mask = paintMask, strength = null) {
 	if (current) {
 		const blob = await new Promise((res) => current.toBlob(res, 'image/png'));
 		const body = new FormData();
 		body.append('prompt', text);
 		body.append('size', apiSize(current));
 		body.append('image', blob, 'image.png');
-		if (paintMask) body.append('mask', await new Promise((res) => maskForBackend(paintMask).toBlob(res, 'image/png')), 'mask.png');
+		if (mask) body.append('mask', await new Promise((res) => maskForBackend(mask).toBlob(res, 'image/png')), 'mask.png');
+		if (strength !== null) body.append('strength', String(strength));
 		return callBackend('/api/edit', { method: 'POST', body });
 	}
 	return callBackend('/api/generate', {
@@ -254,8 +258,9 @@ export function drawCaptions(source, text) {
 	return out;
 }
 
-async function submit() {
-	const text = prompt.value.trim();
+/** chosen: a mode picked from its button (else the typed text, which may name a mode). */
+async function submit(chosen = null) {
+	const text = chosen ? chosen.name : prompt.value.trim();
 	if (busy || !text) return;
 	if (captionMode && !current) {
 		const el = addMessage('bot', () => {});
@@ -264,8 +269,10 @@ async function submit() {
 	}
 	busy = true;
 	send.disabled = true;
-	userMessage(text, captionMode ? null : current && paintMask ? withPaint(current, paintMask) : current);
-	prompt.value = '';
+	const mode = captionMode ? null : chosen || modeIn(text);
+	const shown = mode && current && !paintMask ? text + ' (yüz aynı kalır)' : text;
+	userMessage(shown, captionMode ? null : current && paintMask ? withPaint(current, paintMask) : current);
+	if (!chosen) prompt.value = '';
 	autoGrow();
 	let note = null;
 	if (!captionMode) await healthChecked.catch(() => null);
@@ -284,7 +291,7 @@ async function submit() {
 			showResult(el, drawCaptions(current, text), 'Meme: ' + text);
 		} else {
 			lastPromptUsed = null;
-			showResult(el, await aiRequest(text), 'Yapay zekâ sonucu: ' + text);
+			showResult(el, await (mode ? modeRequest(mode, text) : aiRequest(text)), 'Yapay zekâ sonucu: ' + text);
 			if (lastPromptUsed && lastPromptUsed !== text) {
 				const used = document.createElement('p');
 				used.className = 'note';
@@ -584,3 +591,162 @@ $('painter-clear').addEventListener('click', () => {
 $('painter-cancel').addEventListener('click', () => closePainter(false));
 $('painter-done').addEventListener('click', () => closePainter(true));
 painter.addEventListener('cancel', (e) => { e.preventDefault(); closePainter(false); });
+
+/* Character modes: the person in the photo becomes a wizard, a superhero, ... while their
+ * face is kept exactly (the backend finds it; everything else is repainted). A mode the
+ * app lacks can be added by the user and is kept in this browser. */
+const MODES_KEY = 'meme_modes';
+const CHARACTER_STRENGTH = 0.92;
+const BUILTIN_MODES = [
+	{ name: 'Büyücü', prompt: 'a person dressed as a powerful wizard, long dark blue robe with silver stars, pointed wizard hat, holding a glowing magic staff, magical sparks in the air, ancient castle library background, epic fantasy lighting, highly detailed' },
+	{ name: 'Süper kahraman', prompt: 'a person as a superhero, sleek armored suit with a glowing emblem on the chest, flowing red cape, heroic pose, city skyline at sunset behind, cinematic lighting, highly detailed' },
+	{ name: 'Mogger King', prompt: 'a person as the mogger king, extremely muscular and broad shouldered, golden crown, red royal cape with white fur, sitting on a golden throne, confident dominant stare, dramatic dark lighting, epic, highly detailed' },
+	{ name: 'Şövalye', prompt: 'a person as a medieval knight in shining silver plate armor, holding a sword, castle courtyard background, dramatic lighting, highly detailed' },
+	{ name: 'Viking', prompt: 'a person as a viking warrior, fur cloak, leather armor, holding an axe, snowy fjord and longship behind, dramatic lighting, highly detailed' },
+	{ name: 'Astronot', prompt: 'a person as an astronaut in a white space suit without helmet, standing on the moon, the earth in the black sky, highly detailed' },
+];
+
+function lower(text) {
+	try { return text.toLocaleLowerCase('tr'); } catch (e) { return text.toLowerCase(); }
+}
+
+function ownModes() {
+	try {
+		const list = JSON.parse(localStorage.getItem(MODES_KEY) || '[]');
+		return Array.isArray(list) ? list.filter((m) => m && typeof m.name === 'string' && typeof m.prompt === 'string') : [];
+	} catch (e) {
+		return [];
+	}
+}
+
+function saveOwnModes(list) {
+	try {
+		localStorage.setItem(MODES_KEY, JSON.stringify(list));
+		return true;
+	} catch (e) {
+		return false;
+	}
+}
+
+function allModes() {
+	const own = ownModes();
+	const names = new Set(own.map((m) => lower(m.name)));
+	return own.map((m) => ({ ...m, own: true })).concat(BUILTIN_MODES.filter((m) => !names.has(lower(m.name))));
+}
+
+/** The mode a typed message names ("mogger king yap"), longest name first, or null. */
+export function modeIn(text) {
+	const t = lower(text);
+	return allModes().slice().sort((a, b) => b.name.length - a.name.length).find((m) => t.includes(lower(m.name))) || null;
+}
+
+/** The words of the message beyond the mode's name ("mogger king, gözlüklü" -> "gözlüklü"). */
+function extra(text, mode) {
+	const i = lower(text).indexOf(lower(mode.name));
+	if (i < 0) return '';
+	return (text.slice(0, i) + ' ' + text.slice(i + mode.name.length)).replace(/\b(yap|olsun|modu|mod)\b/gi, ' ').replace(/[\s,]+/g, ' ').trim();
+}
+
+async function findFaces(canvas) {
+	const body = new FormData();
+	body.append('image', await new Promise((res) => canvas.toBlob(res, 'image/png')), 'image.png');
+	let r;
+	try {
+		r = await fetch(backendUrl() + '/api/faces', { method: 'POST', body });
+	} catch (e) {
+		throw new Error('Yapay zekâ sunucusuna ulaşılamadı. Uygulama kapalı olabilir: masaüstündeki simgeden yeniden aç.');
+	}
+	let j = null;
+	try { j = await r.json(); } catch (e) { j = null; }
+	if (r.status === 404) throw new Error('Bu sürümde yüz bulma yok: uygulamayı kapatıp yeni sürümü kur.');
+	if (!r.ok) throw new Error('Yüz bulunamadı: ' + (j && j.detail ? j.detail : 'HTTP ' + r.status));
+	return (j && j.faces) || [];
+}
+
+/** Paint everywhere except an oval around each face: the area the model repaints. */
+export function everythingButFaces(width, height, faces) {
+	const m = document.createElement('canvas');
+	m.width = width;
+	m.height = height;
+	const ctx = m.getContext('2d');
+	ctx.fillStyle = PAINT;
+	ctx.fillRect(0, 0, width, height);
+	ctx.globalCompositeOperation = 'destination-out';
+	for (const f of faces) {
+		ctx.beginPath();
+		ctx.ellipse(f.x + f.w / 2, f.y + f.h / 2, f.w * 0.58, f.h * 0.56, 0, 0, Math.PI * 2);
+		ctx.fill();
+	}
+	ctx.globalCompositeOperation = 'source-over';
+	return m;
+}
+
+async function modeRequest(mode, text) {
+	const more = extra(text, mode);
+	const described = more ? mode.prompt + ', ' + more : mode.prompt;
+	if (!current) return aiRequest(described);
+	// Painted by hand: that area only.
+	if (paintMask) return aiRequest(described, paintMask);
+	const faces = await findFaces(current);
+	if (!faces.length) {
+		throw new Error('Fotoğrafta yüz bulamadım. “Değişecek yeri boya” ile yüz dışındaki yerleri boyayıp yeniden “' + mode.name + '” yaz.');
+	}
+	return aiRequest(described, everythingButFaces(current.width, current.height, faces), CHARACTER_STRENGTH);
+}
+
+function updateModes() {
+	$('modes').hidden = !current || captionMode;
+}
+
+function renderModes() {
+	const list = $('mode-list');
+	list.textContent = '';
+	for (const mode of allModes()) {
+		const wrap = document.createElement('span');
+		wrap.className = 'mode-chip';
+		const b = document.createElement('button');
+		b.type = 'button';
+		b.className = 'chip-btn';
+		b.textContent = mode.name;
+		b.addEventListener('click', () => submit(mode));
+		wrap.appendChild(b);
+		if (mode.own) {
+			const del = document.createElement('button');
+			del.type = 'button';
+			del.className = 'mode-del';
+			del.textContent = '×';
+			del.setAttribute('aria-label', mode.name + ' modunu sil');
+			del.addEventListener('click', () => {
+				if (!window.confirm('“' + mode.name + '” modu silinsin mi?')) return;
+				saveOwnModes(ownModes().filter((m) => lower(m.name) !== lower(mode.name)));
+				renderModes();
+				$('mode-new').focus();
+			});
+			wrap.appendChild(del);
+		}
+		list.appendChild(wrap);
+	}
+}
+
+const modeDialog = $('mode-dialog');
+$('mode-new').addEventListener('click', () => {
+	$('mode-name').value = '';
+	$('mode-prompt').value = '';
+	modeDialog.showModal();
+	$('mode-name').focus();
+});
+$('mode-cancel').addEventListener('click', () => { modeDialog.close(); $('mode-new').focus(); });
+$('mode-form').addEventListener('submit', (e) => {
+	e.preventDefault();
+	const name = $('mode-name').value.trim();
+	const description = $('mode-prompt').value.trim();
+	if (!name || !description) return;
+	const list = ownModes().filter((m) => lower(m.name) !== lower(name));
+	list.push({ name, prompt: description });
+	if (!saveOwnModes(list)) window.alert('Mod bu tarayıcıda kaydedilemedi.');
+	modeDialog.close();
+	renderModes();
+	prompt.focus();
+});
+renderModes();
+updateModes();

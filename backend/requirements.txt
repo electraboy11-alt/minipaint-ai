@@ -4,3 +4,5 @@ python-multipart>=0.0.9
 python-dotenv>=1.0
 openai>=1.60
 pillow>=10.0
+# Finding faces (faces.py) for character changes that keep the face.
+opencv-python-headless>=4.8

@@ -47,7 +47,7 @@ def main() -> int:
             if req.get("op") == "generate":
                 png = local_ai.generate(prompt, req.get("size", "auto"))
             elif req.get("op") == "edit":
-                png = local_ai.edit(prompt, picture(req["image"]), picture(req.get("mask")))
+                png = local_ai.edit(prompt, picture(req["image"]), picture(req.get("mask")), req.get("strength"))
             else:
                 raise ValueError(f"unknown op {req.get('op')!r}")
             answer = {"ok": True, "image": base64.b64encode(png).decode("ascii"), "prompt": prompt}
