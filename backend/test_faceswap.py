@@ -37,6 +37,7 @@ def models(monkeypatch):
     white = np.ones((1, 3, 128, 128), dtype=np.float32)  # the swapper draws a white face
     swapper, reader = Session(white), Session(np.ones((1, 512), dtype=np.float32))
     monkeypatch.setattr(faceswap, "_models", lambda: (swapper, reader, np.eye(512, dtype=np.float32)))
+    monkeypatch.setattr(faceswap, "PASSES", 1)
     return swapper
 
 
@@ -52,6 +53,11 @@ def test_only_the_face_changes(models, monkeypatch):
         assert out.getpixel(far) == (30, 90, 40)
         assert area.getpixel(far) == 0
     assert area.getpixel((306, 170)) == 255
+    # Swapped again on its own result, so less of the old face is left.
+    monkeypatch.setattr(faceswap, "PASSES", 3)
+    models.inputs.clear()
+    faceswap.swap(photo, Image.new("RGB", (100, 100)))
+    assert len(models.inputs) == 3
 
 
 def test_the_face_named_by_where_it_is_is_changed(models, monkeypatch):

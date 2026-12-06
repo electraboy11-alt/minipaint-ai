@@ -133,7 +133,14 @@ def identity(rgb: Any, kps: Any) -> Any:
     return (latent / np.linalg.norm(latent)).astype(np.float32)[None]
 
 
-def _draw(rgb: Any, kps: Any, latent: Any) -> tuple[Any, Any]:
+# How many times the face is swapped, each time on the picture the last swap made (found and
+# lined up again): one pass keeps much of the old face (on a blurry meme the new face read
+# 0.60 alike to another photo of the person, by ArcFace); three reach 0.66, more add nothing.
+# Drawing again only inside the swapper's own frame reached 0.62.
+PASSES = 3
+
+
+def _draw(rgb: Any, kps: Any, latent: Any, passes: int = 1) -> tuple[Any, Any]:
     """The new face, 128x128 RGB, and the transform it was drawn in."""
     import cv2
     import numpy as np
@@ -142,8 +149,9 @@ def _draw(rgb: Any, kps: Any, latent: Any) -> tuple[Any, Any]:
     m = _matrix(kps, SIZE)
     face = cv2.warpAffine(rgb, m, (SIZE, SIZE), borderValue=0.0)
     blob = (face.astype(np.float32) / 255.0).transpose(2, 0, 1)[None]
-    out = swapper.run(None, {"target": blob, "source": latent})[0][0]
-    return (np.clip(out.transpose(1, 2, 0), 0, 1) * 255).round().astype(np.uint8), m
+    for _ in range(max(1, passes)):
+        blob = np.clip(swapper.run(None, {"target": blob, "source": latent})[0], 0, 1).astype(np.float32)
+    return (blob[0].transpose(1, 2, 0) * 255).round().astype(np.uint8), m
 
 
 def _shape(size: int, grow: float = 1.0) -> Any:
@@ -234,7 +242,22 @@ def swap(target: Image.Image, source: Image.Image, enlarge: Callable[[Image.Imag
     biggest face (the one at `person`, see PLACES), or on every face with `everyone`: the target's pose, expression and light
     stay. Returns the picture and where it changed (white).
     enlarge: draws a 128 px face 4x bigger (super-resolution), used when the face in the photo
-    is bigger than the swapper draws it."""
+    is bigger than the swapper draws it. The face is swapped PASSES times, each on the last
+    result, so more of the old face goes."""
+    import numpy as np
+
+    picture, changed = _swap_once(target, source, enlarge, everyone, person, source_person)
+    for _ in range(PASSES - 1):
+        try:
+            picture, more = _swap_once(picture, source, enlarge, everyone, person, source_person)
+        except SwapError:
+            break  # the new face not found again: keep what there is
+        changed = Image.fromarray(np.maximum(np.asarray(changed), np.asarray(more)))
+    return picture, changed
+
+
+def _swap_once(target: Image.Image, source: Image.Image, enlarge: Callable[[Image.Image], Image.Image] | None,
+               everyone: bool, person: str | None, source_person: str | None) -> tuple[Image.Image, Image.Image]:
     import cv2
     import numpy as np
 

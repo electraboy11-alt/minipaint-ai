@@ -543,7 +543,9 @@ def test_a_new_face_is_drawn_over_lightly_close_up_and_only_there(card, monkeypa
     monkeypatch.setattr(local_ai, "_inpaint", lambda: (pipe, True))
     out = Image.open(io.BytesIO(local_ai.swap(photo, Image.new("RGB", (50, 50)))))
     assert pipe.strengths == [local_ai.SWAP_BLEND]
-    assert out.getpixel((400, 260)) != swapped.getpixel((400, 260))  # drawn over
+    # Only the edge is drawn over; the middle of the face (who it is) is kept.
+    assert out.getpixel((353, 260)) != swapped.getpixel((353, 260))
+    assert out.getpixel((400, 260)) == swapped.getpixel((400, 260))
     for far in ((10, 10), (790, 590), (200, 260), (600, 260)):
         assert out.getpixel(far) == photo.getpixel(far)
     # A face put on as it is: nothing drawn by a model.
