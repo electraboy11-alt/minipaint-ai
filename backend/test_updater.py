@@ -99,3 +99,29 @@ def test_a_token_is_saved_into_an_env_file_written_in_the_windows_code_page(tmp_
     text = env.read_text(encoding="utf-8")
     assert "AI_PROVIDER=local" in text and "UPDATE_TOKEN=github_pat_" in text
     monkeypatch.delenv("UPDATE_TOKEN", raising=False)
+
+
+def test_a_key_that_is_refused_is_dropped_for_a_public_repository(monkeypatch):
+    import urllib.error
+    import urllib.request
+
+    monkeypatch.setenv("UPDATE_TOKEN", "github_pat_" + "a" * 30)
+    sent = []
+
+    class Answer(io.BytesIO):
+        def __enter__(self):
+            return self
+
+        def __exit__(self, *_):
+            return False
+
+    def urlopen(req, timeout):
+        keyed = req.get_header("Authorization") is not None
+        sent.append(keyed)
+        if keyed:
+            raise urllib.error.HTTPError(req.full_url, 401, "bad", {}, None)
+        return Answer(b"ok")
+
+    monkeypatch.setattr(urllib.request, "urlopen", urlopen)
+    assert updater._get("https://api.github.com/x") == b"ok"
+    assert sent == [True, False]

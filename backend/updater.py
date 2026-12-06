@@ -52,15 +52,23 @@ def token() -> str:
     return os.environ.get("UPDATE_TOKEN", "").strip()
 
 
-def _get(url: str, accept: str = "application/vnd.github+json", limit: int = 4 * 1024 * 1024) -> bytes:
+def _get(url: str, accept: str = "application/vnd.github+json", limit: int = 4 * 1024 * 1024, use_token: bool = True) -> bytes:
     headers = {"Accept": accept, "User-Agent": "meme-atolyesi-updater", "X-GitHub-Api-Version": "2022-11-28"}
-    if token():
+    if use_token and token():
         headers["Authorization"] = f"Bearer {token()}"
     try:
         with urllib.request.urlopen(urllib.request.Request(url, headers=headers), timeout=60) as r:
             data = r.read(limit + 1)
     except urllib.error.HTTPError as e:
-        raise UpdateError(_refusal(e.code, e.headers.get("X-RateLimit-Remaining") == "0")) from e
+        limited = e.headers.get("X-RateLimit-Remaining") == "0"
+        if "Authorization" in headers and e.code in (401, 403, 404) and not limited:
+            # A key that doesn't work (expired, or for other repositories): a public
+            # repository is read without one.
+            try:
+                return _get(url, accept, limit, use_token=False)
+            except UpdateError:
+                pass
+        raise UpdateError(_refusal(e.code, limited)) from e
     except (urllib.error.URLError, OSError) as e:
         raise UpdateError(f"GitHub'a ulaşılamadı; internet bağlantını kontrol et ({e})") from e
     if len(data) > limit:
