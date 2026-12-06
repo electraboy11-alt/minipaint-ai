@@ -1098,7 +1098,13 @@ def swap(image: Image.Image, face: Image.Image | None, everyone: bool = False, m
                    else _blend_face(out, area, seam=True))
         if redrawn is not None:
             area = ImageChops.lighter(area.convert("L"), redrawn.convert("L"))
-    return _png(match_grain(out, rgb, area.point(lambda v: 255 if v > 127 else 0)))
+        # What was in front of the old face (a hand, a phone, a microphone) is put back over
+        # the new one, as it was in the photo.
+        front = faceswap.occluders(rgb, area) if not preview else None
+    out = match_grain(out, rgb, area.point(lambda v: 255 if v > 127 else 0))
+    if front is not None:
+        out = Image.composite(rgb, out, front)
+    return _png(out)
 
 
 def _clear_head(image: Any, mask: Any) -> Any:

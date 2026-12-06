@@ -8,6 +8,9 @@ from FaceFusion's model assets (github.com/facefusion/facefusion-assets):
 - 2dfan4.onnx (about 100 MB, fetched the first time it is needed, optional): 68 points of a
   face (jaw, brows, eyes, nose, lips), so a head drawn again keeps the old one's pose and
   expression. FAN by Adrian Bulat and Georgios Tzimiropoulos (face-alignment, BSD-3-Clause).
+- xseg_1.onnx (about 70 MB, fetched the first time it is needed, optional): which pixels of a
+  face are the face and which are in front of it (a hand, a phone, a microphone), so what is
+  in front is kept. XSeg from DeepFaceLab, as converted by FaceFusion; GPL-3.0.
 InsightFace releases these models for non-commercial use only: fine for personal memes, not
 for an app that is sold. Both run with onnxruntime on the processor (a 128 px face is fast).
 
@@ -34,13 +37,15 @@ MODELS = {
 # Fetched only when needed; the swap works without them.
 EXTRA = {
     "points": ("2dfan4.onnx", "678c6fa539d52335a31c980feefdf4a6e02d781d83dce00af8a894f114557285", 97904803),
+    "occlusion": ("xseg_1.onnx", "c4d1498b8a03b5fe2a3a5d2ef2a0402ab03bd51edaf5b2d8d5fb764702a97dd3", 70324286,
+                  "https://github.com/facefusion/facefusion-assets/releases/download/models-3.1.0/"),
 }
 # Where ArcFace expects the five points in its 112x112 face (InsightFace's template).
 TEMPLATE = ((38.2946, 51.6963), (73.5318, 51.5014), (56.0252, 71.7366), (41.5493, 92.3655), (70.7299, 92.2041))
 SIZE = 128  # the swapper's face
 
 _cache: dict[str, Any] = {}
-_points_missing = False
+_extra_missing: set[str] = set()
 
 
 class SwapError(RuntimeError):
@@ -63,13 +68,13 @@ def download(note: Callable[[str], None] | None = None, kinds: list[str] | None 
     """Fetches the models that are not here yet (MODELS, or `kinds`); a file is kept only if its
     checksum is right."""
     for kind in missing() if kinds is None else [k for k in kinds if not os.path.isfile(path(k))]:
-        name, sha, size = {**MODELS, **EXTRA}[kind]
+        name, sha, size, *where = {**MODELS, **EXTRA}[kind]
         if note:
             note(f"{name} ({size // 1_000_000} MB, bir kez indirilir)")
         part = path(kind) + ".part"
         digest = hashlib.sha256()
         try:
-            req = urllib.request.Request(ASSETS + name, headers={"User-Agent": "meme-atolyesi"})
+            req = urllib.request.Request((where[0] if where else ASSETS) + name, headers={"User-Agent": "meme-atolyesi"})
             with urllib.request.urlopen(req, timeout=60) as r, open(part, "wb") as out:
                 while chunk := r.read(1 << 20):
                     digest.update(chunk)
@@ -306,23 +311,99 @@ def _swap_once(target: Image.Image, source: Image.Image, enlarge: Callable[[Imag
     return picture, Image.fromarray((changed * 255).astype(np.uint8))
 
 
-def _points_model() -> Any | None:
-    """The 68-point model (EXTRA), downloaded the first time; None when it can't be had."""
-    global _points_missing
-    if "points" not in _cache:
-        if _points_missing:
+def _extra_model(kind: str) -> Any | None:
+    """A model of EXTRA, downloaded the first time; None when it can't be had (then the work
+    is done without it)."""
+    if kind not in _cache:
+        if kind in _extra_missing:
             return None
         try:
-            download(kinds=["points"])
+            download(kinds=[kind])
             import onnxruntime as ort
 
             options = ort.SessionOptions()
             options.log_severity_level = 3
-            _cache["points"] = ort.InferenceSession(path("points"), options, providers=["CPUExecutionProvider"])
-        except Exception:  # no internet, or onnxruntime refuses it: heads are drawn without
-            _points_missing = True  # not again until the app restarts: each try waits on the network
+            _cache[kind] = ort.InferenceSession(path(kind), options, providers=["CPUExecutionProvider"])
+        except Exception:  # no internet, or onnxruntime refuses it
+            _extra_missing.add(kind)  # not again until the app restarts: each try waits on the network
             return None
-    return _cache["points"]
+    return _cache[kind]
+
+
+def _points_model() -> Any | None:
+    return _extra_model("points")
+
+
+def _occlusion_model() -> Any | None:
+    return _extra_model("occlusion")
+
+
+OCCLUSION_SIZE = 256  # the face as XSeg reads it
+
+
+def occluders(photo: Image.Image, area: Image.Image) -> Image.Image | None:
+    """What is in front of the faces changed (`area`, white) in `photo`: a hand, a phone, a
+    microphone, a cup (white, soft edged), to be put back over the new face; None when
+    nothing is, or without the model. LOCAL_OCCLUSION=0: never."""
+    import cv2
+    import numpy as np
+
+    import faces
+
+    if os.environ.get("LOCAL_OCCLUSION", "1") == "0":
+        return None
+    rgb = np.asarray(photo.convert("RGB"))
+    h, w = rgb.shape[:2]
+    changed = np.asarray(area.convert("L")) > 127
+    shape = _shape(OCCLUSION_SIZE, 0.9) > 0  # inside the face itself: brows to chin
+    out = np.zeros((h, w), dtype=np.float32)
+    for face in faces.find(photo.convert("RGB")):
+        x, y = round(face["x"] + face["w"] / 2), round(face["y"] + face["h"] / 2)
+        if face.get("kps") is None or not changed[min(y, h - 1), min(x, w - 1)]:
+            continue
+        model = _occlusion_model()
+        if model is None:
+            return None
+        m = _matrix(face["kps"], OCCLUSION_SIZE)
+        crop = cv2.warpAffine(rgb, m, (OCCLUSION_SIZE, OCCLUSION_SIZE), borderMode=cv2.BORDER_REPLICATE)
+        blob = (crop[:, :, ::-1].astype(np.float32) / 255)[None]  # BGR, as DeepFaceLab reads
+        is_face = model.run(None, {model.get_inputs()[0].name: blob})[0][0, :, :, 0]
+        front = (is_face < 0.1) & shape
+        # XSeg also leaves out what is not in front of the face but not face either; those are
+        # the person's own and are drawn again. Hair over the brow (only below the brows is
+        # looked at) and a beard: dark, under the nose, darker than the skin by far.
+        k = OCCLUSION_SIZE / SIZE
+        front[: round(42 * k)] = False  # the brows (the eyes are at 51.6 in the 128 px face)
+        light = cv2.cvtColor(crop, cv2.COLOR_RGB2LAB)[..., 0].astype(np.float32)
+        skin = (is_face >= 0.5) & shape
+        if skin.any():
+            beard = light < np.median(light[skin]) - 30
+            beard[: round(72 * k)] = False  # the nose tip
+            front &= ~beard
+        # A speck (a nostril, a shadow) is not something in front of the face, nor a band only
+        # along its edge (the background beside the cheek): what is held in front of a face
+        # (fingers too) reaches into its middle.
+        front = cv2.morphologyEx(front.astype(np.uint8) * 255, cv2.MORPH_OPEN, cv2.getStructuringElement(cv2.MORPH_ELLIPSE, (5, 5)))
+        count, parts = cv2.connectedComponents(front)
+        middle = _shape(OCCLUSION_SIZE, 0.6) > 0
+        reaching = np.unique(parts[(front > 0) & middle])
+        # Lips (in a beard most of all) read as not face too: a part that is mostly the mouth
+        # is the mouth; a hand over the mouth reaches well beyond it.
+        corners = cv2.transform(np.asarray(face["kps"], dtype=np.float32)[3:5][None], m)[0]
+        mouth = np.zeros_like(front)
+        centre = corners.mean(axis=0)
+        wide = float(np.linalg.norm(corners[1] - corners[0]))
+        cv2.ellipse(mouth, (round(centre[0]), round(centre[1])), (round(wide * 0.8), round(wide * 0.45)), 0, 0, 360, 1, -1)
+        reaching = [part for part in reaching if part > 0 and (mouth[parts == part] > 0).mean() < 0.7]
+        front = np.where(np.isin(parts, reaching), 255, 0).astype(np.uint8)
+        if np.count_nonzero(front) < 0.03 * np.count_nonzero(shape):
+            continue
+        front = cv2.dilate(front, cv2.getStructuringElement(cv2.MORPH_ELLIPSE, (5, 5)))
+        back = cv2.warpAffine(front, cv2.invertAffineTransform(m), (w, h), flags=cv2.INTER_LINEAR, borderValue=0)
+        out = np.maximum(out, back.astype(np.float32))
+    if not out.any():
+        return None
+    return Image.fromarray(cv2.GaussianBlur(out, (0, 0), 1.5).astype(np.uint8))
 
 
 def face_points(rgb: Any, face: dict[str, Any]) -> Any | None:

@@ -31,4 +31,5 @@ backend/.update.json
 backend/models/inswapper_128_fp16.onnx
 backend/models/arcface_w600k_r50.onnx
 backend/models/2dfan4.onnx
+backend/models/xseg_1.onnx
 backend/models/*.part

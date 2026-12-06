@@ -181,6 +181,17 @@ function showResult(el, canvas, label) {
 		actions.appendChild(adjust);
 		resultFit = null;
 	}
+	if (resultBefore) {
+		// A swapped face: what was in front of it (a hand, a cup) the app missed can be painted
+		// back from the photo before.
+		const before = resultBefore;
+		const keep = document.createElement('button');
+		keep.type = 'button';
+		keep.textContent = 'Önündekini koru';
+		keep.addEventListener('click', () => { if (current === canvas) openPainter(before); else say('Önce bu sonuçla devam et (“Bununla devam et”), sonra koru.'); });
+		actions.appendChild(keep);
+		resultBefore = null;
+	}
 	el.appendChild(actions);
 	scrollDown();
 	if (current) history.push(current);
@@ -789,6 +800,12 @@ const PAINT = 'rgba(255, 59, 48, 1)';
 /** Strokes being drawn in the open dialog (kept apart until "Tamam"). */
 let draft = null;
 let erasing = false;
+/** Painting what to keep from this photo (the one before a face swap), not what to change. */
+let keeping = null;
+const PAINTER_TEXT = {
+	change: ['Değişecek yeri boya', 'Sadece boyadığın yer değişir; yüz ve arka plan olduğu gibi kalır. Sonra boyadığın yere ne gelmesini istediğini yaz (ör. <q>kaslı kollar</q>).'],
+	keep: ['Önündekini koru', 'Yüzün önünde olup kaybolan şeyi (el, bardak, mikrofon) boya; boyadığın yer yüz değişmeden önceki hâline döner.'],
+};
 
 function hasPaint(canvas) {
 	const data = canvas.getContext('2d').getImageData(0, 0, canvas.width, canvas.height).data;
@@ -803,6 +820,26 @@ function setPaintMask(mask) {
 	$('paint-open-label').textContent = mask ? 'Boyanan yeri düzenle' : 'Değişecek yeri boya';
 	if (current) $('attachment-label').textContent = mask ? 'Sadece boyanan yer değişecek' : $('attachment-label').textContent.replace('Sadece boyanan yer değişecek', 'Bu fotoğraf düzenlenecek');
 	updatePlaceholder();
+}
+
+/** `after` with `before` put back where `mask` is painted, its edge softened a little. */
+export function keptFrom(before, after, mask) {
+	const out = document.createElement('canvas');
+	out.width = after.width;
+	out.height = after.height;
+	const soft = document.createElement('canvas');
+	soft.width = after.width;
+	soft.height = after.height;
+	const s = soft.getContext('2d');
+	s.filter = `blur(${Math.max(1, Math.round(Math.min(after.width, after.height) / 400))}px)`;
+	s.drawImage(mask, 0, 0);
+	s.filter = 'none';
+	s.globalCompositeOperation = 'source-in';
+	s.drawImage(before, 0, 0, after.width, after.height);
+	const ctx = out.getContext('2d');
+	ctx.drawImage(after, 0, 0);
+	ctx.drawImage(soft, 0, 0);
+	return out;
 }
 
 /** Opaque everywhere except the painted pixels, which are transparent (= change here). */
@@ -839,14 +876,19 @@ function redrawPainter() {
 	ctx.globalAlpha = 1;
 }
 
-function openPainter() {
+/** keep: the photo before a face swap; what is painted comes back from it. */
+function openPainter(keep = null) {
 	if (!current) return;
+	keeping = keep instanceof HTMLCanvasElement ? keep : null;
+	const [title, help] = PAINTER_TEXT[keeping ? 'keep' : 'change'];
+	$('painter-title').textContent = title;
+	$('painter-help').innerHTML = help;
 	paintCanvas.width = current.width;
 	paintCanvas.height = current.height;
 	draft = document.createElement('canvas');
 	draft.width = current.width;
 	draft.height = current.height;
-	if (paintMask) draft.getContext('2d').drawImage(paintMask, 0, 0);
+	if (paintMask && !keeping) draft.getContext('2d').drawImage(paintMask, 0, 0);
 	setErasing(false);
 	redrawPainter();
 	painter.showModal();
@@ -860,11 +902,21 @@ function setErasing(on) {
 }
 
 function closePainter(keep) {
+	if (keep && keeping) {
+		const out = hasPaint(draft) ? keptFrom(keeping, current, draft) : null;
+		draft = null;
+		keeping = null;
+		painter.close();
+		prompt.focus();
+		if (out) addMessage('bot', (el) => showResult(el, out, 'Yüzün önündeki korundu'));
+		return;
+	}
 	if (keep) {
 		const painted = hasPaint(draft);
 		setPaintMask(painted ? draft : null);
 		$('painter-status').textContent = '';
 	}
+	keeping = null;
 	draft = null;
 	painter.close();
 	prompt.focus();
@@ -904,7 +956,7 @@ paintCanvas.addEventListener('pointermove', (e) => {
 });
 for (const ev of ['pointerup', 'pointercancel']) paintCanvas.addEventListener(ev, () => { last = null; });
 
-$('paint-open').addEventListener('click', openPainter);
+$('paint-open').addEventListener('click', () => openPainter());
 $('painter-erase').addEventListener('click', () => setErasing(!erasing));
 $('painter-clear').addEventListener('click', () => {
 	draft.getContext('2d').clearRect(0, 0, draft.width, draft.height);
@@ -1207,6 +1259,7 @@ async function swapRequest(face, everyone = false, mode = 'swap', places = {}, i
 		body.append('adjust_angle', String(adjust.angle));
 	}
 	if (preview) body.append('preview', 'true');
+	if (mode === 'swap' && !preview) resultBefore = image;
 	if (mode === 'head' && !preview) {
 		resultFit = { face, everyone, places: { person: places.person, sourcePerson: places.sourcePerson, both: places.both, samePhoto: places.samePhoto }, image, adjust: adjust || { ...NO_FIT } };
 	}
@@ -1223,6 +1276,8 @@ async function swapRequest(face, everyone = false, mode = 'swap', places = {}, i
 let resultNote = null;
 /** The next result is a new head: what made it, so the user can fit it (openFit). */
 let resultFit = null;
+/** The next result is a face swap: the photo before it, for "Önündekini koru". */
+let resultBefore = null;
 
 // The user's own fit of a new head: each button press moves it this much (see faceswap.ADJUST).
 const NO_FIT = { x: 0, y: 0, scale: 1, angle: 0 };

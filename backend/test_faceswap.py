@@ -374,3 +374,38 @@ def test_the_new_face_gets_the_texture_of_the_person_s_own_skin_but_not_on_the_e
     assert cheek.std() > grey(new)[120:140, 50:70].std() + 1  # skin texture on the cheek
     eye = (round(points[38][0]), round(points[38][1]))
     assert (out[eye[1], eye[0]] == new[eye[1], eye[0]]).all() and (out[2, 2] == new[2, 2]).all()
+
+
+def test_a_hand_in_front_of_the_face_is_found_but_not_the_lips_nor_a_face_not_changed(monkeypatch):
+    import cv2
+
+    import faces
+
+    photo = Image.new("RGB", (400, 400), (200, 150, 120))
+    face = face_at(100, 100, 200)
+    monkeypatch.setattr(faces, "find", lambda img: [face])
+    m = faceswap._matrix(face["kps"], faceswap.OCCLUSION_SIZE)
+    back = cv2.invertAffineTransform(m)
+    to_photo = lambda x, y: tuple(round(v) for v in cv2.transform(np.float32([[[x, y]]]), back)[0, 0])
+    mouth = cv2.transform(np.float32(face["kps"])[3:5][None], m)[0].mean(axis=0)
+
+    def xseg(*holes):  # 1: face; 0 (a hole): something else in front of it
+        is_face = np.ones((1, faceswap.OCCLUSION_SIZE, faceswap.OCCLUSION_SIZE, 1), dtype=np.float32)
+        for x0, y0, x1, y1 in holes:
+            is_face[0, y0:y1, x0:x1] = 0
+        monkeypatch.setattr(faceswap, "_occlusion_model", lambda: Session(is_face))
+
+    everywhere = Image.new("L", photo.size, 255)
+    xseg((110, 110, 170, 190))  # a hand over the cheek and the nose
+    front = faceswap.occluders(photo, everywhere)
+    assert front.getpixel(to_photo(140, 150)) == 255
+    assert front.getpixel(to_photo(60, 80)) == 0 and front.getpixel((5, 5)) == 0
+    # The lips alone (XSeg leaves them out in a beard) are not in front of the face.
+    mx, my = round(mouth[0]), round(mouth[1])
+    xseg((mx - 30, my - 12, mx + 30, my + 12))
+    assert faceswap.occluders(photo, everywhere) is None
+    # A face that is not changed is not looked at, and LOCAL_OCCLUSION=0 turns it off.
+    xseg((110, 110, 170, 190))
+    assert faceswap.occluders(photo, Image.new("L", photo.size, 0)) is None
+    monkeypatch.setenv("LOCAL_OCCLUSION", "0")
+    assert faceswap.occluders(photo, everywhere) is None
