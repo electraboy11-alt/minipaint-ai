@@ -239,3 +239,22 @@ def test_a_side_the_photo_does_not_show_is_filled_from_the_other():
     # Looking that way too, nothing is missing: nothing is filled.
     same, none = faceswap._fill_far_side(image.copy(), image, points, points, points)
     assert (same == image).all() and not none.any()
+
+
+def test_the_new_head_keeps_the_pose_of_its_photo(monkeypatch):
+    import faces
+
+    # The face in the photo looks to the picture's right; the old head to its left. The head
+    # is put on as its photo shows it, not mirrored to look the old head's way.
+    turned = face_at(100, 100, 112)
+    turned["kps"][2][0] += 25
+    looks_left = face_at(250, 100, 112)
+    looks_left["kps"][2][0] -= 25
+    source, target = Image.new("RGB", (400, 400), (200, 150, 120)), Image.new("RGB", (600, 400), (200, 150, 120))
+    monkeypatch.setattr(faces, "find", lambda img: [turned] if img.size == source.size else [looks_left])
+    monkeypatch.setattr(faces, "person_mask", lambda img, grow=0: Image.new("L", img.size, 255))
+    seen = []
+    monkeypatch.setattr(faceswap, "_fill_far_side", lambda placed, image, points, landing, kps, most=None: (
+        seen.append(faceswap.turn(landing)) or placed, np.zeros(placed.shape[:2], np.float32)))
+    faceswap.head(target, source)
+    assert seen and seen[0] > 0.1  # still looking right

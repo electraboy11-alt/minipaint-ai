@@ -457,7 +457,8 @@ def _relight(face: Any, photo: Any, mask: Any, reach: float) -> Any:
     return cv2.cvtColor(a.astype(np.uint8), cv2.COLOR_LAB2RGB)
 
 
-def _fill_far_side(placed: Any, image: Any, points: Any, landing: Any, target_kps: Any) -> tuple[Any, Any]:
+def _fill_far_side(placed: Any, image: Any, points: Any, landing: Any, target_kps: Any,
+                   most: float | None = None) -> tuple[Any, Any]:
     """placed (the face in `image`, with its five `points`, put on the target so they land at
     `landing`) with the side of the face it was turned away from filled from its other side,
     mirrored: a face photographed from the side shows little of one cheek, eye and the side of
@@ -473,9 +474,9 @@ def _fill_far_side(placed: Any, image: Any, points: Any, landing: Any, target_kp
         return placed, none
     t_src = turn(points)
     try:
-        most = float(os.environ.get("LOCAL_FAR_SIDE", "") or FAR_SIDE)
+        most = float(os.environ.get("LOCAL_FAR_SIDE", "") or (FAR_SIDE if most is None else most))
     except ValueError:
-        most = FAR_SIDE
+        most = FAR_SIDE if most is None else most
     amount = float(np.clip((abs(t_src) - abs(turn(target_kps))) / 0.3, 0, 1)) * most
     if amount < 0.05:
         return placed, none
@@ -513,6 +514,9 @@ def _fill_far_side(placed: Any, image: Any, points: Any, landing: Any, target_kp
 # the likeness: faces are not quite symmetric, and on a meme looking to the front, ArcFace read
 # the head 0.63 alike to another photo of the person with it, 0.68 without.
 FAR_SIDE = 1.0
+# The head swap keeps the head as its photo shows it (the user's choice): nothing filled
+# unless LOCAL_FAR_SIDE asks for it.
+HEAD_FAR_SIDE = 0.0
 
 
 def paste(target: Image.Image, source: Image.Image, everyone: bool = False, person: str | None = None,
@@ -661,17 +665,16 @@ def head(target: Image.Image, source: Image.Image, everyone: bool = False,
     for face in targets if everyone else targets[:1]:
         if face.get("kps") is None:
             continue
-        if turn(kps) * turn(face["kps"]) < -0.01:  # looks the other way: mirrored
-            image, mask_src, points = np.ascontiguousarray(src[:, ::-1]), np.ascontiguousarray(src_person[:, ::-1]), _mirror(kps, src.shape[1])
-        else:
-            image, mask_src, points = src, src_person, kps
+        # The head as it is in its photo: its pose, the way it looks, not mirrored; only
+        # tilted, scaled and moved to sit on this neck.
+        image, mask_src, points = src, src_person, kps
         to_frame = _head_matrix(points)
         frame = (HEAD, HEAD)
         from_frame = np.linalg.inv(_head_matrix(face["kps"]))
         whole = from_frame @ to_frame  # source -> target
         placed = cv2.warpAffine(image, whole[:2], (w, h), flags=cv2.INTER_LANCZOS4, borderMode=cv2.BORDER_REFLECT)
         landing = np.asarray(points, np.float64) @ whole[:2, :2].T + whole[:2, 2]
-        placed, filled = _fill_far_side(placed, image, points, landing, face["kps"])
+        placed, filled = _fill_far_side(placed, image, points, landing, face["kps"], HEAD_FAR_SIDE)
         new = cv2.warpAffine(_head_area(cv2.warpAffine(mask_src, to_frame[:2], frame, flags=cv2.INTER_NEAREST)),
                              from_frame[:2], (w, h), flags=cv2.INTER_LINEAR)
         new = cv2.erode((new > 127).astype(np.uint8) * 255, np.ones((3, 3), np.uint8))  # no halo of the old background
@@ -692,7 +695,9 @@ def head(target: Image.Image, source: Image.Image, everyone: bool = False,
         heads.append((placed, new, filled))
     if not heads:
         raise SwapError("düzenlenen fotoğraftaki yüzün duruşu okunamadı")
-    grow = cv2.getStructuringElement(cv2.MORPH_ELLIPSE, (7, 7))
+    # A little past the old head's outline: an ear or hair at its edge must not show beside
+    # a narrower new head.
+    grow = cv2.getStructuringElement(cv2.MORPH_ELLIPSE, (11, 11))
     under_all = cv2.dilate(under_all, grow) & ~cv2.dilate(old_all, grow)
     cleared = cv2.dilate(old_all, grow)
     # Under the chin: the clothes below carried up; the head: the room around it drawn in.
