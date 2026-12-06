@@ -48,7 +48,7 @@ import threading
 import time
 from typing import Any
 
-from PIL import Image
+from PIL import Image, ImageChops
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 STATE = os.path.join(HERE, ".local-ai.json")
@@ -123,6 +123,38 @@ def _state() -> dict[str, Any]:
         return data if isinstance(data, dict) else {}
     except (OSError, ValueError):
         return {}
+
+
+# How long a picture takes against how good it is, chosen in the app (Hız ayarı) and kept in
+# STATE, so the worker process reads it too. steps: the model's steps (20 is the balanced
+# default); side: the size an area is drawn at (None: what the card manages); refine: the
+# last light pass; lines: following the person's lines (ControlNet).
+SPEEDS: dict[str, dict[str, Any]] = {
+    "fast": {"steps": 0.6, "side": 512, "refine": False, "lines": False},
+    "balanced": {"steps": 1.0, "side": None, "refine": True, "lines": True},
+    "quality": {"steps": 1.5, "side": None, "refine": True, "lines": True},
+}
+
+
+def speed() -> str:
+    """The speed chosen in the app: "fast", "balanced" (the default) or "quality"."""
+    name = _state().get("speed")
+    return name if name in SPEEDS else "balanced"
+
+
+def set_speed(name: str) -> None:
+    if name not in SPEEDS:
+        raise ValueError("speed must be fast, balanced or quality")
+    data = _state()
+    data["speed"] = name
+    with open(STATE, "w", encoding="utf-8") as f:
+        json.dump(data, f)
+    _note(f"speed: {name}")
+
+
+def _speed_steps(steps: int) -> int:
+    """steps for the chosen speed (at least 4)."""
+    return max(4, round(steps * SPEEDS[speed()]["steps"]))
 
 
 def gpu() -> tuple[str, float]:
@@ -549,7 +581,7 @@ def _steps(default_turbo: int, default_other: int) -> int:
     try:
         return max(1, int(os.environ.get("LOCAL_STEPS", "")))
     except ValueError:
-        return default_turbo if _is_turbo(gen_model()) else default_other
+        return default_turbo if _is_turbo(gen_model()) else _speed_steps(default_other)
 
 
 def size_for(api_size: str, base: int = 512) -> tuple[int, int]:
@@ -649,7 +681,7 @@ def edit(prompt: str, image: Image.Image, mask: Image.Image | None, strength: fl
         result = pipe(
             prompt=prompt,
             image=source,
-            num_inference_steps=int(os.environ.get("LOCAL_EDIT_STEPS", "20") or 20),
+            num_inference_steps=int(os.environ.get("LOCAL_EDIT_STEPS", "") or 0) or _speed_steps(20),
             image_guidance_scale=1.5,
             guidance_scale=7.5,
             **_progress(pipe),
@@ -705,6 +737,9 @@ def _fill(prompt: str, rgb: Image.Image, mask: Image.Image, strength: float | No
     crop, crop_area = rgb.crop(box), area.crop(box)
     # A 4 GB card manages 640 with attention slicing; more detail where the photo is sharp.
     long_side = 512 if device() == "cpu" else 640 if gpu()[1] < 6 else 768
+    chosen = SPEEDS[speed()]
+    if chosen["side"]:
+        long_side = min(long_side, chosen["side"])
     w, h = work_size(*crop.size, long_side=long_side)
     scale = long_side / max(crop.size)
     if scale > 1:  # a small area: enlarge it, the model draws detail at its own size
@@ -712,7 +747,7 @@ def _fill(prompt: str, rgb: Image.Image, mask: Image.Image, strength: float | No
     pipe, dedicated = _inpaint()
     turbo = not dedicated and _is_turbo(gen_model())
     control, person = None, None
-    if lines and dedicated:
+    if lines and dedicated and chosen["lines"]:
         person = _person(rgb)
         control = lines_image(crop, person.crop(box) if person is not None else None, w, h, lines)
         with_lines = _with_lines(pipe) if control is not None else None
@@ -735,7 +770,8 @@ def _fill(prompt: str, rgb: Image.Image, mask: Image.Image, strength: float | No
     if flagged:
         _refuse_hidden(None)
     drawn = result.images[0]
-    if dedicated and (strength is None or strength > REFINE_STRENGTH + 0.15) and os.environ.get("LOCAL_REFINE", "1") != "0":
+    if (dedicated and chosen["refine"] and (strength is None or strength > REFINE_STRENGTH + 0.15)
+            and os.environ.get("LOCAL_REFINE", "1") != "0"):
         drawn = _refine(pipe, prompt, drawn, crop, crop_area, w, h, person.crop(box) if control is not None else None,
                         face * (w / crop.size[0]) ** 2 if face else None, lines)
     # Light and sharpness are matched only for changes that keep what was there (looks, hair,
@@ -853,14 +889,18 @@ HEAD_PROMPT = "photo of a person, natural hair, natural skin texture, natural li
 HEAD_BLEND = 0.35
 
 
-def swap(image: Image.Image, face: Image.Image, everyone: bool = False, mode: str = "swap") -> bytes:
+def swap(image: Image.Image, face: Image.Image | None, everyone: bool = False, mode: str = "swap",
+         person: str | None = None, source_person: str | None = None, both: bool = False) -> bytes:
     """`image` with the face of the person in `face`. mode "swap": their identity drawn into
     this face (its pose, expression and light stay; see faceswap.swap). "paste": their face
     itself, bent, lit and coloured to sit on this head, no pixel drawn by a model
     (faceswap.paste). "head": their head, hair and face (faceswap.head): the old head is
     cleared first (drawn again as background, neck and collar), the new head put on and
     drawn over lightly. "swap" is drawn over lightly
-    (SWAP_BLEND). LOCAL_SWAP_BLEND=0 draws nothing over."""
+    (SWAP_BLEND). LOCAL_SWAP_BLEND=0 draws nothing over.
+    person / source_person: which face (faceswap.PLACES) is changed and which is taken; without
+    `face` the face is taken from `image` itself ("soldakinin yüzünü sağdakine koy"). both: the
+    two faces (person and source_person, else the right and the left one) trade places."""
     import faceswap
     import upscale
 
@@ -868,19 +908,32 @@ def swap(image: Image.Image, face: Image.Image, everyone: bool = False, mode: st
         raise RuntimeError("yüz değiştirme paketleri kurulu değil: uygulamayı kapatıp yeniden aç, eksik paket açılışta kurulur "
                            "(onnxruntime missing)")
     rgb = image.convert("RGB")
+    if face is None:
+        face = rgb
+    if both:
+        person, source_person = person or "right", source_person or "left"
+        if person == source_person:
+            raise Blocked("yer değiştirecek iki farklı kişi seç (ör. soldaki ile sağdaki)")
     with _lock:
         if faceswap.missing():
             faceswap.download(lambda what: on_stage("load", what) if on_stage is not None else None)
         _note(f"{'pasting' if mode == 'paste' else 'swapping'} a face into {rgb.size}{', everyone' if everyone else ''}")
         try:
             blend = os.environ.get("LOCAL_SWAP_BLEND", "1") != "0"
-            if mode == "paste":
-                out, area = faceswap.paste(rgb, face, everyone)
-            elif mode == "head":
-                out, area, _ = faceswap.head(rgb, face, everyone, _clear_head if blend else None)
-            else:
-                enlarge = (lambda im: upscale.enlarge4(im, device())) if upscale.available() else None
-                out, area = faceswap.swap(rgb, face, enlarge, everyone)
+            enlarge = (lambda im: upscale.enlarge4(im, device())) if upscale.available() else None
+
+            def one(picture: Image.Image, to: str | None, take: str | None) -> tuple[Image.Image, Image.Image]:
+                if mode == "paste":
+                    return faceswap.paste(picture, face, everyone, to, take)
+                if mode == "head":
+                    got = faceswap.head(picture, face, everyone, _clear_head if blend else None, to, take)
+                    return got[0], got[1]
+                return faceswap.swap(picture, face, enlarge, everyone, to, take)
+
+            out, area = one(rgb, person, source_person)
+            if both:  # and the other way round: the first face, as it was, on the second
+                out, second = one(out, source_person, person)
+                area = ImageChops.lighter(area.convert("L"), second.convert("L"))
         except faceswap.SwapError as e:
             raise Blocked(str(e)) from e
         faceswap.unload()  # the graphics card's memory goes to the inpainting model
@@ -1036,7 +1089,7 @@ def _fill_once(pipe: Any, prompt: str, turbo: bool, dedicated: bool, crop: Image
         width=w,
         height=h,
         strength=strength if strength is not None else 1.0 if dedicated else 0.9 if turbo else 0.99,
-        num_inference_steps=int(os.environ.get("LOCAL_INPAINT_STEPS", "") or 0) or (4 if turbo else 20 if dedicated else 25),
+        num_inference_steps=int(os.environ.get("LOCAL_INPAINT_STEPS", "") or 0) or (4 if turbo else _speed_steps(20 if dedicated else 25)),
         guidance_scale=0.0 if turbo else 7.5,
         **kwargs,
         **_progress(pipe),

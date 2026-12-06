@@ -185,9 +185,11 @@ def sharpen(image: Image.Image) -> tuple[bytes, str]:
     return _ask({"op": "sharpen", "image": _b64png(image)})
 
 
-def swap(image: Image.Image, face: Image.Image, everyone: bool = False, mode: str = "swap") -> tuple[bytes, str]:
-    """image with the face of the person in `face` (see local_ai.swap)."""
-    return _ask({"op": "swap", "image": _b64png(image), "face": _b64png(face), "everyone": everyone, "mode": mode})
+def swap(image: Image.Image, face: Image.Image | None, everyone: bool = False, mode: str = "swap",
+         person: str | None = None, source_person: str | None = None, both: bool = False) -> tuple[bytes, str]:
+    """image with the face of the person in `face`, or of another person in image (see local_ai.swap)."""
+    return _ask({"op": "swap", "image": _b64png(image), "face": _b64png(face), "everyone": everyone, "mode": mode,
+                 "person": person, "source_person": source_person, "both": both})
 
 
 def edit(prompt: str, image: Image.Image, mask: Image.Image | None, strength: float | None = None,

@@ -125,9 +125,9 @@ class FakeLocal:
         self.calls.append(("edit", prompt, image.size, mask is not None))
         return png(*image.size)
 
-    def swap(self, image, face, everyone=False, mode="swap"):
-        self.calls.append(("swap", image.size, face.size, everyone, mode))
-        if face.size == (1, 1):
+    def swap(self, image, face, everyone=False, mode="swap", person=None, source_person=None, both=False):
+        self.calls.append(("swap", image.size, face and face.size, everyone, mode, person, source_person, both))
+        if face and face.size == (1, 1):
             raise RuntimeError("Blocked: yüz fotoğrafında yüz bulamadım")
         return png(*image.size)
 
@@ -333,8 +333,15 @@ def test_sharpening_runs_on_this_computer_only(local, fake, monkeypatch):
 def test_a_face_swap_runs_on_this_computer_and_says_plainly_when_there_is_no_face(local, fake, monkeypatch):
     files = {"image": ("i.png", png(8, 6), "image/png"), "face": ("f.png", png(4, 4), "image/png")}
     assert client.post("/api/swap", files=files, data={"everyone": "true", "mode": "paste"}).status_code == 200
-    assert local.calls == [("swap", (8, 6), (4, 4), True, "paste")]
+    assert local.calls == [("swap", (8, 6), (4, 4), True, "paste", None, None, False)]
     assert client.post("/api/swap", files=files, data={"mode": "melt"}).status_code == 422
+    # Two people in one photo: the face is taken from the photo itself, by where it is.
+    one = {"image": ("i.png", png(8, 6), "image/png")}
+    assert client.post("/api/swap", files=one, data={"person": "right", "source_person": "left"}).status_code == 200
+    assert local.calls[-1] == ("swap", (8, 6), None, False, "swap", "right", "left", False)
+    assert client.post("/api/swap", files=one, data={"person": "behind"}).status_code == 422
+    assert client.post("/api/swap", files=one).status_code == 422  # no face and none named
+    local.calls.clear()
     r = client.post("/api/swap", files={"image": ("i.png", png(8, 6), "image/png"), "face": ("f.png", png(1, 1), "image/png")})
     assert r.status_code == 422 and r.json()["detail"] == "yüz fotoğrafında yüz bulamadım"
     monkeypatch.setenv("AI_PROVIDER", "openai")
@@ -374,3 +381,13 @@ def test_an_installed_update_restarts_the_app(monkeypatch):
         assert restarted.wait(5)
     finally:
         backend.app.state.restart = None
+
+
+def test_the_speed_is_chosen_from_the_app_only(monkeypatch, tmp_path):
+    monkeypatch.setattr(backend.local_ai, "STATE", str(tmp_path / "state.json"))
+    assert client.get("/api/speed").json()["speed"] == "balanced"
+    assert client.post("/api/speed", data={"speed": "fast"}).json()["speed"] == "fast"
+    assert client.get("/api/speed").json()["speed"] == "fast"
+    assert client.post("/api/speed", data={"speed": "turbo"}).status_code == 422
+    other = client.post("/api/speed", data={"speed": "quality"}, headers={"Origin": "https://evil.example"})
+    assert other.status_code == 403 and client.get("/api/speed").json()["speed"] == "fast"

@@ -184,7 +184,34 @@ def _soft(mask: Any) -> Any:
     return cv2.GaussianBlur(mask, (2 * blur + 1, 2 * blur + 1), 0).astype(np.float32) / 255.0
 
 
-def _faces(target: Image.Image, source: Image.Image) -> tuple[dict[str, Any], list[dict[str, Any]]]:
+# Which face, by where it is in the photo: "left", "middle", "right" or "1".."10" (counted from
+# the left); "" for the biggest.
+PLACES = ("", "left", "middle", "right") + tuple(str(n) for n in range(1, 11))
+
+
+def pick(found: list[dict[str, Any]], place: str | None, what: str) -> dict[str, Any]:
+    """The face at `place` (see PLACES) among `found` (biggest first): counted from the left."""
+    if not place:
+        return found[0]
+    row = sorted(found, key=lambda f: f["x"] + f["w"] / 2)
+    if place == "left":
+        return row[0]
+    if place == "right":
+        return row[-1]
+    if place == "middle":
+        if len(row) < 3:
+            raise SwapError(f"{what} {len(row)} yüz var, ortada biri yok; soldaki ya da sağdaki diye yaz")
+        return row[len(row) // 2]
+    n = int(place)
+    if n > len(row):
+        raise SwapError(f"{what} {len(row)} yüz var, {n}. yüz yok")
+    return row[n - 1]
+
+
+def _faces(target: Image.Image, source: Image.Image, person: str | None = None,
+           source_person: str | None = None) -> tuple[dict[str, Any], list[dict[str, Any]]]:
+    """The face taken from `source` (the biggest, or the one at source_person) and the faces
+    to change in `target`: all of them, the one at `person` first (the biggest without it)."""
     import faces
 
     found = faces.find(source.convert("RGB"))
@@ -193,20 +220,25 @@ def _faces(target: Image.Image, source: Image.Image) -> tuple[dict[str, Any], li
     targets = faces.find(target)
     if not targets:
         raise SwapError("düzenlenen fotoğrafta yüz bulamadım")
-    return found[0], targets
+    src = pick(found, source_person, "yüzü alınacak fotoğrafta")
+    if person:
+        chosen = pick(targets, person, "fotoğrafta")
+        targets = [chosen] + [f for f in targets if f is not chosen]
+    return src, targets
 
 
 def swap(target: Image.Image, source: Image.Image, enlarge: Callable[[Image.Image], Image.Image] | None = None,
-         everyone: bool = False) -> tuple[Image.Image, Image.Image]:
+         everyone: bool = False, person: str | None = None,
+         source_person: str | None = None) -> tuple[Image.Image, Image.Image]:
     """`target` with the identity of the person in `source` (its biggest face) drawn on its
-    biggest face, or on every face with `everyone`: the target's pose, expression and light
+    biggest face (the one at `person`, see PLACES), or on every face with `everyone`: the target's pose, expression and light
     stay. Returns the picture and where it changed (white).
     enlarge: draws a 128 px face 4x bigger (super-resolution), used when the face in the photo
     is bigger than the swapper draws it."""
     import cv2
     import numpy as np
 
-    src_face, targets = _faces(target, source)
+    src_face, targets = _faces(target, source, person, source_person)
     latent = identity(np.asarray(source.convert("RGB")), src_face.get("kps"))
     rgb = np.asarray(target.convert("RGB"))
     h, w = rgb.shape[:2]
@@ -400,16 +432,17 @@ def _relight(face: Any, photo: Any, mask: Any, reach: float) -> Any:
     return cv2.cvtColor(a.astype(np.uint8), cv2.COLOR_LAB2RGB)
 
 
-def paste(target: Image.Image, source: Image.Image, everyone: bool = False) -> tuple[Image.Image, Image.Image]:
+def paste(target: Image.Image, source: Image.Image, everyone: bool = False, person: str | None = None,
+          source_person: str | None = None) -> tuple[Image.Image, Image.Image]:
     """`target` with the face of the person in `source` itself (its pixels: their expression,
-    skin and look; nothing is drawn by a model) put on its biggest face, or every face with
+    skin and look; nothing is drawn by a model) put on its biggest face (or the one at `person`), or every face with
     `everyone`: turned, scaled and moved to sit where that face is, bent so its eyes, nose and
     mouth land on that face's, given that face's colour, light and shadow and sharpness, its
     edge blended in (Poisson blending). Returns the picture and where the face was put."""
     import cv2
     import numpy as np
 
-    src_face, targets = _faces(target, source)
+    src_face, targets = _faces(target, source, person, source_person)
     src = np.asarray(source.convert("RGB"))
     kps = src_face.get("kps")
     mirrored = np.ascontiguousarray(src[:, ::-1])
@@ -512,9 +545,10 @@ def _fill_up(image: Any, mask: Any) -> Any:
 
 
 def head(target: Image.Image, source: Image.Image, everyone: bool = False,
-         clear: Callable[[Any, Any], Any] | None = None) -> tuple[Image.Image, Image.Image, Image.Image]:
+         clear: Callable[[Any, Any], Any] | None = None, person: str | None = None,
+         source_person: str | None = None) -> tuple[Image.Image, Image.Image, Image.Image]:
     """`target` with the head of the person in `source` (hair and face, its own pixels) on its
-    biggest head, or every head with `everyone`. First the old head is taken away: the head,
+    biggest head (or the one at `person`), or every head with `everyone`. First the old head is taken away: the head,
     down to under the chin (a beard), is cleared: filled from the room around it, and under
     the chin from the clothes below, then given to `clear(image, mask)` if there is one to be
     drawn again; nothing of it shows round the new one. Then the new head is put on,
@@ -526,7 +560,7 @@ def head(target: Image.Image, source: Image.Image, everyone: bool = False,
 
     import faces
 
-    src_face, targets = _faces(target, source)
+    src_face, targets = _faces(target, source, person, source_person)
     kps = src_face.get("kps")
     if kps is None:
         raise SwapError("yüzün duruşu okunamadı; yüzün daha net göründüğü bir fotoğraf dene")

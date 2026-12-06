@@ -5,7 +5,7 @@
  * no cost). Talks to the same Python backend as the editor (backend/), which holds the key.
  */
 import { LINE_HEIGHT, MAX_BOX_SHARE, MAX_SIZE_SHARE, fit_caption } from '../js/libs/meme-fit.js';
-import { route, faceFrom } from './router.js';
+import { route, faceFrom, people } from './router.js';
 
 const BACKEND_KEY = 'ai_backend_url';
 // Served by the backend itself (the desktop launcher): talk to the same address. Served by
@@ -173,7 +173,28 @@ function showResult(el, canvas, label) {
 	actions.append(dl, again);
 	el.appendChild(actions);
 	scrollDown();
+	if (current) history.push(current);
+	if (history.length > HISTORY) history.shift();
 	setCurrent(canvas, 'Son sonuç düzenlenecek');
+}
+
+/** The photos edited before each result, the last one last ("geri al" goes back to it). */
+const HISTORY = 20;
+const history = [];
+/** The last request: what was asked, on which photo and face, for "bir daha". */
+let lastRun = null;
+
+/** A short answer from the bot. */
+function say(text) {
+	addMessage('bot', (el) => { el.textContent = text; });
+}
+
+/** "Geri al": the photo before the last result is edited again. */
+function undo() {
+	const before = history.pop();
+	if (!before) { say('Geri alınacak bir değişiklik yok.'); return; }
+	setCurrent(before, 'Önceki hâli düzenlenecek');
+	say('Geri aldım: bir önceki hâline döndü.');
 }
 
 /** The photos added (pasted or chosen, at most MAX_PHOTOS), in the order added: the one
@@ -366,9 +387,37 @@ async function submit(chosen = null) {
 	// A face swap needs the photo of the face: the one added beside the photo, else asked for
 	// first, with a button (opening the file picker needs a click); the swap starts when it is chosen.
 	let swapLook = null;
+	if (!chosen && !captionMode) {
+		const asked = route(text);
+		if (asked.tool === 'undo') {
+			userMessage(text, null);
+			prompt.value = '';
+			undo();
+			return;
+		}
+		if (asked.tool === 'repeat') {
+			prompt.value = '';
+			if (!lastRun) { userMessage(text, null); say('Tekrarlanacak bir istek yok; önce bir şey iste.'); return; }
+			// The same request on the same photo again: another try (another seed).
+			if (lastRun.input) setCurrent(lastRun.input, 'Bu fotoğraf düzenlenecek');
+			if (lastRun.face) setFacePhoto(lastRun.face);
+			if (lastRun.chosen) return submit(lastRun.chosen);
+			prompt.value = lastRun.text;
+			return submit();
+		}
+	}
 	if (!chosen && !captionMode && current && !paintMask) {
 		const asked = route(text);
-		const pick = asked.tool === 'swap' && photos.length > 1 ? faceFrom(text, photos.length) : null;
+		// People in this photo ("soldakinin yüzünü sağdakine koy", "yüzlerini değiştir"): the
+		// face is taken from the photo itself. With two photos or more the places name photos.
+		if (asked.tool === 'swap' && (asked.both || (asked.from && photos.length < 2))) {
+			const other = { left: 'right', right: 'left' }[asked.from] || null;
+			swapLook = {
+				...LOOKS.find((l) => l.area === 'swap' && l.mode === asked.mode), face: null, samePhoto: true,
+				everyone: false, both: asked.both, person: asked.to || other, sourcePerson: asked.from,
+			};
+		}
+		const pick = !swapLook && asked.tool === 'swap' && photos.length > 1 ? faceFrom(text, photos.length) : null;
 		if (pick && pick.from && photos[pick.from - 1]) {
 			// "Soldakinin yüzünü sağdakine koy", "üçüncüdeki yüzü ilkine koy": the photo named is
 			// the face, the other one named (else the one edited, else the next) is edited.
@@ -378,23 +427,34 @@ async function submit(chosen = null) {
 			if (target !== current) setCurrent(target, 'Düzenlenecek fotoğraf');
 			setFacePhoto(face);
 		}
-		if (asked.tool === 'swap' && facePhoto) {
-			swapLook = { ...LOOKS.find((l) => l.area === 'swap' && l.mode === asked.mode), face: facePhoto, everyone: asked.everyone };
+		if (swapLook) {
+			// done above
+		} else if (asked.tool === 'swap' && facePhoto) {
+			// "benim yüzümü ortadakine koy": the face photo's face on the person named.
+			const person = pick && pick.from ? null : asked.to;
+			swapLook = { ...LOOKS.find((l) => l.area === 'swap' && l.mode === asked.mode), face: facePhoto, everyone: asked.everyone, person };
 		} else if (asked.tool === 'swap') {
 			userMessage(text, current);
 			prompt.value = '';
 			autoGrow();
+			faceTarget = asked.to;
 			askForFace(asked.everyone, asked.mode);
 			return;
 		}
 	}
 	busy = true;
 	send.disabled = true;
+	lastRun = { text, chosen, input: current, face: facePhoto };
 	const mode = captionMode ? null : chosen || swapLook || modeIn(text);
 	// A photo and free text: pick the tool for it (background, hair, body, a caption, ...).
 	const routed = !captionMode && !mode && current ? route(text) : null;
 	const tool = routed && (routed.tool === 'caption' || (!paintMask && routed.tool !== 'edit')) ? routed : null;
-	const shown = tool ? text + ' → ' + tool.label : mode && current && !paintMask ? text + (mode.area ? '' : ' (yüz aynı kalır)') : text;
+	// What the request was taken for, so a misunderstanding shows at once.
+	const shown = tool ? text + ' → ' + tool.label
+		: mode && mode.samePhoto ? text + ' → ' + (mode.both ? 'yüzler yer değiştiriyor' : 'bu fotoğraftaki yüz taşınıyor')
+		: mode && current && !paintMask ? text + (mode.area ? '' : ' (yüz aynı kalır)')
+		: routed && routed.tool === 'edit' && !paintMask ? text + ' → tüm fotoğraf değişiyor (yüz, vücut, saç ya da arka plan isteği diye anlamadım)'
+		: text;
 	userMessage(shown, captionMode ? null : current && paintMask ? withPaint(current, paintMask) : current, mode && mode.face);
 	if (!chosen) prompt.value = '';
 	autoGrow();
@@ -592,6 +652,40 @@ $('settings').addEventListener('click', () => {
 });
 updatePlaceholder();
 
+/** What each speed does, said when it is chosen. */
+const SPEED_NOTES = {
+	fast: 'Hız: Hızlı. Daha az adım (yaklaşık %40 daha kısa), daha küçük çizim; son rötuş ve çizgileri koruma kapalı. Sonuç biraz daha kaba olabilir.',
+	balanced: 'Hız: Dengeli. 20 adım, son rötuş ve çizgileri koruma açık (önerilen).',
+	quality: 'Hız: Kaliteli. %50 daha fazla adım: daha özenli ama daha yavaş. Çizim boyutu ekran kartının kaldırabildiği kadar kalır (4 GB kartta 640 piksel).',
+};
+
+/** The speed setting, shown when the AI runs on this computer. */
+async function showSpeed() {
+	const select = $('speed');
+	try {
+		const r = await fetch(backendUrl() + '/api/speed');
+		if (!r.ok) return;  // an older backend: no setting
+		select.value = (await r.json()).speed;
+	} catch (e) {
+		return;
+	}
+	$('speed-box').hidden = false;
+}
+
+$('speed').addEventListener('change', async () => {
+	const select = $('speed');
+	const body = new FormData();
+	body.append('speed', select.value);
+	try {
+		const r = await fetch(backendUrl() + '/api/speed', { method: 'POST', body });
+		if (!r.ok) throw new Error('HTTP ' + r.status);
+		select.value = (await r.json()).speed;
+		say(SPEED_NOTES[select.value]);
+	} catch (e) {
+		showError(addMessage('bot', () => {}), 'Hız ayarı kaydedilemedi: ' + e.message);
+	}
+});
+
 /** On start: tell the user if the AI part cannot work yet, instead of failing on the first message. */
 const healthChecked = (async () => {
 	let j = null;
@@ -602,6 +696,7 @@ const healthChecked = (async () => {
 		j = null;
 	}
 	localAI = !!(j && j.provider === 'local');
+	if (localAI) showSpeed();
 	if (localAI && j.page_file_gb !== null && j.page_file_gb !== undefined && j.ram_gb && j.ram_gb < 16 && j.page_file_gb < 16) pageFileNote(j.page_file_gb);
 	// Older backends have no "ready"; for them a key means ready.
 	if (j && (j.ready === undefined ? j.key_configured : j.ready)) return;
@@ -948,15 +1043,56 @@ async function toolRequest(tool) {
 	} else if (tool.area === 'face') {
 		const faces = await findFaces(current);
 		if (!faces.length) throw new Error(noFace);
-		area = lookArea(current.width, current.height, faces[0], 'face');
+		area = lookArea(current.width, current.height, placed(faces, tool.who), 'face');
 	} else {
 		const found = await findPerson(current, null, tool.area === 'muscles');
 		if (!found.faces.length) throw new Error(noFace);
-		area = tool.area === 'hair' ? hairArea(found.person, found.faces[0]) : bodyArea(found.person, found.faces[0]);
+		const face = placed(found.faces, tool.who);
+		area = tool.area === 'hair' ? hairArea(found.person, face) : bodyArea(found.person, face);
+		if (tool.who) area = onlyNear(area, found.faces, face);
 	}
 	if (!hasPaint(area)) throw new Error('Değişecek yeri bulamadım. “Değişecek yeri boya” ile o yeri boyayıp aynı isteği yeniden yaz.');
 	const result = await aiRequest(tool.prompt, area, tool.strength, tool.area === 'body' || tool.area === 'muscles' ? 'photo' : false);
-	return tool.chest ? chestRequest(result, CHEST_PROMPT, tool.chest) : result;
+	return tool.chest ? chestRequest(result, CHEST_PROMPT, tool.chest, tool.who) : result;
+}
+
+/** The face at `who` ('left', 'middle', 'right', '1'..'10', counted from the left) among
+ * faces (biggest first); the biggest without it. Fails plainly when there is none there. */
+export function placed(faces, who) {
+	if (!who || faces.length < 2) {
+		if (who && who !== 'left' && who !== 'right' && who !== '1' && faces.length < 2) {
+			throw new Error('Fotoğrafta tek yüz buldum; “' + who + '” diye bir kişi yok. Kişiyi belirtmeden yaz ya da “Değişecek yeri boya” ile boya.');
+		}
+		return faces[0];
+	}
+	const row = [...faces].sort((a, b) => (a.x + a.w / 2) - (b.x + b.w / 2));
+	if (who === 'left') return row[0];
+	if (who === 'right') return row[row.length - 1];
+	if (who === 'middle') {
+		if (row.length < 3) throw new Error('Fotoğrafta ' + row.length + ' yüz var, ortada biri yok; soldaki ya da sağdaki diye yaz.');
+		return row[row.length >> 1];
+	}
+	const n = Number(who);
+	if (n > row.length) throw new Error('Fotoğrafta ' + row.length + ' yüz var, ' + n + '. kişi yok.');
+	return row[n - 1];
+}
+
+/** mask kept only where it is nearer (side to side) to `face` than to the other faces: one
+ * person's body when several stand side by side. */
+export function onlyNear(mask, faces, face) {
+	const out = document.createElement('canvas');
+	out.width = mask.width;
+	out.height = mask.height;
+	const ctx = out.getContext('2d');
+	ctx.drawImage(mask, 0, 0);
+	const mid = (f) => f.x + f.w / 2;
+	const centres = faces.map(mid).sort((a, b) => a - b);
+	const at = centres.indexOf(mid(face));
+	const left = at > 0 ? (centres[at - 1] + centres[at]) / 2 : 0;
+	const right = at < centres.length - 1 ? (centres[at] + centres[at + 1]) / 2 : out.width;
+	ctx.clearRect(0, 0, left, out.height);
+	ctx.clearRect(right, 0, out.width - right, out.height);
+	return out;
 }
 
 /** The photo whose face a face swap puts on, picked from a file. */
@@ -967,6 +1103,8 @@ faceFile.hidden = true;
 document.body.appendChild(faceFile);
 let faceForEveryone = false;
 let faceMode = 'swap';
+/** The person in the photo the face asked for goes on ("ortadakine"), null for the biggest. */
+let faceTarget = null;
 /** The face for a face swap, added beside the photo ("+ Yüz fotoğrafı"); null without one. */
 let facePhoto = null;
 /** The picker was opened to store the face only (from "+ Yüz fotoğrafı"), not to swap. */
@@ -1017,7 +1155,8 @@ faceFile.addEventListener('change', async () => {
 	faceFile.value = '';
 	if (!f || !(await attachFace(f)) || faceOnly) return;
 	const look = LOOKS.find((l) => l.area === 'swap' && l.mode === faceMode);
-	submit({ ...look, face: facePhoto, everyone: faceForEveryone });
+	submit({ ...look, face: facePhoto, everyone: faceForEveryone, person: faceTarget });
+	faceTarget = null;
 });
 
 /** The bot asks for the face's photo, with a button that opens the file picker. */
@@ -1044,13 +1183,18 @@ function askForFace(everyone, mode = 'swap') {
 }
 
 /** current with the face of the person in `face` on it (on every face with `everyone`). */
-async function swapRequest(face, everyone = false, mode = 'swap') {
-	if (!face) throw new Error('Önce yüzü gelecek fotoğrafı seç: “+ Yüz fotoğrafı” ile ekle.');
+/** places: { person, sourcePerson, both, samePhoto } (see /api/swap); with samePhoto the
+ * face is taken from this photo. */
+async function swapRequest(face, everyone = false, mode = 'swap', places = {}) {
+	if (!face && !places.samePhoto) throw new Error('Önce yüzü gelecek fotoğrafı seç: “+ Yüz fotoğrafı” ile ekle.');
 	const body = new FormData();
 	body.append('image', await new Promise((res) => current.toBlob(res, 'image/png')), 'image.png');
-	body.append('face', await new Promise((res) => face.toBlob(res, 'image/png')), 'face.png');
+	if (face && !places.samePhoto) body.append('face', await new Promise((res) => face.toBlob(res, 'image/png')), 'face.png');
 	if (everyone) body.append('everyone', 'true');
 	body.append('mode', mode);
+	if (places.person) body.append('person', places.person);
+	if (places.sourcePerson) body.append('source_person', places.sourcePerson);
+	if (places.both) body.append('both', 'true');
 	return callBackend('/api/swap', { method: 'POST', body });
 }
 
@@ -1062,9 +1206,14 @@ const CHEST_PROMPT = 'big defined pectoral muscles, muscular chest under a tight
 /** The second step of a muscles change: the chest, drawn on the first step's result with the
  * lines kept, the print on the shirt put back after. Without a face or a chest found, the first
  * step's result is kept and the user is told. */
-async function chestRequest(picture, prompt, strength) {
+async function chestRequest(picture, prompt, strength, who = null) {
 	const found = await findPerson(picture, null, 'chest');
-	const area = found.faces.length ? bodyArea(found.person, found.faces[0]) : null;
+	let area = null;
+	if (found.faces.length) {
+		const face = placed(found.faces, who);
+		area = bodyArea(found.person, face);
+		if (who) area = onlyNear(area, found.faces, face);
+	}
 	if (!area || !hasPaint(area)) {
 		resultNote = 'Göğsü bulamadım; sadece kollar ve omuzlar değişti.';
 		return picture;
@@ -1103,7 +1252,7 @@ async function lookRequest(look, text) {
 	const described = more ? look.prompt + ', ' + more : look.prompt;
 	if (!current) throw new Error('Önce + ile bir fotoğraf ekle.');
 	if (look.area === 'sharpen') return sharpenRequest();
-	if (look.area === 'swap') return swapRequest(look.face, look.everyone, look.mode);
+	if (look.area === 'swap') return swapRequest(look.face, look.everyone, look.mode, look);
 	if (paintMask) return aiRequest(described, paintMask, look.strength);
 	if (look.area === 'body' || look.area === 'muscles') {
 		const found = await findPerson(current, null, look.area === 'muscles');

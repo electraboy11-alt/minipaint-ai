@@ -553,3 +553,38 @@ def test_a_new_face_is_drawn_over_lightly_close_up_and_only_there(card, monkeypa
     monkeypatch.setenv("LOCAL_SWAP_BLEND", "0")
     out = Image.open(io.BytesIO(local_ai.swap(photo, Image.new("RGB", (50, 50)))))
     assert len(pipe.strengths) == 1 and out.getpixel((400, 260)) == swapped.getpixel((400, 260))
+    # "Yüzlerini değiştir": the two faces of one photo trade places, each taken as it was.
+    calls = []
+    def record(picture, face, enlarge, everyone, to, take):
+        calls.append((picture.size, face.getpixel((0, 0)), to, take))
+        return picture.copy(), area.copy()
+    monkeypatch.setattr(faceswap, "swap", record)
+    local_ai.swap(photo, None, both=True)
+    assert [(to, take) for *_, to, take in calls] == [("right", "left"), ("left", "right")]
+    assert all(face == photo.getpixel((0, 0)) for _, face, *_ in calls)
+
+
+def test_the_fast_speed_draws_in_fewer_steps_smaller_and_once(card, monkeypatch):
+    card("NVIDIA GeForce GTX 1650", 4.0)
+    monkeypatch.delenv("LOCAL_INPAINT_STEPS", raising=False)
+    calls = {}
+
+    for name in ("balanced", "fast", "quality"):
+        pipe = FillPipe()
+        steps, sizes = [], []
+        real = pipe.__call__
+        def call(image, width, height, prompt, _real=real, **kw):
+            steps.append(kw.get("num_inference_steps"))
+            sizes.append(max(width, height))
+            return _real(image, width, height, prompt, **kw)
+        monkeypatch.setattr(local_ai, "_inpaint", lambda p=call: (p, True))
+        local_ai.set_speed(name)
+        local_ai.edit("muscular arms", Image.new("RGB", (800, 600), (10, 120, 40)), masked((800, 600), (100, 100, 700, 500)))
+        calls[name] = (steps, sizes)
+    (b_steps, b_sizes), (f_steps, f_sizes), (q_steps, _) = calls["balanced"], calls["fast"], calls["quality"]
+    assert f_steps[0] < b_steps[0] < q_steps[0]
+    assert max(f_sizes) < max(b_sizes)
+    assert len(f_steps) < len(b_steps)  # no last light pass
+    with pytest.raises(ValueError):
+        local_ai.set_speed("turbo")
+    assert local_ai.speed() == "quality"  # the choice is kept

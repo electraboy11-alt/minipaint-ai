@@ -1,0 +1,47 @@
+// The request router's examples (npm test): each Turkish sentence is taken for
+// the change it asks for, not for a whole-picture edit.
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import { route, faceFrom } from './router.js';
+
+test('a face is put on another person in the same photo, by where they stand', () => {
+	assert.deepEqual(pick(route('soldaki adamın yüzünü sağdakine koy')), { tool: 'swap', from: 'left', to: 'right', both: false });
+	assert.deepEqual(pick(route('sağdakinin suratını soldakine yapıştır')), { tool: 'swap', from: 'right', to: 'left', both: false });
+	assert.deepEqual(pick(route('benim yüzümü ortadakine koy')), { tool: 'swap', from: null, to: 'middle', both: false });
+	assert.equal(route('yüzlerini değiştir').both, true);
+});
+
+test('with several photos, places name the photos', () => {
+	assert.deepEqual(faceFrom('soldaki adamın suratını sağdaki adamın suratına koy', 2), { from: 1, to: 2 });
+	assert.deepEqual(faceFrom('üçüncü fotoğraftaki yüzü ilk fotoğrafa koy', 5), { from: 3, to: 1 });
+	assert.deepEqual(faceFrom('sonuncudaki suratı ikinciye yapıştır', 4), { from: 4, to: 2 });
+});
+
+test('a body change for the person named, stronger or lighter as asked', () => {
+	const strong = route('sağdakini aşırı kaslı yap');
+	const plain = route('kaslı yap');
+	const light = route('biraz fit yap');
+	assert.equal(strong.tool, 'body');
+	assert.equal(strong.who, 'right');
+	assert.equal(plain.who, null);
+	assert.ok(strong.strength > plain.strength && light.strength < plain.strength);
+	assert.ok(strong.strength <= 0.95);
+	assert.match(plain.prompt, /^muscular/);  // the model is told in English what to draw
+});
+
+test('take back and try again are understood on their own', () => {
+	assert.equal(route('geri al').tool, 'undo');
+	assert.equal(route('bir daha').tool, 'repeat');
+	assert.equal(route('tekrar dene').tool, 'repeat');
+	assert.notEqual(route('arka planı tekrar mavi yap').tool, 'repeat');
+});
+
+test('other requests keep their tools', () => {
+	assert.equal(route('arka planı uzay yap').tool, 'background');
+	assert.equal(route('sağdakine güneş gözlüğü tak').tool, 'face');
+	assert.equal(route('kış yap').tool, 'edit');
+});
+
+function pick(r) {
+	return { tool: r.tool, from: r.from, to: r.to, both: r.both };
+}

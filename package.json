@@ -13,7 +13,8 @@
   "scripts": {
     "server": "webpack serve --mode development --env development --open",
     "dev": "webpack --mode development",
-    "build": "webpack --mode production"
+    "build": "webpack --mode production",
+    "test": "node --test src/meme-app/router.test.mjs"
   },
   "repository": {
     "type": "git",

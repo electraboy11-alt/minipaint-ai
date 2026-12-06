@@ -9,7 +9,7 @@ per line on stdout, both JSON:
      "strength": 0.8 | null, "lines": "person" | "photo" | false, "keep_print": bool}
     {"op": "sharpen", "image": "<base64 PNG>"}
     {"op": "swap", "image": "<base64 PNG>", "face": "<base64 PNG>", "everyone": bool,
-     "mode": "swap" | "paste"}
+     "mode": "swap" | "paste" | "head", "person", "source_person": faceswap.PLACES, "both": bool}
     -> {"stage": "load", "what": "<model>"} and {"progress": 3, "steps": 20} lines, then
        {"ok": true, "image": "<base64 PNG>", "prompt": "<the English prompt used>"}
      | {"ok": false, "error": "..."}
@@ -61,7 +61,8 @@ def main() -> int:
                 png = local_ai.generate(prompt, req.get("size", "auto"))
             elif req.get("op") == "swap":
                 png = local_ai.swap(picture(req["image"]), picture(req["face"]), bool(req.get("everyone")),
-                                     req.get("mode") or "swap")
+                                     req.get("mode") or "swap", req.get("person") or None,
+                                     req.get("source_person") or None, bool(req.get("both")))
             elif req.get("op") == "sharpen":
                 png = local_ai.sharpen(picture(req["image"]))
             elif req.get("op") == "edit":

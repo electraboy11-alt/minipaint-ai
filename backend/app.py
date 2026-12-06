@@ -49,6 +49,7 @@ from PIL import Image, UnidentifiedImageError
 from pydantic import BaseModel, Field
 
 import faces
+import faceswap
 import local_ai
 import local_client
 import updater
@@ -262,19 +263,49 @@ async def sharpen(image: UploadFile = File(...)) -> dict[str, str]:
 
 
 @app.post("/api/swap")
-async def swap(image: UploadFile = File(...), face: UploadFile = File(...), everyone: bool = Form(False),
-               mode: str = Form("swap")) -> dict[str, str]:
+async def swap(image: UploadFile = File(...), face: UploadFile | None = File(None), everyone: bool = Form(False),
+               mode: str = Form("swap"), person: str = Form(""), source_person: str = Form(""),
+               both: bool = Form(False)) -> dict[str, str]:
     """image with the face of the person in `face` put on its biggest face (on every face with
     `everyone`), on this computer (see local_ai.swap). mode "swap": their identity drawn into
-    this face; "paste": their face itself; "head": their head, hair and face. Local mode only."""
+    this face; "paste": their face itself; "head": their head, hair and face. person /
+    source_person: which face is changed and which taken ("left", "middle", "right", "1".."10");
+    without `face` it is taken from image itself; both: two faces in image trade places.
+    Local mode only."""
     if mode not in local_ai.SWAP_MODES:
         raise HTTPException(422, "mode must be swap, paste or head")
+    if person not in faceswap.PLACES or source_person not in faceswap.PLACES:
+        raise HTTPException(422, "person must be left, middle, right or 1..10")
     _, _, img = await read_png(image, "image")
-    _, _, face_img = await read_png(face, "face")
+    face_img = None
+    if face is not None:
+        _, _, face_img = await read_png(face, "face")
+    elif not (both or source_person):
+        raise HTTPException(422, "face is needed (or source_person, a face in image)")
     if provider() != "local":
         raise HTTPException(400, "yüz değiştirme sadece bilgisayarındaki yapay zekâyla çalışır (face swap needs AI_PROVIDER=local)")
     engine = local_engine()
-    return await run_in_threadpool(local_call, lambda: engine.swap(img, face_img, everyone, mode))
+    return await run_in_threadpool(local_call, lambda: engine.swap(img, face_img, everyone, mode, person or None,
+                                                                   source_person or None, both))
+
+
+@app.get("/api/speed")
+def get_speed() -> dict[str, Any]:
+    """The speed chosen for the local AI (fast, balanced, quality) and the choices."""
+    return {"speed": local_ai.speed(), "choices": list(local_ai.SPEEDS)}
+
+
+@app.post("/api/speed")
+def post_speed(request: Request, speed: str = Form(...)) -> dict[str, Any]:
+    """Chooses how fast against how good the local AI draws (from the app's own page only)."""
+    check_own_origin(request)
+    if speed not in local_ai.SPEEDS:
+        raise HTTPException(422, "speed must be fast, balanced or quality")
+    try:
+        local_ai.set_speed(speed)
+    except OSError as e:
+        raise HTTPException(500, f"ayar kaydedilemedi: {e}") from e
+    return get_speed()
 
 
 @app.get("/api/update")

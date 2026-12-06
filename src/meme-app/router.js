@@ -81,6 +81,68 @@ const WRITE = has(['yaz', 'ekle', 'write', 'caption']);
 const BOTTOM = has(['alt', 'alta', 'altina', 'asagi', 'bottom']);
 
 const PHOTO = ', photorealistic, natural lighting, sharp focus';
+// People in one photo, by where they stand: "soldaki", "ortadaki", "sağdaki", "2. kişi".
+const PEOPLE = [
+	['left', '(soldaki|solda|sol taraf|soldan|left)'],
+	['middle', '(ortadaki|ortada|orta|middle|center)'],
+	['right', '(sagdaki|sagda|sag taraf|sagdan|right)'],
+	['1', '(ilk|birinci|1\\.|first)'], ['2', '(ikinci|2\\.|second)'], ['3', '(ucuncu|3\\.|third)'],
+	['4', '(dorduncu|4\\.)'], ['5', '(besinci|5\\.)'], ['6', '(altinci|6\\.)'], ['7', '(yedinci|7\\.)'],
+	['8', '(sekizinci|8\\.)'], ['9', '(dokuzuncu|9\\.)'], ['10', '(onuncu|10\\.)'],
+];
+
+function placesIn(t) {
+	const named = [];
+	for (const [p, words] of PEOPLE) {
+		for (const m of t.matchAll(new RegExp('(^|[^a-z0-9])' + words, 'g'))) named.push({ p, at: m.index });
+	}
+	return named.sort((a, b) => a.at - b.at);
+}
+
+/** { from, to, who } for the people in one photo: from, the person whose face is taken (the
+ * place named last before the face word); to, the other place named, the face it goes on;
+ * who, the first place named (whose body or face is changed). Each 'left', 'middle', 'right'
+ * or '1'..'10' (counted from the left), null where the text does not say. */
+export function people(text) {
+	const t = fold(text);
+	const named = placesIn(t);
+	const at = t.search(SOURCE);
+	const before = at < 0 ? [] : named.filter((x) => x.at < at);
+	const from = before.length ? before[before.length - 1].p : null;
+	// "benim yüzümü ortadakine koy": only the place it goes on is named.
+	const other = named.find((x) => x.p !== from && (from || x.at > at));
+	return { from, to: other ? other.p : null, who: named.length ? named[0].p : null };
+}
+
+// "Yüzlerini değiştir", "yer değiştirsinler": two people in one photo trade faces.
+const BOTH = has(['yuzlerini ?(degis|takas)', 'yuzleri ?(degis|takas)', 'kafalarini ?degis', 'yer ?degis', 'swap (their )?faces', 'face ?swap them']);
+// "biraz", "hafif": a smaller change; "çok", "aşırı": a bigger one.
+const LESS = has(['biraz', 'hafif', 'azicik', 'az\\b', 'cok az', 'a little', 'slightly', 'a bit']);
+const MORE = has(['cok\\b', 'asiri', 'iyice', 'daha da', 'epey', 'baya', 'very', 'extremely', 'much more']);
+// Said on its own: take the last change back, or make it again (another try).
+const UNDO = /^\W*(geri al|geri don|geriye al|eski hal|oncekine don|iptal|undo)\b/;
+const REPEAT = /^\W*(bir daha|bi daha|tekrar|yeniden|baska (bir )?(versiyon|tane|deneme)|again|one more|try again|retry)\b/;
+
+/** strength made smaller by "biraz" and bigger by "çok" in t (never past 0.95). */
+function strengthFor(t, strength) {
+	if (LESS.test(t) && !/cok az/.test(t) && MORE.test(t)) return strength;
+	if (LESS.test(t)) return Math.round(strength * 0.7 * 100) / 100;
+	if (MORE.test(t)) return Math.min(0.95, Math.round(strength * 1.2 * 100) / 100);
+	return strength;
+}
+
+// What the model is told, in English words it knows (the user's own words follow).
+const STYLE = [
+	[has(['kasl', 'kas\\b', 'iri\\b', 'bodybuilder', 'pazu', 'muscular', 'muscle', 'biceps']), 'muscular man, bodybuilder physique, broad shoulders, big arms, '],
+	[has(['fit\\b', 'sportif', 'atletik', 'athletic']), 'fit athletic man, toned body, lean muscles, '],
+	[has(['zayif', 'ince\\b', 'slim']), 'slim man, slender body, lean, '],
+	[has(['yakisikli', 'havali', 'model gibi', 'handsome']), 'handsome man, sharp jawline, clear skin, well groomed, '],
+];
+
+function styled(t, text) {
+	const hit = STYLE.find(([words]) => words.test(t));
+	return (hit ? hit[1] : '') + text;
+}
 
 /**
  * The tool for `text` about a photo: { tool, area, strength, label, prompt } or, for a caption,
@@ -88,13 +150,19 @@ const PHOTO = ', photorealistic, natural lighting, sharp focus';
  */
 export function route(text) {
 	const t = fold(text);
+	if (t.length < 40 && UNDO.test(t)) return { tool: 'undo', label: 'Geri alındı' };
+	if (t.length < 40 && REPEAT.test(t)) return { tool: 'repeat', label: 'Bir daha deneniyor' };
 	const quoted = text.match(QUOTED);
 	if (quoted && WRITE.test(t)) {
 		const words = quoted[1].trim();
 		return { tool: 'caption', caption: BOTTOM.test(t) ? ' | ' + words : words, label: 'Yazı ekleniyor' };
 	}
-	if (SWAP.test(t) || PUT_FACE.test(t)) {
-		return { tool: 'swap', everyone: EVERYONE.test(t), mode: HEAD.test(t) ? 'head' : PASTE.test(t) ? 'paste' : 'swap', label: 'Yüz değiştiriliyor' };
+	if (SWAP.test(t) || PUT_FACE.test(t) || BOTH.test(t)) {
+		const who = people(text);
+		return {
+			tool: 'swap', everyone: EVERYONE.test(t), mode: HEAD.test(t) ? 'head' : PASTE.test(t) ? 'paste' : 'swap',
+			both: BOTH.test(t), from: who.from, to: who.to, label: BOTH.test(t) ? 'Yüzler yer değiştiriyor' : 'Yüz değiştiriliyor',
+		};
 	}
 	if (SHARPEN.test(t)) {
 		return { tool: 'sharpen', label: 'Netleştiriliyor: yapay zekâ eksik pikselleri çiziyor' };
@@ -103,22 +171,28 @@ export function route(text) {
 		return { tool: 'background', area: 'background', strength: 1.0, prompt: text + ', background scenery' + PHOTO, label: 'Arka plan değişiyor, kişi aynı kalır' };
 	}
 	if (CLOTHES.test(t)) {
-		return { tool: 'clothes', area: 'body', strength: 0.95, prompt: text + PHOTO, label: 'Kıyafet değişiyor, yüz ve arka plan aynı kalır' };
+		return { tool: 'clothes', area: 'body', who: people(text).who, strength: 0.95, prompt: text + PHOTO, label: 'Kıyafet değişiyor, yüz ve arka plan aynı kalır' };
 	}
 	if (HAIR.test(t)) {
-		return { tool: 'hair', area: 'hair', strength: 0.85, prompt: text + PHOTO, label: 'Saç değişiyor, yüz aynı kalır' };
+		return { tool: 'hair', area: 'hair', who: people(text).who, strength: strengthFor(t, 0.85), prompt: text + PHOTO, label: 'Saç değişiyor, yüz aynı kalır' };
 	}
+	const who = people(text).who;
 	if (FACE_THING.test(t)) {
-		return { tool: 'face', area: 'face', strength: 0.75, prompt: text + PHOTO, label: 'Yüze ekleniyor' };
+		return { tool: 'face', area: 'face', who, strength: strengthFor(t, 0.75), prompt: text + PHOTO, label: 'Yüze ekleniyor' };
 	}
 	if (FACE_LOOK.test(t)) {
-		return { tool: 'face', area: 'face', strength: 0.4, prompt: text + PHOTO, label: 'Yüz biraz değişiyor, kişi tanınır kalır' };
+		return { tool: 'face', area: 'face', who, strength: strengthFor(t, 0.4), prompt: styled(t, text) + PHOTO, label: 'Yüz biraz değişiyor, kişi tanınır kalır' };
 	}
 	if (BODY.test(t)) {
-		return { tool: 'body', area: 'muscles', strength: 0.8, chest: MUSCLES.test(t) ? 0.55 : 0, prompt: text + ', smooth clean skin, same clothes' + PHOTO, label: 'Vücut değişiyor, yüz ve arka plan aynı kalır' };
+		const chest = MUSCLES.test(t) ? strengthFor(t, 0.55) : 0;
+		return {
+			tool: 'body', area: 'muscles', who, strength: strengthFor(t, 0.8), chest,
+			prompt: styled(t, text) + ', smooth clean skin, same clothes, same pose, same lighting' + PHOTO,
+			label: 'Vücut değişiyor, yüz ve arka plan aynı kalır' + (LESS.test(t) ? ' (hafif)' : MORE.test(t) ? ' (güçlü)' : ''),
+		};
 	}
 	if (FIX.test(t)) {
 		return { tool: 'fix', area: 'muscles', strength: 0.35, prompt: 'high quality photo, natural skin texture, correct anatomy, natural proportions' + PHOTO, label: 'Rötuş: vücuttaki eğrilikler düzeltiliyor, yüz ve arka plan aynı kalır' };
 	}
-	return { tool: 'edit', label: '' };
+	return { tool: 'edit', label: 'Tüm fotoğraf değişiyor' };
 }

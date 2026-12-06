@@ -54,6 +54,21 @@ def test_only_the_face_changes(models, monkeypatch):
     assert area.getpixel((306, 170)) == 255
 
 
+def test_the_face_named_by_where_it_is_is_changed(models, monkeypatch):
+    import faces
+
+    photo = Image.new("RGB", (900, 400), (30, 90, 40))
+    # The biggest face is in the middle; the left and right ones are smaller.
+    found = [face_at(400, 100, 112), face_at(60, 120, 90), face_at(720, 120, 90)]
+    monkeypatch.setattr(faces, "find", lambda img: found)
+    for place, inside, outside in (("right", 765, 456), ("left", 105, 456), ("", 456, 765), ("2", 456, 105)):
+        _, area = faceswap.swap(photo, photo, None, False, place)
+        assert area.getpixel((inside, 175)) == 255 and area.getpixel((outside, 175)) == 0, place
+    with pytest.raises(faceswap.SwapError):
+        faceswap.swap(photo, photo, None, False, "4")
+    assert faceswap.pick(found, "middle", "")["x"] == 400
+
+
 def test_a_big_face_is_drawn_bigger_and_every_face_with_everyone(models, monkeypatch):
     import faces
 
