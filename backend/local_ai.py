@@ -177,13 +177,18 @@ INPAINT_MODELS = (
 )
 NEGATIVE = (
     "blurry, deformed, bad anatomy, extra limbs, extra fingers, distorted face, low quality, watermark, "
-    "cartoon, painting, 3d render, nsfw, nude"
+    "cartoon, painting, 3d render, nsfw, nude, shirtless, bare chest, naked torso"
 )
 
 
 def inpaint_models() -> tuple[str, ...]:
     override = os.environ.get("LOCAL_INPAINT_MODEL", "").strip()
     return (override,) if override else INPAINT_MODELS
+
+
+# How many more times a fill the safety checker hid is drawn, and what those tries add.
+BLOCKED_RETRIES = 2
+DRESSED = ", fully clothed"  # no garment named: a wizard keeps his robe
 
 
 class Blocked(RuntimeError):
@@ -584,10 +589,31 @@ def _fill(prompt: str, rgb: Image.Image, mask: Image.Image, strength: float | No
     pipe, dedicated = _inpaint()
     turbo = not dedicated and _is_turbo(gen_model())
     _note(f"filling {box} at {w}x{h} with {'the inpainting model' if dedicated else gen_model()}")
+    # The safety checker often mistakes bare arms and big muscles for nudity. A flagged result
+    # is drawn again (another seed), the later tries saying plainly that the person is dressed.
+    for attempt in range(BLOCKED_RETRIES + 1):
+        result = _fill_once(pipe, prompt if attempt == 0 else prompt + DRESSED, turbo, dedicated, crop, crop_area, w, h, strength)
+        if not _hidden(result):
+            break
+        _note(f"the safety checker hid try {attempt + 1}")
+    _refuse_hidden(result)
+    drawn = result.images[0]
+    filled = drawn.resize(crop.size, Image.LANCZOS)
+    out = rgb.copy()
+    # Soft edges: the painted area (slightly widened) blends into the photo around it.
+    blend = crop_area.filter(ImageFilter.MaxFilter(9)).filter(ImageFilter.GaussianBlur(4))
+    out.paste(Image.composite(filled, crop, blend), box[:2])
+    return out, drawn
+
+
+def _fill_once(pipe: Any, prompt: str, turbo: bool, dedicated: bool, crop: Image.Image, crop_area: Image.Image,
+               w: int, h: int, strength: float | None) -> Any:
+    from PIL import ImageFilter
+
     kwargs: dict[str, Any] = {}
     if not turbo:
         kwargs["negative_prompt"] = NEGATIVE
-    result = pipe(
+    return pipe(
         prompt=prompt,
         image=crop.resize((w, h), Image.LANCZOS),
         # A little wider than painted, so the new part joins the old without a seam.
@@ -600,21 +626,17 @@ def _fill(prompt: str, rgb: Image.Image, mask: Image.Image, strength: float | No
         **kwargs,
         **_progress(pipe),
     )
-    _refuse_hidden(result)
-    drawn = result.images[0]
-    filled = drawn.resize(crop.size, Image.LANCZOS)
-    out = rgb.copy()
-    # Soft edges: the painted area (slightly widened) blends into the photo around it.
-    blend = crop_area.filter(ImageFilter.MaxFilter(9)).filter(ImageFilter.GaussianBlur(4))
-    out.paste(Image.composite(filled, crop, blend), box[:2])
-    return out, drawn
+
+
+def _hidden(result: Any) -> bool:
+    return any(getattr(result, "nsfw_content_detected", None) or [])
 
 
 def _refuse_hidden(result: Any) -> None:
-    if any(getattr(result, "nsfw_content_detected", None) or []):
+    if _hidden(result):
         raise Blocked(
-            "modelin güvenlik filtresi bu sonucu gizledi; isteği ya da boyadığın yeri değiştirip yeniden dene "
-            "(the model's safety checker hid the result)"
+            "modelin güvenlik filtresi sonucu birkaç denemede de gizledi; yeniden dene ya da isteğe "
+            "\"tişörtlü\" gibi bir kıyafet ekle (the model's safety checker hid the result)"
         )
 
 

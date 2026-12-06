@@ -116,15 +116,18 @@ def test_the_crop_holds_the_painted_area_and_stays_inside_the_picture():
 
 
 class FillPipe:
-    """Paints everything it is given white, or reports it hidden."""
+    """Paints everything it is given white; reports the first `hidden` results hidden."""
 
-    def __init__(self, hidden=False):
+    def __init__(self, hidden=0):
         self.hidden = hidden
+        self.prompts = []
 
-    def __call__(self, image, width, height, **_):
+    def __call__(self, image, width, height, prompt, **_):
         from types import SimpleNamespace
 
-        return SimpleNamespace(images=[Image.new("RGB", (width, height), (255, 255, 255))], nsfw_content_detected=[self.hidden])
+        self.prompts.append(prompt)
+        flagged = len(self.prompts) <= self.hidden
+        return SimpleNamespace(images=[Image.new("RGB", (width, height), (255, 255, 255))], nsfw_content_detected=[flagged])
 
 
 def masked(size, box):
@@ -146,10 +149,19 @@ def test_only_the_painted_area_changes(card, monkeypatch):
 
 def test_a_hidden_result_is_reported_and_not_taken_for_the_fp16_fault(card, monkeypatch):
     card("NVIDIA GeForce GTX 1650", 4.0)
-    monkeypatch.setattr(local_ai, "_inpaint", lambda: (FillPipe(hidden=True), True))
+    monkeypatch.setattr(local_ai, "_inpaint", lambda: (FillPipe(hidden=99), True))
     with pytest.raises(local_ai.Blocked, match="güvenlik"):
         local_ai.edit("x", Image.new("RGB", (64, 64)), masked((64, 64), (0, 0, 32, 32)))
     assert not local_ai.full_precision()
+
+
+def test_a_hidden_fill_is_drawn_again_dressed(card, monkeypatch):
+    card("NVIDIA GeForce GTX 1650", 4.0)
+    pipe = FillPipe(hidden=1)
+    monkeypatch.setattr(local_ai, "_inpaint", lambda: (pipe, True))
+    out = Image.open(__import__("io").BytesIO(local_ai.edit("muscular arms", Image.new("RGB", (64, 64)), masked((64, 64), (0, 0, 32, 32)))))
+    assert out.getpixel((10, 10)) == (255, 255, 255)  # the second try was used
+    assert len(pipe.prompts) == 2 and "clothed" in pipe.prompts[1] and "clothed" not in pipe.prompts[0]
 
 
 def test_turkish_words_added_to_an_english_description_are_translated_alone(monkeypatch):
