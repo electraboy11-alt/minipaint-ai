@@ -120,16 +120,24 @@ def _matrix(kps: Any, size: int) -> Any:
     return m
 
 
-def identity(rgb: Any, kps: Any) -> Any:
-    """The face's identity, as the swapper reads it (unit length)."""
+def face_id(rgb: Any, kps: Any) -> Any:
+    """The face's identity as ArcFace reads it: 512 numbers, unit length."""
     import cv2
     import numpy as np
 
-    _, reader, emap = _models()
+    _, reader, _ = _models()
     face = cv2.warpAffine(rgb, _matrix(kps, 112), (112, 112), borderValue=0.0)
     blob = ((face.astype(np.float32) - 127.5) / 127.5).transpose(2, 0, 1)[None]
     emb = reader.run(None, {reader.get_inputs()[0].name: blob})[0][0]
-    latent = (emb / np.linalg.norm(emb)) @ emap
+    return (emb / np.linalg.norm(emb)).astype(np.float32)
+
+
+def identity(rgb: Any, kps: Any) -> Any:
+    """The face's identity, as the swapper reads it (unit length)."""
+    import numpy as np
+
+    _, _, emap = _models()
+    latent = face_id(rgb, kps) @ emap
     return (latent / np.linalg.norm(latent)).astype(np.float32)[None]
 
 
@@ -237,17 +245,17 @@ def _faces(target: Image.Image, source: Image.Image, person: str | None = None,
 
 def swap(target: Image.Image, source: Image.Image, enlarge: Callable[[Image.Image], Image.Image] | None = None,
          everyone: bool = False, person: str | None = None,
-         source_person: str | None = None) -> tuple[Image.Image, Image.Image]:
+         source_person: str | None = None, passes: int | None = None) -> tuple[Image.Image, Image.Image]:
     """`target` with the identity of the person in `source` (its biggest face) drawn on its
     biggest face (the one at `person`, see PLACES), or on every face with `everyone`: the target's pose, expression and light
     stay. Returns the picture and where it changed (white).
     enlarge: draws a 128 px face 4x bigger (super-resolution), used when the face in the photo
     is bigger than the swapper draws it. The face is swapped PASSES times, each on the last
-    result, so more of the old face goes."""
+    result, so more of the old face goes (`passes` times when given)."""
     import numpy as np
 
     picture, changed = _swap_once(target, source, enlarge, everyone, person, source_person)
-    for _ in range(PASSES - 1):
+    for _ in range((PASSES if passes is None else passes) - 1):
         try:
             picture, more = _swap_once(picture, source, enlarge, everyone, person, source_person)
         except SwapError:
@@ -287,6 +295,91 @@ def _swap_once(target: Image.Image, source: Image.Image, enlarge: Callable[[Imag
         changed = np.maximum(changed, mask)
     picture = Image.fromarray(np.clip(out, 0, 255).round().astype(np.uint8))
     return picture, Image.fromarray((changed * 255).astype(np.uint8))
+
+
+def heads(target: Image.Image, source: Image.Image, everyone: bool = False, person: str | None = None,
+          source_person: str | None = None) -> list[tuple[Any, Image.Image, Image.Image]]:
+    """For each face to change in `target` (as swap picks them): the identity of the face taken
+    from `source` (face_id), the head round the face (white: the face, the hair and the ears,
+    an oval tilted with the face), to be drawn again with that identity, and the face below
+    the brows (soft edged; see settle_heads)."""
+    import cv2
+    import numpy as np
+
+    src_face, targets = _faces(target, source, person, source_person)
+    who = face_id(np.asarray(source.convert("RGB")), src_face.get("kps"))
+    out = []
+    for face in targets if everyone else targets[:1]:
+        if face.get("kps") is None:
+            continue
+        k = np.array(face["kps"], dtype=np.float64)
+        eyes, mouth = (k[0] + k[1]) / 2, (k[3] + k[4]) / 2
+        span = max(4.0, float(np.linalg.norm(k[1] - k[0])))
+        up = eyes - mouth
+        up = up / (np.linalg.norm(up) or 1.0)
+        # From the chin to above the hair, cheek to ear: the hair is drawn again too.
+        centre = eyes * 0.6 + mouth * 0.4 + up * span * 0.5
+        angle = float(np.degrees(np.arctan2(k[1][1] - k[0][1], k[1][0] - k[0][0])))
+        mask = np.zeros((target.height, target.width), dtype=np.uint8)
+        cv2.ellipse(mask, (round(centre[0]), round(centre[1])), (round(span * 1.6), round(span * 2.1)), angle, 0, 360, 255, -1)
+        yy, xx = np.mgrid[:target.height, :target.width]
+        above_eyes = (xx - eyes[0]) * up[0] + (yy - eyes[1]) * up[1]
+        below = np.clip((span * 0.45 - above_eyes) / (span * 0.3), 0, 1) * (mask > 0)
+        out.append((who, Image.fromarray(mask), Image.fromarray((below * 255).astype(np.uint8))))
+    return out
+
+
+def likeness(picture: Image.Image, who: Any, area: Image.Image) -> float:
+    """How alike (ArcFace, -1..1) to `who` the face in `picture` whose middle is inside `area`
+    is; -1 when there is none."""
+    import numpy as np
+
+    import faces
+
+    inside = np.asarray(area.convert("L")) > 127
+    best = -1.0
+    rgb = None
+    for face in faces.find(picture.convert("RGB")):
+        x, y = round(face["x"] + face["w"] / 2), round(face["y"] + face["h"] / 2)
+        if face.get("kps") is None or not inside[min(y, inside.shape[0] - 1), min(x, inside.shape[1] - 1)]:
+            continue
+        rgb = np.asarray(picture.convert("RGB")) if rgb is None else rgb
+        best = max(best, float(face_id(rgb, face["kps"]) @ who))
+    return best
+
+
+def settle_heads(drawn: Image.Image, swapped: Image.Image, changed: Image.Image, photo: Image.Image,
+                 found: list[tuple[Any, Image.Image, Image.Image]]) -> Image.Image:
+    """The heads drawn again (`drawn`, see heads) and then swapped once more (`swapped`, changed
+    where `changed` is white) put together: the swapped face only below the brows (above
+    them the swapper draws the new fringe again, as a dark band), the heads half way from
+    their own sharpness to the photo's (fully as blurry as a blurry meme they look smeared,
+    as sharp as drawn they look cut out), and round the new head the photo's own background
+    (the model draws it again too, smoother: an oval shows)."""
+    import cv2
+    import numpy as np
+
+    import faces
+
+    below = np.zeros((drawn.height, drawn.width), dtype=np.float32)
+    head = np.zeros_like(below)
+    for _, area, face in found:
+        below = np.maximum(below, np.asarray(face.convert("L"), dtype=np.float32) / 255)
+        head = np.maximum(head, np.asarray(area.convert("L"), dtype=np.float32))
+    keep = (np.asarray(changed.convert("L"), dtype=np.float32) / 255 * below)[..., None]
+    out = np.asarray(drawn.convert("RGB"), dtype=np.float32) * (1 - keep) + np.asarray(swapped.convert("RGB"), dtype=np.float32) * keep
+    out = np.clip(out, 0, 255).astype(np.uint8)
+    soft = _match_sharpness(out, np.asarray(photo.convert("RGB")), head.astype(np.uint8))
+    blend = (cv2.GaussianBlur(head / 255, (0, 0), 6) * 0.5)[..., None]
+    out = out.astype(np.float32) * (1 - blend) + soft.astype(np.float32) * blend
+    # The person as drawn (the new hair too), a little wider; outside it inside the oval, the
+    # photo, where it is background (not the old head: its ear or hair would come back).
+    span = max(4, round(np.sqrt(np.count_nonzero(head)) / 12))
+    person = np.asarray(faces.person_mask(drawn, grow=span), dtype=np.float32) / 255
+    old = np.asarray(faces.person_mask(photo, grow=span // 2), dtype=np.float32) / 255
+    background = cv2.GaussianBlur((head / 255) * (1 - person) * (1 - old), (0, 0), span / 2)[..., None]
+    out = out * (1 - background) + np.asarray(photo.convert("RGB"), dtype=np.float32) * background
+    return Image.fromarray(np.clip(out, 0, 255).round().astype(np.uint8))
 
 
 def _match_colour(face: Any, photo: Any, face_mask: Any, photo_mask: Any, amount: float = 0.8) -> Any:

@@ -281,3 +281,33 @@ def test_the_user_can_move_size_and_turn_the_new_head(monkeypatch):
     assert n3 > n0 * 1.4  # bigger
     _, _, n4 = where({"scale": 99})
     assert n4 < n0 * 1.6 ** 2 * 1.1  # kept within ADJUST
+
+
+def test_a_head_to_draw_again_reaches_above_the_face_and_the_swapped_face_stays_below_the_brows(models, monkeypatch):
+    import faces
+
+    photo = Image.new("RGB", (600, 400), (30, 90, 40))
+    face = face_at(250, 120, 112)
+    monkeypatch.setattr(faces, "find", lambda img: [face] if img.size == photo.size else [face_at(10, 10, 60)])
+    [(who, head, below)] = faceswap.heads(photo, Image.new("RGB", (100, 100)))
+    assert who.shape == (512,) and abs(float(np.linalg.norm(who)) - 1) < 1e-5
+    eyes_y, mouth_y = face["kps"][0][1], face["kps"][3][1]
+    assert head.getpixel((306, round(eyes_y) - 70)) == 255  # the hair above the face is drawn again
+    assert head.getpixel((306, round(mouth_y) + 15)) == 255  # and the chin
+    assert head.getpixel((20, 20)) == 0 and head.getpixel((306, 395)) == 0
+    assert below.getpixel((306, round(mouth_y))) == 255 and below.getpixel((306, round(eyes_y) - 40)) == 0
+    # Put together: the swapped face below the brows, the drawn head (hair) above, and the
+    # photo's own background round the drawn person.
+    drawn, swapped = Image.new("RGB", photo.size, (90, 60, 30)), Image.new("RGB", photo.size, (220, 180, 150))
+    person = Image.new("L", photo.size, 0)
+    person.paste(255, (296, 0, 316, 400))  # a narrow head: the oval's sides are background
+    monkeypatch.setattr(faces, "person_mask", lambda img, grow=0: person if img is drawn else Image.new("L", img.size, 0))
+    out = faceswap.settle_heads(drawn, swapped, Image.new("L", photo.size, 255), photo, [(who, head, below)])
+
+    def near(xy, colour):
+        return sum(abs(a - b) for a, b in zip(out.getpixel(xy), colour)) < 40
+
+    assert near((306, round(mouth_y)), (220, 180, 150))
+    assert near((306, round(eyes_y) - 60), (90, 60, 30))
+    side = next(x for x in range(150, 300) if head.getpixel((x, round(eyes_y))) == 255)
+    assert near(((side + 296) // 2, round(eyes_y)), (30, 90, 40))

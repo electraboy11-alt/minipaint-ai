@@ -59,6 +59,7 @@ _pipes: dict[str, Any] = {}
 _device: str | None = None
 _inpaint_missing = False
 _lines_missing = False
+_face_id_missing = False
 # The inpainting model's safety checker, run by _flagged instead of by the pipeline, which
 # would black the picture out before it can be looked at.
 _checker: tuple[Any, Any] | None = None  # the line-keeping ControlNet could not be had this run
@@ -130,9 +131,9 @@ def _state() -> dict[str, Any]:
 # default); side: the size an area is drawn at (None: what the card manages); refine: the
 # last light pass; lines: following the person's lines (ControlNet).
 SPEEDS: dict[str, dict[str, Any]] = {
-    "fast": {"steps": 0.6, "side": 512, "refine": False, "lines": False},
-    "balanced": {"steps": 1.0, "side": None, "refine": True, "lines": True},
-    "quality": {"steps": 1.5, "side": None, "refine": True, "lines": True},
+    "fast": {"steps": 0.6, "side": 512, "refine": False, "lines": False, "tries": 1},
+    "balanced": {"steps": 1.0, "side": None, "refine": True, "lines": True, "tries": 2},
+    "quality": {"steps": 1.5, "side": None, "refine": True, "lines": True, "tries": 3},
 }
 
 
@@ -385,7 +386,10 @@ def _load(kind: str, model: str, loader: Any, download: bool = True) -> Any:
         # DPM++ 2M Karras: as good in 20 steps as the default sampler in 30 or more.
         from diffusers import DPMSolverMultistepScheduler
 
-        pipe.scheduler = DPMSolverMultistepScheduler.from_config(pipe.scheduler.config, use_karras_sigmas=True)
+        # Named outright: some models' own settings name another sampler (DEIS), which this one
+        # refuses, and the model would not load at all.
+        pipe.scheduler = DPMSolverMultistepScheduler.from_config(pipe.scheduler.config, use_karras_sigmas=True,
+                                                                 algorithm_type="dpmsolver++")
     _place(pipe, dev, fp32)
     if kind == "inpaint":
         _hold_checker(pipe)
@@ -500,17 +504,7 @@ def _model_gb(pipe: Any) -> float:
 def _place(pipe: Any, dev: str, fp32: bool) -> None:
     if dev == "cuda":
         mem = gpu()[1]
-        if mem < 6:
-            # Small cards: compute attention and decode in pieces. A little slower, but the
-            # card never runs short of memory or busy for long stretches, which can make
-            # Windows reset the graphics driver (the screen flickers and a sound plays).
-            for ease in ("enable_attention_slicing", "enable_vae_slicing"):
-                fn = getattr(pipe, ease, None)
-                if callable(fn):
-                    try:
-                        fn()
-                    except Exception as e:  # not every pipeline has every part
-                        _note(f"{ease} not available: {e}")
+        _ease(pipe)
         if _model_gb(pipe) < mem * 0.7:
             # It fits on the card with room to work: move it there whole, which also frees
             # the computer's memory.
@@ -525,6 +519,21 @@ def _place(pipe: Any, dev: str, fp32: bool) -> None:
             pipe.enable_model_cpu_offload()
             return
     pipe.to(dev)
+
+
+def _ease(pipe: Any) -> None:
+    """Small cards: compute attention and decode in pieces. A little slower, but the card never
+    runs short of memory or busy for long stretches, which can make Windows reset the graphics
+    driver (the screen flickers and a sound plays)."""
+    if device() != "cuda" or gpu()[1] >= 6:
+        return
+    for ease in ("enable_attention_slicing", "enable_vae_slicing"):
+        fn = getattr(pipe, ease, None)
+        if callable(fn):
+            try:
+                fn()
+            except Exception as e:  # not every pipeline has every part
+                _note(f"{ease} not available: {e}")
 
 
 def _text2img() -> Any:
@@ -725,9 +734,11 @@ def crop_box(area: Image.Image, side: int = 512) -> tuple[int, int, int, int] | 
 
 
 def _fill(prompt: str, rgb: Image.Image, mask: Image.Image, strength: float | None = None,
-          lines: str = "", keep_print: bool = False, side: int = 512) -> tuple[Image.Image, Image.Image]:
+          lines: str = "", keep_print: bool = False, side: int = 512,
+          identity: Any = None) -> tuple[Image.Image, Image.Image]:
     """Fills the painted area. Returns the whole picture (unchanged outside the area) and
-    what the model drew."""
+    what the model drew. identity: a face's identity (faceswap.face_id) the drawn face takes,
+    when the face-identity adapter is loaded (see _face_id_on)."""
     from PIL import ImageChops, ImageFilter
 
     area = repaint_area(mask, rgb.size)
@@ -762,7 +773,7 @@ def _fill(prompt: str, rgb: Image.Image, mask: Image.Image, strength: float | No
     face = _face_px(rgb)
     for attempt in range(BLOCKED_RETRIES + 1):
         result = _fill_once(pipe, prompt if attempt == 0 else prompt + DRESSED, turbo, dedicated, crop, crop_area, w, h, strength,
-                            control)
+                            control, identity)
         flagged = _flagged(result, crop, crop_area, w, h, face * (w / crop.size[0]) ** 2 if face else None)
         if not flagged:
             break
@@ -773,7 +784,7 @@ def _fill(prompt: str, rgb: Image.Image, mask: Image.Image, strength: float | No
     if (dedicated and chosen["refine"] and (strength is None or strength > REFINE_STRENGTH + 0.15)
             and os.environ.get("LOCAL_REFINE", "1") != "0"):
         drawn = _refine(pipe, prompt, drawn, crop, crop_area, w, h, person.crop(box) if control is not None else None,
-                        face * (w / crop.size[0]) ** 2 if face else None, lines)
+                        face * (w / crop.size[0]) ** 2 if face else None, lines, identity)
     # Light and sharpness are matched only for changes that keep what was there (looks, hair,
     # the last touch); a new costume or background is meant to differ from the photo.
     keeps = strength is not None and strength <= 0.85
@@ -820,7 +831,7 @@ def printed(crop: Image.Image, area: Image.Image) -> Image.Image | None:
 
 
 def _refine(pipe: Any, prompt: str, drawn: Image.Image, crop: Image.Image, crop_area: Image.Image, w: int, h: int,
-            person: Image.Image | None, face: float | None = None, mode: str = "person") -> Image.Image:
+            person: Image.Image | None, face: float | None = None, mode: str = "person", identity: Any = None) -> Image.Image:
     """The last touch: the new part drawn over once more, lightly, as a whole with the photo
     around it, which straightens what came out crooked or melted (hands, arm lines, edges).
     With the lines of the first result, when they were followed, so the shapes stay."""
@@ -828,7 +839,7 @@ def _refine(pipe: Any, prompt: str, drawn: Image.Image, crop: Image.Image, crop_
         on_stage("refine", "")
     first = Image.composite(drawn, crop.resize((w, h), Image.LANCZOS), crop_area.resize((w, h), Image.BILINEAR))
     control = lines_image(first, person, w, h, mode or "person") if person is not None else None
-    result = _fill_once(pipe, prompt + REFINE, False, True, first, crop_area, w, h, REFINE_STRENGTH, control)
+    result = _fill_once(pipe, prompt + REFINE, False, True, first, crop_area, w, h, REFINE_STRENGTH, control, identity)
     if _flagged(result, crop, crop_area, w, h, face):
         _note("the safety checker hid the last touch; the first result is kept")
         return drawn
@@ -887,6 +898,94 @@ SWAP_MODES = ("swap", "paste", "head")
 CLEAR_PROMPT = "photo, empty background, neck, shirt collar, natural lighting"
 HEAD_PROMPT = "photo of a person, natural hair, natural skin texture, natural lighting, sharp focus"
 HEAD_BLEND = 0.35
+# "swap": after the swapper, the whole head (face, hair, ears) is drawn again by the
+# inpainting model told who the person is (IP-Adapter FaceID: their ArcFace identity), in
+# the photo's pose and light; then swapped once more. A face from another photo is redrawn
+# as if it had been in this one, with hair like theirs, instead of a pasted 128 px face.
+# On a blurry meme, by ArcFace against another photo of the person: swapper only 0.63,
+# drawn again and swapped 0.69 (the same thing done by a big online model read 0.52).
+# IP-Adapter FaceID by h94 (Hu Ye et al.), about 90 MB; like the InsightFace models it reads,
+# for non-commercial use only.
+FACE_ID = ("h94/IP-Adapter-FaceID", "ip-adapter-faceid_sd15.bin")
+REDRAW_PROMPT = "photo of a person, natural hair, natural skin, natural lighting"
+REDRAW_STRENGTH = 0.7  # the pose and the light of the photo stay; the face and hair are new
+
+
+def redraw_on() -> bool:
+    return os.environ.get("LOCAL_REDRAW", "1") != "0"
+
+
+def _face_id_on(pipe: Any) -> bool:
+    """Loads the face-identity adapter into the inpainting pipeline (from the cache, else
+    downloaded); False when it can't be had (then faces are not drawn again)."""
+    global _face_id_missing
+    if _face_id_missing:
+        return False
+    repo, weights = FACE_ID
+    errors = []
+    for local_only in (True, False):
+        try:
+            # image_encoder_folder=None: the identity is given (ArcFace), no image is read.
+            pipe.load_ip_adapter(repo, subfolder=None, weight_name=weights, image_encoder_folder=None,
+                                 local_files_only=local_only)
+            pipe.set_ip_adapter_scale(1.0)
+            return True
+        except Exception as e:  # not downloaded and no internet
+            errors.append(f"{type(e).__name__}: {e}")
+    _face_id_missing = True  # not again until the app restarts: each try can wait on the network
+    _note(f"face identity adapter not available, faces are not drawn again: {errors[-1]}")
+    return False
+
+
+def _face_id_off(pipe: Any) -> None:
+    """The adapter out again: every other fill runs without an identity."""
+    try:
+        pipe.unload_ip_adapter()
+        _ease(pipe)  # unloading puts back plain attention, without the pieces
+    except Exception as e:
+        _note(f"could not unload the face identity adapter, reloading the model: {e}")
+        unload()
+
+
+def _redraw_heads(picture: Image.Image, heads: list[tuple[Any, Image.Image, Image.Image]]) -> Image.Image | None:
+    """picture with each head (faceswap.heads) drawn again with its identity, or None when
+    that can't be done here (no inpainting model or no adapter)."""
+    import faceswap
+
+    if not heads or not _inpaint()[1] or not _face_id_on(_inpaint()[0]):
+        return None
+    _face_id_off(_inpaint()[0])  # it can be had: loaded for each head below
+    _note(f"drawing {len(heads)} head(s) again with the new identity")
+
+    def draw(picture: Image.Image, mask: Image.Image, who: Any) -> tuple[Image.Image, Image.Image]:
+        # The pipeline is fetched each time: _checked may load it again (in full precision).
+        pipe = _inpaint()[0]
+        if not _face_id_on(pipe):
+            raise RuntimeError("yüz modeli yüklenemedi (the face identity adapter could not be loaded)")
+        try:
+            return _fill(REDRAW_PROMPT, picture, mask, REDRAW_STRENGTH, side=256, identity=who)
+        finally:
+            _face_id_off(pipe)
+
+    # Each drawing is another throw of the dice: on a blurry meme one read 0.56 alike to the
+    # person, another 0.69 (ArcFace). With "tries" (see SPEEDS) the most alike is kept.
+    tries = SPEEDS[speed()]["tries"]
+    try:
+        for who, area, _ in heads:
+            mask = Image.new("RGBA", picture.size, (0, 0, 0, 255))
+            mask.putalpha(area.convert("L").point(lambda v: 0 if v > 127 else 255))  # transparent = drawn
+            best, alike = picture, -2.0
+            for n in range(tries):
+                drawn, _ = _checked(lambda: draw(picture, mask, who), drawn=lambda r: r[1])
+                score = faceswap.likeness(drawn, who, area) if tries > 1 else 0.0
+                _note(f"head drawn again, try {n + 1}: alike {score:.2f}")
+                if score > alike:
+                    best, alike = drawn, score
+            picture = best
+    except Exception as e:  # out of memory, hidden by the safety checker...: the swapper's face stays
+        _note(f"the head could not be drawn again, the swapped face is kept: {type(e).__name__}: {e}")
+        return None
+    return picture
 
 
 def swap(image: Image.Image, face: Image.Image | None, everyone: bool = False, mode: str = "swap",
@@ -926,16 +1025,35 @@ def swap(image: Image.Image, face: Image.Image | None, everyone: bool = False, m
             enlarge = (lambda im: upscale.enlarge4(im, device())) if upscale.available() else None
 
             filled = None  # a side of the face filled from its other side (head): drawn over
+            redrawn = None  # the heads drawn again (swap)
 
             def one(picture: Image.Image, to: str | None, take: str | None) -> tuple[Image.Image, Image.Image]:
-                nonlocal filled
+                nonlocal filled, redrawn
                 if mode == "paste":
                     return faceswap.paste(picture, face, everyone, to, take)
                 if mode == "head":
                     got = faceswap.head(picture, face, everyone, _clear_head if blend else None, to, take, adjust)
                     filled = got[3] if filled is None else ImageChops.lighter(filled, got[3])
                     return got[0], got[1]
-                return faceswap.swap(picture, face, enlarge, everyone, to, take)
+                got, changed = faceswap.swap(picture, face, enlarge, everyone, to, take)
+                if not blend or not redraw_on():
+                    return got, changed
+                try:
+                    heads = faceswap.heads(got, face, everyone, to, take)
+                except faceswap.SwapError:  # the new face not found again: kept as swapped
+                    return got, changed
+                again = _redraw_heads(got, heads)
+                if again is None:
+                    return got, changed
+                for _, head, _ in heads:
+                    redrawn = head if redrawn is None else ImageChops.lighter(redrawn, head)
+                # Swapped once more: the drawn face is like the person, the swapper makes it
+                # more so (once is as alike as three times, and cleaner).
+                try:
+                    final, last = faceswap.swap(again, face, enlarge, everyone, to, take, passes=1)
+                except faceswap.SwapError:  # the drawn face not found: it is kept as drawn
+                    final, last = again, Image.new("L", again.size, 0)
+                return faceswap.settle_heads(again, final, last, picture, heads), last
 
             out, area = one(rgb, person, source_person)
             if both:  # and the other way round: the first face, as it was, on the second
@@ -948,6 +1066,8 @@ def swap(image: Image.Image, face: Image.Image | None, everyone: bool = False, m
         if mode != "paste" and blend:
             out = (_blend_face(out, area, HEAD_PROMPT, HEAD_BLEND, seam=True, extra=filled) if mode == "head"
                    else _blend_face(out, area, seam=True))
+        if redrawn is not None:
+            area = ImageChops.lighter(area.convert("L"), redrawn.convert("L"))
     return _png(match_grain(out, rgb, area.point(lambda v: 255 if v > 127 else 0)))
 
 
@@ -1088,12 +1208,18 @@ def match_grain(filled: Image.Image, photo: Image.Image, area: Image.Image) -> I
 
 
 def _fill_once(pipe: Any, prompt: str, turbo: bool, dedicated: bool, crop: Image.Image, crop_area: Image.Image,
-               w: int, h: int, strength: float | None, control: Image.Image | None = None) -> Any:
+               w: int, h: int, strength: float | None, control: Image.Image | None = None, identity: Any = None) -> Any:
     from PIL import ImageFilter
 
     kwargs: dict[str, Any] = {}
     if not turbo:
         kwargs["negative_prompt"] = NEGATIVE
+    if identity is not None:
+        import torch
+
+        # The adapter's way: the identity, and none (zeros) for the unconditioned half.
+        who = torch.from_numpy(identity).reshape(1, 1, 1, -1).to(dtype=pipe.unet.dtype)
+        kwargs["ip_adapter_image_embeds"] = [torch.cat([torch.zeros_like(who), who])]
     if control is not None:
         kwargs.update(control_image=control, controlnet_conditioning_scale=LINES_SCALE, control_guidance_end=LINES_END)
     return pipe(
@@ -1214,6 +1340,9 @@ def warm_up() -> list[str]:
                 continue
             if _with_lines(pipe) is not None:
                 names.append(controlnet_model())
+            if _face_id_on(pipe):
+                names.append(FACE_ID[0])
+                _face_id_off(pipe)
             break
         unload()
     try:

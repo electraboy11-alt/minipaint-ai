@@ -1180,7 +1180,7 @@ function askForFace(everyone, mode = 'swap') {
 				? 'Yüz olduğu gibi taşınır (ifadesi, teni), bu kafanın duruşuna ve ışığına oturtulur.'
 				: mode === 'head'
 					? 'Kafa saçıyla birlikte taşınır; eski kafadan kalan saç ve sakal yeniden çizilir.'
-					: 'Bu fotoğraftaki yüzün duruşu, ifadesi ve ışığı kalır, kişi değişir.');
+					: 'Kişi değişir: yüzü ve saçı onun fotoğrafına benzer şekilde yeniden çizilir; gövde, duruş ve arka plan kalır.');
 		const actions = document.createElement('div');
 		actions.className = 'actions';
 		const b = document.createElement('button');

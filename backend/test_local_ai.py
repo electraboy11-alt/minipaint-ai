@@ -566,6 +566,94 @@ def test_a_new_face_is_drawn_over_lightly_close_up_and_only_there(card, monkeypa
     assert all(face == photo.getpixel((0, 0)) for _, face, *_ in calls)
 
 
+class FaceIdPipe(FillPipe):
+    """A fill-in pipeline that takes the face-identity adapter (or can't, with `missing`)."""
+
+    def __init__(self, missing=False):
+        super().__init__()
+        from types import SimpleNamespace
+
+        torch = pytest.importorskip("torch")
+        self.unet = SimpleNamespace(dtype=torch.float32)
+        self.missing, self.loaded, self.identities = missing, False, []
+        self.colours = []  # what each drawing with the adapter paints (else white)
+
+    def load_ip_adapter(self, *a, **k):
+        if self.missing:
+            raise OSError("not downloaded")
+        self.loaded = True
+
+    def set_ip_adapter_scale(self, scale):
+        pass
+
+    def unload_ip_adapter(self):
+        self.loaded = False
+
+    def __call__(self, image, width, height, prompt, **kw):
+        embeds = kw.get("ip_adapter_image_embeds")
+        assert (embeds is not None) == self.loaded  # given exactly while the adapter is in
+        self.identities.append(None if embeds is None else embeds[0].numpy())
+        out = super().__call__(image, width, height, prompt, **kw)
+        if embeds is not None and self.colours:
+            out.images[0] = Image.new("RGB", (width, height), self.colours.pop(0))
+        return out
+
+
+def test_a_swapped_head_is_drawn_again_as_the_person_then_swapped_once_more(card, monkeypatch):
+    pytest.importorskip("cv2")
+    np = pytest.importorskip("numpy")
+    import faces
+    import faceswap
+
+    card("NVIDIA GeForce GTX 1650", 4.0)
+    monkeypatch.setenv("LOCAL_REFINE", "0")
+    photo = Image.new("RGB", (800, 600), (10, 120, 40))
+    swapped = photo.copy()
+    swapped.paste((200, 150, 120), (350, 200, 450, 320))
+    area = Image.new("L", photo.size, 0)
+    area.paste(255, (350, 200, 450, 320))
+    head = Image.new("L", photo.size, 0)
+    head.paste(255, (320, 120, 480, 340))
+    who = np.linspace(-1, 1, 512).astype(np.float32)
+    passes = []
+
+    def swap(picture, face, enlarge, everyone, to, take, **k):
+        passes.append(k.get("passes"))
+        return picture.copy() if k.get("passes") else swapped.copy(), area.copy()
+
+    monkeypatch.setattr(faceswap, "available", lambda: True)
+    monkeypatch.setattr(faceswap, "missing", lambda: [])
+    monkeypatch.setattr(faceswap, "swap", swap)
+    monkeypatch.setattr(faceswap, "heads", lambda *a: [(who, head.copy(), area.copy())])
+    monkeypatch.setattr(faces, "person_mask", lambda img, grow=0: Image.new("L", img.size, 255))
+    monkeypatch.setattr(local_ai, "_with_lines", lambda pipe: None)
+    # Two drawings (the balanced speed); the first is more alike and kept.
+    blue, red = (40, 40, 230), (230, 40, 40)
+    monkeypatch.setattr(faceswap, "likeness", lambda img, w, a: 0.6 if img.getpixel((400, 160))[2] > 150 else 0.3)
+    for missing in (False, True):
+        monkeypatch.setattr(local_ai, "_face_id_missing", False)
+        pipe = FaceIdPipe(missing)
+        pipe.colours = [blue, red]
+        monkeypatch.setattr(local_ai, "_inpaint", lambda: (pipe, True))
+        passes.clear()
+        out = Image.open(io.BytesIO(local_ai.swap(photo, Image.new("RGB", (50, 50)))))
+        if missing:  # no adapter: as before, the swapper's face with its edge drawn over
+            assert passes == [None] and pipe.strengths == [local_ai.SWAP_BLEND]
+            continue
+        # The head drawn with the person's identity (none for the unconditioned half), then
+        # swapped once more, and the edge drawn over without the adapter.
+        assert pipe.strengths == [local_ai.REDRAW_STRENGTH] * 2 + [local_ai.SWAP_BLEND]
+        given = pipe.identities[0]
+        assert not given[0].any() and np.allclose(given[1].ravel(), who)
+        assert pipe.identities[2] is None and not pipe.loaded
+        r, g, b = out.getpixel((400, 160))
+        assert b > r + 60  # the more alike drawing
+        assert passes == [None, 1]
+        assert out.getpixel((330, 130)) != photo.getpixel((330, 130))  # the hair above the face is new
+        for far in ((10, 10), (790, 590), (200, 260), (600, 260)):
+            assert out.getpixel(far) == photo.getpixel(far)
+
+
 def test_the_fast_speed_draws_in_fewer_steps_smaller_and_once(card, monkeypatch):
     card("NVIDIA GeForce GTX 1650", 4.0)
     monkeypatch.delenv("LOCAL_INPAINT_STEPS", raising=False)
