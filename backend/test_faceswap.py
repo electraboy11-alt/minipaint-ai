@@ -290,7 +290,7 @@ def test_a_head_to_draw_again_reaches_above_the_face_and_the_swapped_face_stays_
     photo = Image.new("RGB", (600, 400), (30, 90, 40))
     face = face_at(250, 120, 112)
     monkeypatch.setattr(faces, "find", lambda img: [face] if img.size == photo.size else [face_at(10, 10, 60)])
-    [(who, head, below, points)] = faceswap.heads(photo, Image.new("RGB", (100, 100)))
+    [(who, head, below, points, _)] = faceswap.heads(photo, Image.new("RGB", (100, 100)))
     assert points is None  # without the 68-point model
     assert who.shape == (512,) and abs(float(np.linalg.norm(who)) - 1) < 1e-5
     eyes_y, mouth_y = face["kps"][0][1], face["kps"][3][1]
@@ -329,9 +329,8 @@ def test_a_talking_turned_face_is_told_so_and_a_still_one_is_not():
     assert "mouth open" in said and "turned" in said and "tilted" in said
 
 
-def test_a_drawn_face_takes_the_old_face_s_warmth_and_its_lit_side(monkeypatch):
+def test_a_drawn_face_takes_the_old_face_s_warmth_and_its_lit_side():
     import cv2
-    import faces
 
     size = (200, 200)
     # The outline (jaw and brows, the first 27 points) round the middle; the rest inside.
@@ -343,10 +342,35 @@ def test_a_drawn_face_takes_the_old_face_s_warmth_and_its_lit_side(monkeypatch):
     new = np.full((200, 200, 3), (215, 190, 180), dtype=np.uint8)  # pale, evenly lit
     area = Image.new("L", size, 0)
     area.paste(255, (20, 20, 180, 180))
-    monkeypatch.setattr(faces, "find", lambda img: [{"x": 40, "y": 40, "w": 120, "h": 120, "kps": [[0, 0]] * 5}])
-    monkeypatch.setattr(faceswap, "face_points", lambda rgb, face: ring)
-    out = faceswap._tone(new, old, faceswap.Head(None, area, area, ring)).astype(np.uint8)
+    out = faceswap._tone(new, old, faceswap.Head(None, area, area, ring), ring).astype(np.uint8)
     lab = lambda rgb: cv2.cvtColor(np.ascontiguousarray(rgb), cv2.COLOR_RGB2LAB).astype(float)
     assert lab(out)[100, 90:110, 1].mean() > lab(new)[100, 90:110, 1].mean() + 3  # warmer (redder)
     assert lab(out)[100, 60:80, 0].mean() > lab(out)[100, 120:140, 0].mean() + 5  # the left side lit
     assert (out[5, 5] == new[5, 5]).all()  # outside the head nothing changes
+
+
+def test_the_new_face_gets_the_texture_of_the_person_s_own_skin_but_not_on_the_eyes():
+    import cv2
+
+    def layout(size):  # 68 points: the outline round the middle, the features inside it
+        c = size / 2
+        p = np.array([(c + 0.4 * size * np.cos(t), c + 0.4 * size * np.sin(t)) for t in np.linspace(0, 2 * np.pi, 27, endpoint=False)]
+                     + [(c, c)] * 41)
+        p[27:36] = [(c + dx, c + dy) for dx, dy in zip(np.linspace(-3, 3, 9), np.linspace(-6, 6, 9))]  # the nose
+        p[36:42] = [(c - 0.15 * size + dx, c - 0.12 * size) for dx in np.linspace(-6, 6, 6)]  # the eyes
+        p[42:48] = [(c + 0.15 * size + dx, c - 0.12 * size) for dx in np.linspace(-6, 6, 6)]
+        p[48:68] = [(c + dx, c + 0.2 * size) for dx in np.linspace(-8, 8, 20)]  # the mouth
+        return p
+
+    rng = np.random.default_rng(1)
+    own = np.clip(np.full((400, 400, 3), (200, 150, 120), dtype=np.float32) + rng.normal(0, 12, (400, 400, 1)), 0, 255).astype(np.uint8)
+    new = np.full((200, 200, 3), (210, 160, 130), dtype=np.uint8)  # smooth as plastic
+    area = Image.new("L", (200, 200), 255)
+    head = faceswap.Head(None, area, area, None, (own, layout(400)))
+    points = layout(200)
+    out = faceswap._texture(new, head, points)
+    grey = lambda rgb: cv2.cvtColor(np.ascontiguousarray(rgb), cv2.COLOR_RGB2LAB)[..., 0].astype(float)
+    cheek = grey(out)[120:140, 50:70]
+    assert cheek.std() > grey(new)[120:140, 50:70].std() + 1  # skin texture on the cheek
+    eye = (round(points[38][0]), round(points[38][1]))
+    assert (out[eye[1], eye[0]] == new[eye[1], eye[0]]).all() and (out[2, 2] == new[2, 2]).all()

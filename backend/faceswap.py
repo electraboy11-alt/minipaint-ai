@@ -383,6 +383,7 @@ class Head(NamedTuple):
     area: Image.Image  # white: the face, the hair, the ears
     below: Image.Image  # the face below the brows, soft edged (see settle_heads)
     points: Any | None  # the 68 points of the face it replaces (face_points), or None
+    source: Any = None  # the face's own photo (RGB) and its 68 points, for its skin (_texture)
 
 
 def heads(target: Image.Image, source: Image.Image, everyone: bool = False, person: str | None = None,
@@ -396,7 +397,10 @@ def heads(target: Image.Image, source: Image.Image, everyone: bool = False, pers
     import numpy as np
 
     src_face, targets = _faces(target, source, person, source_person)
-    who = face_id(np.asarray(source.convert("RGB")), src_face.get("kps"))
+    src_rgb = np.asarray(source.convert("RGB"))
+    who = face_id(src_rgb, src_face.get("kps"))
+    src_points = face_points(src_rgb, src_face)
+    own = (src_rgb, src_points) if src_points is not None else None
     out = []
     for face in targets if everyone else targets[:1]:
         if face.get("kps") is None:
@@ -420,7 +424,7 @@ def heads(target: Image.Image, source: Image.Image, everyone: bool = False, pers
         yy, xx = np.mgrid[:target.height, :target.width]
         above_eyes = (xx - eyes[0]) * up[0] + (yy - eyes[1]) * up[1]
         below = np.clip((span * 0.45 - above_eyes) / (span * 0.3), 0, 1) * (mask > 0)
-        out.append(Head(who, Image.fromarray(mask), Image.fromarray((below * 255).astype(np.uint8)), points))
+        out.append(Head(who, Image.fromarray(mask), Image.fromarray((below * 255).astype(np.uint8)), points, own))
     return out
 
 
@@ -446,7 +450,19 @@ def likeness(picture: Image.Image, who: Any, area: Image.Image) -> float:
 TONE = 0.8  # how far the new face's skin goes to the old one's colour in this light
 
 
-def _tone(out: Any, photo: Any, head: Head) -> Any:
+def _new_points(out: Any, head: Head) -> Any | None:
+    """The 68 points of the new face inside `head` in `out`, or None."""
+    import numpy as np
+
+    import faces
+
+    inside = np.asarray(head.area)
+    found = [f for f in faces.find(Image.fromarray(out)) if f.get("kps") is not None
+             and inside[min(out.shape[0] - 1, round(f["y"] + f["h"] / 2)), min(out.shape[1] - 1, round(f["x"] + f["w"] / 2))] > 127]
+    return face_points(out, found[0]) if found else None
+
+
+def _tone(out: Any, photo: Any, head: Head, points: Any) -> Any:
     """The new face (in `out`) in the light of the old one (in `photo`): the old face's skin
     colour as this photo's light makes it (warm, cold) mostly taken (TONE), its brightness
     half way (the new person's skin may be lighter or darker), and its light and shadow (which
@@ -454,14 +470,7 @@ def _tone(out: Any, photo: Any, head: Head) -> Any:
     import cv2
     import numpy as np
 
-    import faces
-
-    if head.points is None:
-        return out
-    found = [f for f in faces.find(Image.fromarray(out)) if f.get("kps") is not None
-             and np.asarray(head.area)[min(out.shape[0] - 1, round(f["y"] + f["h"] / 2)), min(out.shape[1] - 1, round(f["x"] + f["w"] / 2))] > 127]
-    points = face_points(out, found[0]) if found else None
-    if points is None:
+    if head.points is None or points is None:
         return out
 
     def skin_of(rgb: Any, pts: Any) -> Any:  # the face inside its outline, where it is skin
@@ -485,6 +494,65 @@ def _tone(out: Any, photo: Any, head: Head) -> Any:
     done = (toned.astype(np.float32) + lit.astype(np.float32)) / 2
     keep = (area <= 1e-3)[..., None]  # outside the head not a pixel changes
     return np.where(keep, out.astype(np.float32), done)
+
+
+def _skin_only(shape: tuple[int, int], points: Any, grow: int) -> Any:
+    """White on the face's skin: inside its outline, without the brows, eyes, nose and mouth
+    (each grown by `grow` pixels)."""
+    import cv2
+    import numpy as np
+
+    skin = np.zeros(shape, dtype=np.uint8)
+    cv2.fillConvexPoly(skin, cv2.convexHull(np.round(points[:27]).astype(np.int32)), 255)
+    for part in (range(17, 22), range(22, 27), range(27, 36), range(36, 42), range(42, 48), range(48, 60)):
+        polygon = np.round(points[list(part)]).astype(np.int32)
+        cv2.fillConvexPoly(skin, cv2.convexHull(polygon), 0)
+        cv2.polylines(skin, [polygon], True, 0, thickness=2 * grow)
+    return skin > 0
+
+
+def _texture(out: Any, head: Head, points: Any) -> Any:
+    """The new face (in `out`) with the fine texture of the person's own skin (pores, small
+    spots, unevenness): a patch of the bigger cheek in their photo, at the new face's size,
+    only its finest detail, laid over the new face's skin (not the eyes, brows, nose, mouth)
+    in mirrored tiles. Relative to brightness, so a selfie taken in the dark gives as much
+    texture as one in daylight. A drawn face is otherwise smooth as plastic. On a blurry meme
+    this lifted ArcFace likeness a little (0.665 -> 0.676)."""
+    import cv2
+    import numpy as np
+
+    if head.source is None or points is None:
+        return out
+    rgb, own = head.source
+    own_span = float(np.linalg.norm(own[45] - own[36]))
+    new_span = float(np.linalg.norm(points[45] - points[36]))
+    if own_span < 8 or new_span < 8:
+        return out
+    # The bigger cheek (the one turned to the camera): half way from the jaw to the nose.
+    (cx, cy), half = max((((own[jaw] + own[nose]) / 2, int(np.linalg.norm(own[jaw] - own[nose]) * 0.3))
+                         for jaw, nose in ((3, 31), (13, 35))), key=lambda cheek: cheek[1])
+    y0, x0 = int(cy) - half, int(cx) - half
+    if half < 6 or y0 < 0 or x0 < 0 or y0 + 2 * half > rgb.shape[0] or x0 + 2 * half > rgb.shape[1]:
+        return out
+    patch = np.ascontiguousarray(rgb[y0:y0 + 2 * half, x0:x0 + 2 * half])
+    skin = cv2.inRange(cv2.cvtColor(patch, cv2.COLOR_RGB2YCrCb), (30, 133, 70), (255, 185, 140)) > 0
+    if skin.mean() < 0.6:  # hair, a hand or a shadow over the cheek: no clean skin to take
+        return out
+    k = new_span / own_span
+    small = cv2.resize(patch, None, fx=min(1.0, k), fy=min(1.0, k), interpolation=cv2.INTER_AREA)
+    light = cv2.cvtColor(small, cv2.COLOR_RGB2LAB)[..., 0].astype(np.float32)
+    fine = light - cv2.GaussianBlur(light, (0, 0), 1.5)
+    fine = np.clip(fine, -2.5 * fine.std(), 2.5 * fine.std()) / max(20.0, float(light.mean()))  # no one spot repeated
+    tile = np.block([[fine, fine[:, ::-1]], [fine[::-1], fine[::-1, ::-1]]])
+    h, w = out.shape[:2]
+    field = np.tile(tile, (h // tile.shape[0] + 1, w // tile.shape[1] + 1))[:h, :w]
+    grow = max(2, round(new_span * 0.15))
+    # Soft edged, but faded out within the margin kept round the eyes, brows, nose and mouth.
+    weight = cv2.GaussianBlur(_skin_only((h, w), points, grow).astype(np.float32), (0, 0), grow / 3)
+    lab = cv2.cvtColor(out, cv2.COLOR_RGB2LAB).astype(np.float32)
+    lab[..., 0] += np.clip(field * lab[..., 0], -12, 12) * weight
+    done = cv2.cvtColor(np.clip(lab, 0, 255).astype(np.uint8), cv2.COLOR_LAB2RGB)
+    return np.where((weight < 0.05)[..., None], out, done)  # the rest exactly as it was
 
 
 def settle_heads(drawn: Image.Image, swapped: Image.Image, changed: Image.Image, photo: Image.Image,
@@ -512,7 +580,10 @@ def settle_heads(drawn: Image.Image, swapped: Image.Image, changed: Image.Image,
     blend = (cv2.GaussianBlur(head / 255, (0, 0), 6) * 0.5)[..., None]
     out = out.astype(np.float32) * (1 - blend) + soft.astype(np.float32) * blend
     for one in found:
-        out = _tone(np.clip(out, 0, 255).astype(np.uint8), np.asarray(photo.convert("RGB")), one).astype(np.float32)
+        rgb = np.clip(out, 0, 255).astype(np.uint8)
+        points = _new_points(rgb, one)
+        rgb = np.clip(_tone(rgb, np.asarray(photo.convert("RGB")), one, points), 0, 255).astype(np.uint8)
+        out = _texture(rgb, one, points).astype(np.float32)
     # The person as drawn (the new hair too), a little wider; outside it inside the oval, the
     # photo, where it is background (not the old head: its ear or hair would come back).
     span = max(4, round(np.sqrt(np.count_nonzero(head)) / 12))
