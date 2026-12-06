@@ -324,3 +324,46 @@ def test_the_drawn_part_gets_the_grain_of_the_photo():
     out = np.asarray(local_ai.match_grain(smooth, photo, area), dtype=np.float32)
     assert out[60:140, 60:140].std() > 3  # grainy where drawn
     assert out[:40].std() == 0  # nothing added outside
+
+
+class SkinPipe(FillPipe):
+    """Paints everything it is given skin coloured."""
+
+    def __call__(self, image, width, height, prompt, **kw):
+        out = super().__call__(image, width, height, prompt, **kw)
+        out.images = [Image.new("RGB", (width, height), (224, 172, 140))]
+        return out
+
+
+def checker_flags_everything(monkeypatch, face_px):
+    monkeypatch.setattr(local_ai, "_checker", ("extractor", "checker"))
+    monkeypatch.setattr(local_ai, "_unsafe", lambda img: True)
+    monkeypatch.setattr(local_ai, "_face_px", lambda rgb: face_px)
+
+
+def test_a_flagged_fill_that_bares_no_more_skin_is_shown(card, monkeypatch):
+    card("NVIDIA GeForce GTX 1650", 4.0)
+    checker_flags_everything(monkeypatch, face_px=40 * 40)
+    pipe = FillPipe()  # draws white: no skin at all
+    monkeypatch.setattr(local_ai, "_inpaint", lambda: (pipe, True))
+    out = Image.open(__import__("io").BytesIO(local_ai.edit("muscular arms", Image.new("RGB", (200, 200)), masked((200, 200), (0, 0, 100, 100)))))
+    assert out.getpixel((50, 50)) == (255, 255, 255)
+
+
+def test_a_flagged_fill_that_bares_much_more_skin_stays_hidden(card, monkeypatch):
+    card("NVIDIA GeForce GTX 1650", 4.0)
+    checker_flags_everything(monkeypatch, face_px=20 * 20)
+    monkeypatch.setattr(local_ai, "_inpaint", lambda: (SkinPipe(), True))
+    with pytest.raises(local_ai.Blocked):
+        local_ai.edit("muscular arms", Image.new("RGB", (400, 400)), masked((400, 400), (0, 0, 300, 300)))
+
+
+def test_a_request_for_nudity_is_refused_before_drawing(card, monkeypatch):
+    card("NVIDIA GeForce GTX 1650", 4.0)
+    pipe = FillPipe()
+    monkeypatch.setattr(local_ai, "_inpaint", lambda: (pipe, True))
+    for prompt in ("make him naked", "çıplak yap", "Soyun"):
+        with pytest.raises(local_ai.Blocked):
+            local_ai.edit(prompt, Image.new("RGB", (64, 64)), masked((64, 64), (0, 0, 32, 32)))
+    assert not pipe.prompts
+    local_ai.edit("soya sosu", Image.new("RGB", (64, 64)), masked((64, 64), (0, 0, 32, 32)))  # not a word for undressing

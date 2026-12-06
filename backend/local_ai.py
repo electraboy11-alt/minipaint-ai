@@ -43,6 +43,7 @@ import importlib.util
 import io
 import json
 import os
+import re
 import threading
 import time
 from typing import Any
@@ -57,7 +58,10 @@ _pipes: dict[str, Any] = {}
 
 _device: str | None = None
 _inpaint_missing = False
-_lines_missing = False  # the line-keeping ControlNet could not be had this run
+_lines_missing = False
+# The inpainting model's safety checker, run by _flagged instead of by the pipeline, which
+# would black the picture out before it can be looked at.
+_checker: tuple[Any, Any] | None = None  # the line-keeping ControlNet could not be had this run
 # Set by the worker to report progress: on_step(step, steps) and on_stage("load", model).
 on_step: Any = None
 on_stage: Any = None
@@ -208,6 +212,20 @@ REFINE = ", high quality photo, natural skin texture, correct anatomy, natural p
 DRESSED = ", fully clothed"  # no garment named: a wizard keeps his robe
 
 
+# Requests for nudity are refused outright (Turkish, folded to plain letters, and English).
+NUDITY = re.compile(
+    r"(^|[^a-z])(nude|naked|nudity|topless|bottomless|nsfw|lingerie|underwear|bikini|explicit|sexy|erotic|porn"
+    r"|ciplak|soy\b|soyun|ic camasir|mayo\b|seksi|erotik|porno)"
+)
+# A flagged fill is still shown when it bares about as much skin as the photo did: at most
+# this many face-sized areas more (bigger arms are one or two; a bare torso is four or more).
+SKIN_FACES = 2.0
+
+
+def _fold(text: str) -> str:
+    return text.lower().translate(str.maketrans("çğıöşüâîû", "cgiosuaiu")).replace("i̇", "i")
+
+
 class Blocked(RuntimeError):
     """The model's safety checker hid the result."""
 
@@ -337,6 +355,8 @@ def _load(kind: str, model: str, loader: Any, download: bool = True) -> Any:
 
         pipe.scheduler = DPMSolverMultistepScheduler.from_config(pipe.scheduler.config, use_karras_sigmas=True)
     _place(pipe, dev, fp32)
+    if kind == "inpaint":
+        _hold_checker(pipe)
     pipe.set_progress_bar_config(disable=True)
     _pipes[key] = pipe
     name, mem = gpu()
@@ -605,6 +625,9 @@ def edit(prompt: str, image: Image.Image, mask: Image.Image | None, strength: fl
     w, h = work_size(*original_size, long_side=512 if device() == "cpu" else 768)
     source = rgb.resize((w, h), Image.LANCZOS)
 
+    if mask is not None and NUDITY.search(_fold(prompt)):
+        raise Blocked("bu istek yapılamaz: fotoğraftaki kişiyi soyan ya da çıplak gösteren değişiklik yapılmaz "
+                      "(requests for nudity are refused)")
     if mask is not None:
         with _lock:
             out, _ = _checked(lambda: _fill(prompt, rgb, mask, strength, lines), drawn=lambda r: r[1])
@@ -690,16 +713,20 @@ def _fill(prompt: str, rgb: Image.Image, mask: Image.Image, strength: float | No
           f"{', keeping the lines' if control is not None else ''}")
     # The safety checker often mistakes bare arms and big muscles for nudity. A flagged result
     # is drawn again (another seed), the later tries saying plainly that the person is dressed.
+    face = _face_px(rgb)
     for attempt in range(BLOCKED_RETRIES + 1):
         result = _fill_once(pipe, prompt if attempt == 0 else prompt + DRESSED, turbo, dedicated, crop, crop_area, w, h, strength,
                             control)
-        if not _hidden(result):
+        flagged = _flagged(result, crop, crop_area, w, h, face * (w / crop.size[0]) ** 2 if face else None)
+        if not flagged:
             break
         _note(f"the safety checker hid try {attempt + 1}")
-    _refuse_hidden(result)
+    if flagged:
+        _refuse_hidden(None)
     drawn = result.images[0]
     if dedicated and (strength is None or strength > REFINE_STRENGTH + 0.15) and os.environ.get("LOCAL_REFINE", "1") != "0":
-        drawn = _refine(pipe, prompt, drawn, crop, crop_area, w, h, person.crop(box) if control is not None else None)
+        drawn = _refine(pipe, prompt, drawn, crop, crop_area, w, h, person.crop(box) if control is not None else None,
+                        face * (w / crop.size[0]) ** 2 if face else None)
     filled = match_grain(drawn.resize(crop.size, Image.LANCZOS), crop, crop_area)
     out = rgb.copy()
     # Soft edges: the painted area (slightly widened) blends into the photo around it.
@@ -709,7 +736,7 @@ def _fill(prompt: str, rgb: Image.Image, mask: Image.Image, strength: float | No
 
 
 def _refine(pipe: Any, prompt: str, drawn: Image.Image, crop: Image.Image, crop_area: Image.Image, w: int, h: int,
-            person: Image.Image | None) -> Image.Image:
+            person: Image.Image | None, face: float | None = None) -> Image.Image:
     """The last touch: the new part drawn over once more, lightly, as a whole with the photo
     around it, which straightens what came out crooked or melted (hands, arm lines, edges).
     With the lines of the first result, when they were followed, so the shapes stay."""
@@ -718,7 +745,7 @@ def _refine(pipe: Any, prompt: str, drawn: Image.Image, crop: Image.Image, crop_
     first = Image.composite(drawn, crop.resize((w, h), Image.LANCZOS), crop_area.resize((w, h), Image.BILINEAR))
     control = lines_image(first, person, w, h) if person is not None else None
     result = _fill_once(pipe, prompt + REFINE, False, True, first, crop_area, w, h, REFINE_STRENGTH, control)
-    if _hidden(result):
+    if _flagged(result, crop, crop_area, w, h, face):
         _note("the safety checker hid the last touch; the first result is kept")
         return drawn
     return result.images[0]
@@ -771,12 +798,81 @@ def _fill_once(pipe: Any, prompt: str, turbo: bool, dedicated: bool, crop: Image
     )
 
 
+def _hold_checker(pipe: Any) -> None:
+    """Takes the safety checker out of the pipeline (after it was placed on the device), so
+    _flagged runs it and can look at what was flagged."""
+    global _checker
+    checker, extractor = getattr(pipe, "safety_checker", None), getattr(pipe, "feature_extractor", None)
+    if checker is not None and extractor is not None:
+        _checker = (extractor, checker)
+        pipe.safety_checker = None
+
+
+def _unsafe(img: Image.Image) -> bool:
+    """The safety checker's verdict on img."""
+    import numpy as np
+    import torch
+
+    extractor, checker = _checker
+    param = next(checker.parameters())
+    on = torch.device(device()) if param.device.type == "meta" or hasattr(checker, "_hf_hook") else param.device
+    clip = extractor(images=[img], return_tensors="pt").pixel_values.to(on, param.dtype)
+    with torch.no_grad():
+        _, flags = checker(images=[np.array(img.convert("RGB"))], clip_input=clip)
+    return bool(flags[0])
+
+
+def skin(img: Image.Image) -> Any:
+    """True where img looks like skin (a common skin-colour range)."""
+    import numpy as np
+
+    ycc = np.asarray(img.convert("YCbCr"), dtype=np.int16)
+    y, cb, cr = ycc[..., 0], ycc[..., 1], ycc[..., 2]
+    return (y >= 40) & (cr >= 135) & (cr <= 180) & (cb >= 77) & (cb <= 135)
+
+
+def _face_px(rgb: Image.Image) -> float | None:
+    """The biggest face's area in pixels, or None."""
+    try:
+        import faces
+
+        found = faces.find(rgb) if faces.available() else []
+    except Exception as e:
+        _note(f"no face for the skin check: {e}")
+        found = []
+    return float(found[0]["w"] * found[0]["h"]) if found else None
+
+
+def _flagged(result: Any, crop: Image.Image, crop_area: Image.Image, w: int, h: int, face: float | None) -> bool:
+    """Whether a fill is to be hidden. The checker often takes bare arms and big muscles for
+    nudity; a flagged fill that bares no more skin than the photo (give or take SKIN_FACES
+    face-sized areas) is a mistake of the checker and is shown."""
+    if _checker is None:
+        return _hidden(result)
+    drawn = result.images[0]
+    if not _unsafe(drawn):
+        return False
+    if face is None:
+        return True
+    import numpy as np
+
+    inside = np.asarray(crop_area.resize((w, h), Image.NEAREST)) > 127
+    before = int((skin(crop.resize((w, h), Image.LANCZOS)) & inside).sum())
+    after = int((skin(drawn) & inside).sum())
+    if after - before <= SKIN_FACES * face:
+        _note(f"the safety checker flagged a fill with no more bare skin than the photo ({before} -> {after} px); shown")
+        return False
+    _note(f"the safety checker flagged a fill with more bare skin ({before} -> {after} px, a face is {face:.0f})")
+    return True
+
+
 def _hidden(result: Any) -> bool:
     return any(getattr(result, "nsfw_content_detected", None) or [])
 
 
 def _refuse_hidden(result: Any) -> None:
-    if _hidden(result):
+    """Raises Blocked for a hidden result (None: already known to be hidden)."""
+    if result is None or _hidden(result):
         raise Blocked(
             "modelin güvenlik filtresi sonucu birkaç denemede de gizledi; yeniden dene ya da isteğe "
             "\"tişörtlü\" gibi bir kıyafet ekle (the model's safety checker hid the result)"
