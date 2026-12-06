@@ -178,6 +178,7 @@ function showResult(el, canvas, label) {
 
 function setCurrent(canvas, label) {
 	current = canvas;
+	if (!canvas) setFacePhoto(null);
 	setPaintMask(null);
 	$('attachment').hidden = !canvas;
 	updateModes();
@@ -348,11 +349,14 @@ async function submit(chosen = null) {
 		showError(el, 'Önce + ile bir fotoğraf ekle ya da bir görsel oluştur.');
 		return;
 	}
-	// A face swap needs the photo of the face: asked for first, with a button (opening the file
-	// picker needs a click). The swap starts when it is chosen.
+	// A face swap needs the photo of the face: the one added beside the photo, else asked for
+	// first, with a button (opening the file picker needs a click); the swap starts when it is chosen.
+	let swapLook = null;
 	if (!chosen && !captionMode && current && !paintMask) {
 		const asked = route(text);
-		if (asked.tool === 'swap') {
+		if (asked.tool === 'swap' && facePhoto) {
+			swapLook = { ...LOOKS.find((l) => l.area === 'swap' && l.mode === asked.mode), face: facePhoto, everyone: asked.everyone };
+		} else if (asked.tool === 'swap') {
 			userMessage(text, current);
 			prompt.value = '';
 			autoGrow();
@@ -362,12 +366,12 @@ async function submit(chosen = null) {
 	}
 	busy = true;
 	send.disabled = true;
-	const mode = captionMode ? null : chosen || modeIn(text);
+	const mode = captionMode ? null : chosen || swapLook || modeIn(text);
 	// A photo and free text: pick the tool for it (background, hair, body, a caption, ...).
 	const routed = !captionMode && !mode && current ? route(text) : null;
 	const tool = routed && (routed.tool === 'caption' || (!paintMask && routed.tool !== 'edit')) ? routed : null;
 	const shown = tool ? text + ' → ' + tool.label : mode && current && !paintMask ? text + (mode.area ? '' : ' (yüz aynı kalır)') : text;
-	userMessage(shown, captionMode ? null : current && paintMask ? withPaint(current, paintMask) : current, chosen && chosen.face);
+	userMessage(shown, captionMode ? null : current && paintMask ? withPaint(current, paintMask) : current, mode && mode.face);
 	if (!chosen) prompt.value = '';
 	autoGrow();
 	let note = null;
@@ -447,7 +451,13 @@ prompt.addEventListener('keydown', (e) => {
 });
 prompt.addEventListener('input', autoGrow);
 $('add').addEventListener('click', () => file.click());
-file.addEventListener('change', () => { attach(file.files[0]); file.value = ''; });
+file.addEventListener('change', async () => {
+	const [first, second] = file.files;
+	file.value = '';
+	await attach(first);
+	// Two photos at once: the second is the face for a face swap.
+	if (second && current) await attachFace(second);
+});
 $('attachment-clear').addEventListener('click', () => { setCurrent(null); prompt.focus(); });
 $('caption-toggle').addEventListener('click', () => {
 	setCaptionMode(!captionMode);
@@ -856,11 +866,45 @@ faceFile.hidden = true;
 document.body.appendChild(faceFile);
 let faceForEveryone = false;
 let faceMode = 'swap';
+/** The face for a face swap, added beside the photo ("+ Yüz fotoğrafı"); null without one. */
+let facePhoto = null;
+/** The picker was opened to store the face only (from "+ Yüz fotoğrafı"), not to swap. */
+let faceOnly = false;
+
+function setFacePhoto(canvas) {
+	facePhoto = canvas;
+	$('face-chip').hidden = !canvas;
+	$('face-add').hidden = !!canvas;
+	if (canvas) $('face-img').src = canvas.toDataURL('image/png');
+}
+
+/** The file f as the face for a face swap; true when it could be read. */
+async function attachFace(f) {
+	if (!f.type.startsWith('image/')) {
+		showError(addMessage('bot', () => {}), 'Bu bir görsel dosyası değil.');
+		return false;
+	}
+	const url = URL.createObjectURL(f);
+	try {
+		const img = await loadImage(url);
+		setFacePhoto(toCanvas(img, img.naturalWidth, img.naturalHeight));
+		return true;
+	} catch (e) {
+		showError(addMessage('bot', () => {}), e.message);
+		return false;
+	} finally {
+		URL.revokeObjectURL(url);
+	}
+}
+
+$('face-add').addEventListener('click', () => { faceOnly = true; faceFile.click(); });
+$('face-clear').addEventListener('click', () => { setFacePhoto(null); $('face-add').focus(); });
 
 /** mode: 'swap' (their identity drawn into this face: pose, expression, light stay) or 'paste'
  * (their face itself put on this head). */
 function pickFace(everyone, mode = 'swap') {
 	if (busy) return;
+	faceOnly = false;
 	faceForEveryone = everyone;
 	faceMode = mode;
 	faceFile.click();
@@ -869,21 +913,9 @@ function pickFace(everyone, mode = 'swap') {
 faceFile.addEventListener('change', async () => {
 	const f = faceFile.files[0];
 	faceFile.value = '';
-	if (!f) return;
-	if (!f.type.startsWith('image/')) {
-		showError(addMessage('bot', () => {}), 'Bu bir görsel dosyası değil.');
-		return;
-	}
-	const url = URL.createObjectURL(f);
-	try {
-		const img = await loadImage(url);
-		const look = LOOKS.find((l) => l.area === 'swap' && l.mode === faceMode);
-		submit({ ...look, face: toCanvas(img, img.naturalWidth, img.naturalHeight), everyone: faceForEveryone });
-	} catch (e) {
-		showError(addMessage('bot', () => {}), e.message);
-	} finally {
-		URL.revokeObjectURL(url);
-	}
+	if (!f || !(await attachFace(f)) || faceOnly) return;
+	const look = LOOKS.find((l) => l.area === 'swap' && l.mode === faceMode);
+	submit({ ...look, face: facePhoto, everyone: faceForEveryone });
 });
 
 /** The bot asks for the face's photo, with a button that opens the file picker. */
@@ -1060,7 +1092,7 @@ function renderLooks() {
 		b.type = 'button';
 		b.className = 'chip-btn';
 		b.textContent = look.name;
-		b.addEventListener('click', () => (look.area === 'swap' ? pickFace(false, look.mode) : submit(look)));
+		b.addEventListener('click', () => (look.area === 'swap' ? (facePhoto ? submit({ ...look, face: facePhoto }) : pickFace(false, look.mode)) : submit(look)));
 		list.appendChild(b);
 	}
 }

@@ -123,6 +123,10 @@ main {
 }
 .empty[hidden], .attachment[hidden], .mode[hidden] { display: none; }
 .attachment img { width: 44px; height: 44px; object-fit: cover; border-radius: 10px; }
+.attachment { flex-wrap: wrap; }
+.face-chip { display: inline-flex; align-items: center; gap: 6px; color: var(--text); }
+.face-chip[hidden], .attachment [hidden] { display: none; }
+.face-chip { padding-left: 10px; border-left: 1px solid var(--surface-2); }
 .mode { padding-left: 14px; }
 .mode kbd { font: inherit; color: var(--text); }
 .chip-x {

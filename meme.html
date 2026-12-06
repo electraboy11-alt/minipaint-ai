@@ -44,6 +44,12 @@
 				<span id="paint-open-label">Değişecek yeri boya</span>
 			</button>
 			<button type="button" class="chip-x" id="attachment-clear" aria-label="Fotoğrafı kaldır">&times;</button>
+			<button type="button" class="chip-btn" id="face-add" title="Yüz değiştirmek için: kimin yüzü gelecekse onun fotoğrafı">+ Yüz fotoğrafı</button>
+			<span class="face-chip" id="face-chip" hidden>
+				<img id="face-img" alt="Yüzü gelecek fotoğraf">
+				<span>Gelecek yüz</span>
+				<button type="button" class="chip-x" id="face-clear" aria-label="Yüz fotoğrafını kaldır">&times;</button>
+			</span>
 		</div>
 		<div class="modes" id="looks" role="group" aria-labelledby="looks-title" hidden>
 			<span class="modes-title" id="looks-title">Görünüm (arka plan aynı kalır):</span>
@@ -70,7 +76,7 @@
 				<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 5v14M5 12h14"/></svg>
 			</button>
 			<button type="button" class="icon-btn caption-toggle" id="caption-toggle" aria-pressed="false" aria-label="Meme yazısı modu">Aa</button>
-			<input type="file" id="file" accept="image/*" hidden>
+			<input type="file" id="file" accept="image/*" multiple hidden>
 			<label for="prompt" class="sr-only">Mesaj</label>
 			<textarea id="prompt" rows="1" placeholder="Ne istediğini yaz…"></textarea>
 			<button type="submit" class="send" id="send" aria-label="Gönder">
