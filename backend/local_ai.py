@@ -727,7 +727,10 @@ def _fill(prompt: str, rgb: Image.Image, mask: Image.Image, strength: float | No
     if dedicated and (strength is None or strength > REFINE_STRENGTH + 0.15) and os.environ.get("LOCAL_REFINE", "1") != "0":
         drawn = _refine(pipe, prompt, drawn, crop, crop_area, w, h, person.crop(box) if control is not None else None,
                         face * (w / crop.size[0]) ** 2 if face else None)
-    filled = match_grain(drawn.resize(crop.size, Image.LANCZOS), crop, crop_area)
+    # Light and sharpness are matched only for changes that keep what was there (looks, hair,
+    # the last touch); a new costume or background is meant to differ from the photo.
+    keeps = strength is not None and strength <= 0.85
+    filled = settle(drawn.resize(crop.size, Image.LANCZOS), crop, crop_area, keeps)
     out = rgb.copy()
     # Soft edges: the painted area (slightly widened) blends into the photo around it.
     blend = crop_area.filter(ImageFilter.MaxFilter(9)).filter(ImageFilter.GaussianBlur(4))
@@ -749,6 +752,68 @@ def _refine(pipe: Any, prompt: str, drawn: Image.Image, crop: Image.Image, crop_
         _note("the safety checker hid the last touch; the first result is kept")
         return drawn
     return result.images[0]
+
+
+def settle(filled: Image.Image, photo: Image.Image, area: Image.Image, keeps: bool = True) -> Image.Image:
+    """Makes the drawn part sit in the photo: the same light and colour cast as the photo where
+    they meet, the same sharpness (the model draws at 640 px, softer than a phone photo) and
+    the same grain. `keeps`: the change keeps what was there, so light and sharpness are
+    compared with the photo; otherwise only the grain is matched."""
+    if keeps:
+        try:
+            filled = match_sharpness(match_light(filled, photo, area), photo, area)
+        except ImportError:  # OpenCV missing: the grain alone
+            pass
+    return match_grain(filled, photo, area)
+
+
+def _disc(r: int) -> Any:
+    import cv2
+
+    return cv2.getStructuringElement(cv2.MORPH_ELLIPSE, (2 * r + 1, 2 * r + 1))
+
+
+def match_light(filled: Image.Image, photo: Image.Image, area: Image.Image) -> Image.Image:
+    """Removes a colour cast or a brightness step from the drawn part: along the inside of its
+    edge the new picture should continue the photo, so the difference there (in Lab) is taken
+    off the whole drawn part (most of it, and never more than a little)."""
+    import cv2
+    import numpy as np
+
+    inside = np.asarray(area) > 127
+    r = max(3, round(min(area.size) * 0.015))
+    ring = inside & ~(cv2.erode(inside.astype(np.uint8), _disc(r)) > 0)
+    if ring.sum() < 200:
+        return filled
+    lab_f = cv2.cvtColor(np.asarray(filled.convert("RGB")), cv2.COLOR_RGB2LAB).astype(np.float32)
+    lab_p = cv2.cvtColor(np.asarray(photo.convert("RGB")), cv2.COLOR_RGB2LAB).astype(np.float32)
+    shift = np.clip(lab_p[ring].mean(axis=0) - lab_f[ring].mean(axis=0), [-20, -10, -10], [20, 10, 10]) * 0.8
+    lab_f[inside] += shift
+    out = cv2.cvtColor(np.clip(lab_f, 0, 255).astype(np.uint8), cv2.COLOR_LAB2RGB)
+    return Image.fromarray(out)
+
+
+def match_sharpness(filled: Image.Image, photo: Image.Image, area: Image.Image) -> Image.Image:
+    """Sharpens the drawn part (unsharp mask) when it is softer than the photo was there."""
+    import cv2
+    import numpy as np
+
+    inside = np.asarray(area) > 127
+    if inside.sum() < 256:
+        return filled
+
+    def detail(img: Image.Image) -> float:
+        gray = np.asarray(img.convert("L"), dtype=np.float32)
+        return float(cv2.Laplacian(gray, cv2.CV_32F)[inside].std())
+
+    want, have = detail(photo), detail(filled)
+    if have <= 0 or have >= want * 0.9:
+        return filled
+    amount = min(1.0, want / have - 1)
+    a = np.asarray(filled.convert("RGB"), dtype=np.float32)
+    soft = cv2.GaussianBlur(a, (0, 0), 1.2)
+    a[inside] += amount * (a - soft)[inside]
+    return Image.fromarray(np.clip(a, 0, 255).astype(np.uint8))
 
 
 def match_grain(filled: Image.Image, photo: Image.Image, area: Image.Image) -> Image.Image:

@@ -68,7 +68,7 @@ export function route(text) {
 		return { tool: 'body', area: 'muscles', strength: 0.8, prompt: text + ', smooth clean skin, same clothes' + PHOTO, label: 'Vücut değişiyor, yüz ve arka plan aynı kalır' };
 	}
 	if (FIX.test(t)) {
-		return { tool: 'fix', area: 'body', strength: 0.35, prompt: 'high quality photo, natural skin texture, correct anatomy, natural proportions' + PHOTO, label: 'Rötuş: vücuttaki eğrilikler düzeltiliyor, yüz ve arka plan aynı kalır' };
+		return { tool: 'fix', area: 'muscles', strength: 0.35, prompt: 'high quality photo, natural skin texture, correct anatomy, natural proportions' + PHOTO, label: 'Rötuş: vücuttaki eğrilikler düzeltiliyor, yüz ve arka plan aynı kalır' };
 	}
 	return { tool: 'edit', label: '' };
 }

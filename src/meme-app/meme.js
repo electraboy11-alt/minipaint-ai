@@ -701,6 +701,7 @@ function allModes() {
 const LOOKS = [
 	{ name: 'Kaslı yap', area: 'muscles', strength: 0.8, prompt: 'photo of a very muscular person, big muscular arms, huge biceps, broad shoulders, smooth clean skin, same t-shirt, photorealistic, natural lighting, sharp focus' },
 	{ name: 'Hafif fit', area: 'muscles', strength: 0.6, prompt: 'photo of a fit athletic toned body, defined arms, photorealistic, natural lighting, sharp focus' },
+	{ name: 'Doğal yap', area: 'muscles', strength: 0.35, prompt: 'high quality photo, natural skin texture, correct anatomy, natural proportions, photorealistic, natural lighting, sharp focus' },
 	{ name: 'Yakışıklı', area: 'face', strength: 0.3, prompt: 'handsome face, sharp jawline, clear skin, photorealistic, natural lighting' },
 ];
 

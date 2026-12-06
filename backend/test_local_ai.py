@@ -298,7 +298,7 @@ def test_a_body_fill_follows_the_lines_and_works_without_them(card, monkeypatch)
     assert with_lines.prompts and not plain.prompts and with_lines.control is not None
     monkeypatch.setattr(local_ai, "_with_lines", lambda pipe: None)  # the ControlNet couldn't be had
     out = Image.open(__import__("io").BytesIO(local_ai.edit("muscular", photo, mask, 0.8, lines=True)))
-    assert plain.prompts and plain.control is None and out.getpixel((200, 300)) == (255, 255, 255)
+    assert plain.prompts and plain.control is None and min(out.getpixel((200, 300))) > 200  # filled (white, toned a little to the photo)
 
 
 def test_a_strong_fill_gets_a_light_last_touch_and_a_light_one_does_not(card, monkeypatch):
@@ -367,3 +367,36 @@ def test_a_request_for_nudity_is_refused_before_drawing(card, monkeypatch):
             local_ai.edit(prompt, Image.new("RGB", (64, 64)), masked((64, 64), (0, 0, 32, 32)))
     assert not pipe.prompts
     local_ai.edit("soya sosu", Image.new("RGB", (64, 64)), masked((64, 64), (0, 0, 32, 32)))  # not a word for undressing
+
+
+def test_a_colour_cast_in_the_drawn_part_is_taken_off():
+    pytest.importorskip("cv2")
+    import numpy as np
+
+    photo = Image.new("RGB", (200, 200), (100, 100, 100))
+    filled = photo.copy()
+    filled.paste((150, 120, 100), (50, 50, 150, 150))  # drawn warmer and brighter
+    area = Image.new("L", (200, 200), 0)
+    area.paste(255, (50, 50, 150, 150))
+    out = np.asarray(local_ai.match_light(filled, photo, area), dtype=np.float32)
+    before = np.abs(np.asarray(filled, dtype=np.float32)[100, 100] - 100).sum()
+    assert np.abs(out[100, 100] - 100).sum() < before / 2  # much closer to the photo
+    assert (out[10, 10] == 100).all()  # outside untouched
+
+
+def test_a_drawn_part_softer_than_the_photo_is_sharpened():
+    pytest.importorskip("cv2")
+    import numpy as np
+    from PIL import ImageFilter
+
+    stripes = np.zeros((200, 200, 3), np.uint8)
+    stripes[:, ::4] = 200
+    photo = Image.fromarray(stripes)
+    soft = photo.filter(ImageFilter.GaussianBlur(1.5))
+    area = Image.new("L", (200, 200), 0)
+    area.paste(255, (40, 40, 160, 160))
+
+    def contrast(img):
+        return float(np.asarray(img.convert("L"), dtype=np.float32)[60:140, 60:140].std())
+
+    assert contrast(local_ai.match_sharpness(soft, photo, area)) > contrast(soft)
