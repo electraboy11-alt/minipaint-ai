@@ -243,3 +243,21 @@ def test_a_model_already_here_is_used_before_downloading_a_better_one(card, monk
     assert dedicated and downloads == [] and list(local_ai._pipes) == [f"inpaint:{local_ai.INPAINT_MODELS[2]}"]
     assert pipe.scheduler == "dpm"
     local_ai._pipes.clear()
+
+
+def test_muscles_keep_the_middle_of_the_shirt_and_what_is_below_the_person(monkeypatch):
+    pytest.importorskip("cv2")
+    import faces
+
+    photo = Image.new("RGB", (400, 400), (240, 240, 240))  # a white room
+    photo.paste((20, 20, 20), (100, 100, 300, 300))  # a black shirt...
+    photo.paste((250, 250, 250), (170, 180, 230, 200))  # ...with a print in the middle
+    photo.paste((224, 172, 140), (60, 120, 100, 300))  # a bare arm
+    person = Image.new("L", photo.size, 0)
+    person.paste(255, (60, 100, 300, 300))
+    monkeypatch.setattr(faces, "person_mask", lambda img, grow=0: person.copy())
+    area = faces.muscle_mask(photo, grow=20, keep=40)
+    assert area.getpixel((80, 200)) == 255  # the arm
+    assert area.getpixel((300, 200)) == 255 and area.getpixel((310, 200)) == 255  # the outline, and room to grow
+    assert area.getpixel((200, 190)) == 0  # the print
+    assert area.getpixel((200, 310)) == 0  # below the person

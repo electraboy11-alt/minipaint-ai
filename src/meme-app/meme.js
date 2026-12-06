@@ -694,10 +694,11 @@ function allModes() {
 }
 
 /* Looks: change the body or the face and keep the rest (strength below 1 keeps the colours
- * and roughly the pose; Kaslı yap goes far enough that the pose may change a little). */
+ * and roughly the pose). 'muscles' repaints the bare skin and the outline only, so the
+ * t-shirt keeps its print and nothing is invented on it. */
 const LOOKS = [
-	{ name: 'Kaslı yap', area: 'body', strength: 0.8, prompt: 'photo of a very muscular athletic body, huge defined biceps, broad shoulders, big chest, visible veins on the arms, tight t-shirt, photorealistic, natural lighting, sharp focus' },
-	{ name: 'Hafif fit', area: 'body', strength: 0.6, prompt: 'photo of a fit athletic toned body, defined arms, photorealistic, natural lighting, sharp focus' },
+	{ name: 'Kaslı yap', area: 'muscles', strength: 0.8, prompt: 'photo of a very muscular person, big muscular arms, huge biceps, broad shoulders, smooth clean skin, same t-shirt, photorealistic, natural lighting, sharp focus' },
+	{ name: 'Hafif fit', area: 'muscles', strength: 0.6, prompt: 'photo of a fit athletic toned body, defined arms, photorealistic, natural lighting, sharp focus' },
 	{ name: 'Yakışıklı', area: 'face', strength: 0.3, prompt: 'handsome face, sharp jawline, clear skin, photorealistic, natural lighting' },
 ];
 
@@ -718,10 +719,11 @@ export function bodyArea(person, face) {
 }
 
 /** grow: room left around the person, as a share of the face's width (more for bigger arms). */
-async function findPerson(canvas, grow = null) {
+async function findPerson(canvas, grow = null, muscles = false) {
 	const body = new FormData();
 	body.append('image', await new Promise((res) => canvas.toBlob(res, 'image/png')), 'image.png');
 	if (grow !== null) body.append('grow', String(grow));
+	if (muscles) body.append('muscles', 'true');
 	let r;
 	try {
 		r = await fetch(backendUrl() + '/api/person', { method: 'POST', body });
@@ -777,7 +779,7 @@ async function toolRequest(tool) {
 		if (!faces.length) throw new Error(noFace);
 		area = lookArea(current.width, current.height, faces[0], 'face');
 	} else {
-		const found = await findPerson(current);
+		const found = await findPerson(current, null, tool.area === 'muscles');
 		if (!found.faces.length) throw new Error(noFace);
 		area = tool.area === 'hair' ? hairArea(found.person, found.faces[0]) : bodyArea(found.person, found.faces[0]);
 	}
@@ -816,8 +818,8 @@ async function lookRequest(look, text) {
 	const described = more ? look.prompt + ', ' + more : look.prompt;
 	if (!current) throw new Error('Önce + ile bir fotoğraf ekle.');
 	if (paintMask) return aiRequest(described, paintMask, look.strength);
-	if (look.area === 'body') {
-		const found = await findPerson(current);
+	if (look.area === 'body' || look.area === 'muscles') {
+		const found = await findPerson(current, null, look.area === 'muscles');
 		if (!found.faces.length) {
 			throw new Error('Fotoğrafta yüz bulamadım. “Değişecek yeri boya” ile değişecek yeri boyayıp yeniden “' + look.name + '” yaz.');
 		}

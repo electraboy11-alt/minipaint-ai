@@ -7,7 +7,7 @@
  *   clothes     'takım elbise giydir'      the body below the face is repainted, strongly
  *   hair        'sarı saç yap'             the hair above the face
  *   face        'güneş gözlüğü tak'        the face, a little (identity kept)
- *   body        'kaslı yap'                the body below the face
+ *   body        'kaslı yap'                bare skin and outline below the face; clothes keep their print
  *   edit        'kış yap', anything else   the whole picture, by the instruction editor
  *
  * The rules are word lists, Turkish (with or without Turkish letters) and English; the order
@@ -63,7 +63,7 @@ export function route(text) {
 		return { tool: 'face', area: 'face', strength: 0.4, prompt: text + PHOTO, label: 'Yüz biraz değişiyor, kişi tanınır kalır' };
 	}
 	if (BODY.test(t)) {
-		return { tool: 'body', area: 'body', strength: 0.8, prompt: text + PHOTO, label: 'Vücut değişiyor, yüz ve arka plan aynı kalır' };
+		return { tool: 'body', area: 'muscles', strength: 0.8, prompt: text + ', smooth clean skin, same clothes' + PHOTO, label: 'Vücut değişiyor, yüz ve arka plan aynı kalır' };
 	}
 	return { tool: 'edit', label: '' };
 }

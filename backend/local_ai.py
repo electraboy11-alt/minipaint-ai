@@ -177,7 +177,8 @@ INPAINT_MODELS = (
 )
 NEGATIVE = (
     "blurry, deformed, bad anatomy, extra limbs, extra fingers, distorted face, low quality, watermark, "
-    "cartoon, painting, 3d render, nsfw, nude, shirtless, bare chest, naked torso"
+    "cartoon, painting, 3d render, nsfw, nude, shirtless, bare chest, naked torso, tattoo, tattoos, "
+    "body paint, text, letters, logo"
 )
 
 

@@ -252,9 +252,10 @@ async def find_faces(image: UploadFile = File(...)) -> dict[str, Any]:
 
 
 @app.post("/api/person")
-async def find_person(image: UploadFile = File(...), grow: float = Form(0.45)) -> dict[str, Any]:
+async def find_person(image: UploadFile = File(...), grow: float = Form(0.45), muscles: bool = Form(False)) -> dict[str, Any]:
     """The faces and a mask of the people in the picture (red where a person is, transparent
-    elsewhere; base64 PNG at the picture's size), widened by `grow` times the face's width."""
+    elsewhere; base64 PNG at the picture's size), widened by `grow` times the face's width.
+    With `muscles`, only the skin and the outline (see faces.muscle_mask): clothes keep their print."""
     _, _, img = await read_png(image, "image")
     if not 0 <= grow <= 1:
         raise HTTPException(422, "grow must be between 0 and 1")
@@ -264,7 +265,10 @@ async def find_person(image: UploadFile = File(...), grow: float = Form(0.45)) -
     def work() -> dict[str, Any]:
         found = faces.find(img)
         pixels = round(found[0]["w"] * grow) if found else round(max(img.size) * 0.07 * grow)
-        area = faces.person_mask(img, pixels)
+        if muscles and found:
+            area = faces.muscle_mask(img, pixels, keep=round(found[0]["w"] * 0.4))
+        else:
+            area = faces.person_mask(img, pixels)
         red = Image.new("RGBA", img.size, (255, 59, 48, 255))
         red.putalpha(area)
         buf = io.BytesIO()

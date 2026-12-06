@@ -72,3 +72,30 @@ def person_mask(img: Image.Image, grow: int = 0) -> Image.Image:
     if r:
         mask = cv2.dilate(mask, cv2.getStructuringElement(cv2.MORPH_ELLIPSE, (2 * r + 1, 2 * r + 1)))
     return Image.fromarray(mask).resize(img.size, Image.BILINEAR).point(lambda v: 255 if v >= 128 else 0)
+
+
+def muscle_mask(img: Image.Image, grow: int, keep: int) -> Image.Image:
+    """Where "Kaslı yap" may draw: the bare skin of the person (arms, neck) and a band along the
+    person's outline (so shoulders and arms can get wider), each widened by `grow` pixels. The
+    middle of the clothes, `keep` pixels in from the outline, is left out, so a t-shirt keeps
+    its print and nothing (tattoos, other clothes) is invented on it."""
+    import cv2
+    import numpy as np
+
+    scale = min(1.0, 512 / max(img.size))
+    work = (max(1, round(img.width * scale)), max(1, round(img.height * scale)))
+    person = np.asarray(person_mask(img).resize(work, Image.NEAREST))
+    ycrcb = cv2.cvtColor(np.asarray(img.convert("RGB").resize(work, Image.BILINEAR)), cv2.COLOR_RGB2YCrCb)
+    skin = cv2.inRange(ycrcb, (40, 135, 77), (255, 180, 135))  # a common skin-colour range
+    skin = cv2.morphologyEx(skin & person, cv2.MORPH_OPEN, cv2.getStructuringElement(cv2.MORPH_ELLIPSE, (5, 5)))
+
+    def disc(r: int) -> Any:
+        r = max(1, round(r * scale))
+        return cv2.getStructuringElement(cv2.MORPH_ELLIPSE, (2 * r + 1, 2 * r + 1))
+
+    band = cv2.dilate(person, disc(grow)) & ~cv2.erode(person, disc(keep))
+    area = band | cv2.dilate(skin, disc(grow))
+    rows = np.flatnonzero(person.any(axis=1))
+    if len(rows):  # bigger arms grow sideways and up, never onto what is below the person
+        area[rows[-1] + 1:] = 0
+    return Image.fromarray(area).resize(img.size, Image.BILINEAR).point(lambda v: 255 if v >= 128 else 0)
