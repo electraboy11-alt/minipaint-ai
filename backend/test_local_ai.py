@@ -255,6 +255,7 @@ def test_muscles_keep_the_middle_of_the_shirt_and_what_is_below_the_person(monke
     photo.paste((20, 20, 20), (100, 100, 300, 300))  # a black shirt...
     photo.paste((250, 250, 250), (170, 180, 230, 200))  # ...with a print in the middle
     photo.paste((224, 172, 140), (60, 120, 100, 300))  # a bare arm
+    photo.paste((224, 172, 140), (240, 175, 270, 215))  # a hand held in front of the shirt, by the print
     person = Image.new("L", photo.size, 0)
     person.paste(255, (60, 100, 300, 300))
     monkeypatch.setattr(faces, "person_mask", lambda img, grow=0: person.copy())
@@ -262,6 +263,8 @@ def test_muscles_keep_the_middle_of_the_shirt_and_what_is_below_the_person(monke
     assert area.getpixel((80, 200)) == 255  # the arm
     assert area.getpixel((300, 200)) == 255 and area.getpixel((310, 200)) == 255  # the outline, and room to grow
     assert area.getpixel((200, 190)) == 0  # the print
+    assert area.getpixel((250, 195)) == 255  # the hand
+    assert area.getpixel((225, 190)) == 0  # the print next to the hand stays
     assert area.getpixel((200, 310)) == 0  # below the person
 
 
@@ -470,3 +473,15 @@ def test_sharpening_keeps_the_photo_texture():
     for size in ((100, 100), (200, 200)):
         out = np.asarray(local_ai.keep_texture(smooth.resize(size), photo), dtype=np.float32)
         assert out.std() > 3
+
+
+def test_a_look_keeps_the_room_s_lines_and_a_character_does_not():
+    pytest.importorskip("cv2")
+    photo, person = person_photo()
+    photo.paste((20, 20, 20), (20, 300, 40, 320))  # something in the room, far from the person
+    keep_room = local_ai.lines_image(photo, person, 400, 400, "photo").convert("L")
+    new_room = local_ai.lines_image(photo, person, 400, 400, "person").convert("L")
+    assert keep_room.crop((10, 290, 50, 330)).getextrema()[1] == 255
+    assert new_room.crop((10, 290, 50, 330)).getextrema()[1] == 0
+    for lines in (keep_room, new_room):
+        assert lines.crop((90, 120, 112, 400)).getextrema()[1] == 0  # the outline is free in both

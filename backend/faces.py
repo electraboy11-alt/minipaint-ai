@@ -75,9 +75,9 @@ def person_mask(img: Image.Image, grow: int = 0) -> Image.Image:
 
 
 def muscle_mask(img: Image.Image, grow: int, keep: int) -> Image.Image:
-    """Where "Kaslı yap" may draw: the bare skin of the person (arms, neck) and a band along the
-    person's outline (so shoulders and arms can get wider), each widened by `grow` pixels. The
-    middle of the clothes, `keep` pixels in from the outline, is left out, so a t-shirt keeps
+    """Where "Kaslı yap" may draw: the bare skin of the person (arms, neck), widened by `grow`
+    pixels into the room only, and a band along the person's outline (so shoulders and arms can
+    get wider). The clothes, `keep` pixels in from the outline, are left out, so a t-shirt keeps
     its print and nothing (tattoos, other clothes) is invented on it."""
     import cv2
     import numpy as np
@@ -94,7 +94,9 @@ def muscle_mask(img: Image.Image, grow: int, keep: int) -> Image.Image:
         return cv2.getStructuringElement(cv2.MORPH_ELLIPSE, (2 * r + 1, 2 * r + 1))
 
     band = cv2.dilate(person, disc(grow)) & ~cv2.erode(person, disc(keep))
-    area = band | cv2.dilate(skin, disc(grow))
+    # Bare skin grows outwards (into the room), never over the clothes: a hand held in front
+    # of a t-shirt must not take its print with it.
+    area = band | skin | (cv2.dilate(skin, disc(grow)) & ~person)
     rows = np.flatnonzero(person.any(axis=1))
     if len(rows):  # bigger arms grow sideways and up, never onto what is below the person
         area[rows[-1] + 1:] = 0

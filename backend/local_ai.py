@@ -418,23 +418,30 @@ def _with_lines(pipe: Any) -> Any | None:
     return lines
 
 
-def lines_image(crop: Image.Image, person: Image.Image | None, w: int, h: int) -> Image.Image | None:
-    """The lines (edges) of the person in `crop`, at w x h, for the ControlNet: inside the
-    person only, and not near their outline, so arms and shoulders may grow and the room may
-    change. None when there is no person to follow."""
+# What the ControlNet follows (see lines_image): "person" for a new costume or scene (the room
+# may change), "photo" for a look (the room's lines are kept too, so nothing is invented in it).
+LINE_MODES = ("person", "photo")
+
+
+def lines_image(crop: Image.Image, person: Image.Image | None, w: int, h: int, mode: str = "person") -> Image.Image | None:
+    """The lines (edges) of `crop`, at w x h, for the ControlNet. Never near the person's
+    outline, so arms and shoulders may grow; with mode "person" only inside the person (the
+    room may change), with "photo" the room's lines too. None when there is no person."""
     import cv2
     import numpy as np
 
     if person is None:
         return None
-    inside = np.asarray(person.resize((w, h), Image.NEAREST)) > 0
+    whole = (np.asarray(person.resize((w, h), Image.NEAREST)) > 0).astype(np.uint8)
     r = max(4, round(max(w, h) * 0.04))
-    inside = cv2.erode(inside.astype(np.uint8), cv2.getStructuringElement(cv2.MORPH_ELLIPSE, (2 * r + 1, 2 * r + 1))) > 0
+    disc = cv2.getStructuringElement(cv2.MORPH_ELLIPSE, (2 * r + 1, 2 * r + 1))
+    inside = cv2.erode(whole, disc) > 0
     if inside.sum() < w * h * 0.02:
         return None
+    keep = inside | ~(cv2.dilate(whole, disc) > 0) if mode == "photo" else inside
     gray = np.asarray(crop.convert("L").resize((w, h), Image.LANCZOS))
     edges = cv2.Canny(cv2.GaussianBlur(gray, (3, 3), 0), 80, 160)
-    edges[~inside] = 0
+    edges[~keep] = 0
     return Image.fromarray(edges).convert("RGB")
 
 
@@ -615,10 +622,12 @@ def generate(prompt: str, api_size: str) -> bytes:
         return _png(_checked(make))
 
 
-def edit(prompt: str, image: Image.Image, mask: Image.Image | None, strength: float | None = None, lines: bool = False) -> bytes:
+def edit(prompt: str, image: Image.Image, mask: Image.Image | None, strength: float | None = None, lines: bool | str = False) -> bytes:
     """The edited picture, at the size it came in. strength (masked edits): how far the
     painted area may move from the photo; 1 ignores what was there, lower keeps the pose.
-    lines (masked edits): follow the lines of the person (pose, hands, prints) with the ControlNet."""
+    lines (masked edits): follow the lines with the ControlNet, "person" or "photo" (see
+    LINE_MODES; True means "person")."""
+    lines = "person" if lines is True else lines if lines in LINE_MODES else ""
     original_size = image.size
     rgb = image.convert("RGB")
     # The processor is many times slower than a graphics card: work on a smaller picture there.
@@ -682,7 +691,7 @@ def crop_box(area: Image.Image, side: int = 512) -> tuple[int, int, int, int] | 
 
 
 def _fill(prompt: str, rgb: Image.Image, mask: Image.Image, strength: float | None = None,
-          lines: bool = False) -> tuple[Image.Image, Image.Image]:
+          lines: str = "") -> tuple[Image.Image, Image.Image]:
     """Fills the painted area. Returns the whole picture (unchanged outside the area) and
     what the model drew."""
     from PIL import ImageFilter
@@ -703,7 +712,7 @@ def _fill(prompt: str, rgb: Image.Image, mask: Image.Image, strength: float | No
     control, person = None, None
     if lines and dedicated:
         person = _person(rgb)
-        control = lines_image(crop, person.crop(box) if person is not None else None, w, h)
+        control = lines_image(crop, person.crop(box) if person is not None else None, w, h, lines)
         with_lines = _with_lines(pipe) if control is not None else None
         if with_lines is None:
             control = None
@@ -726,7 +735,7 @@ def _fill(prompt: str, rgb: Image.Image, mask: Image.Image, strength: float | No
     drawn = result.images[0]
     if dedicated and (strength is None or strength > REFINE_STRENGTH + 0.15) and os.environ.get("LOCAL_REFINE", "1") != "0":
         drawn = _refine(pipe, prompt, drawn, crop, crop_area, w, h, person.crop(box) if control is not None else None,
-                        face * (w / crop.size[0]) ** 2 if face else None)
+                        face * (w / crop.size[0]) ** 2 if face else None, lines)
     # Light and sharpness are matched only for changes that keep what was there (looks, hair,
     # the last touch); a new costume or background is meant to differ from the photo.
     keeps = strength is not None and strength <= 0.85
@@ -739,14 +748,14 @@ def _fill(prompt: str, rgb: Image.Image, mask: Image.Image, strength: float | No
 
 
 def _refine(pipe: Any, prompt: str, drawn: Image.Image, crop: Image.Image, crop_area: Image.Image, w: int, h: int,
-            person: Image.Image | None, face: float | None = None) -> Image.Image:
+            person: Image.Image | None, face: float | None = None, mode: str = "person") -> Image.Image:
     """The last touch: the new part drawn over once more, lightly, as a whole with the photo
     around it, which straightens what came out crooked or melted (hands, arm lines, edges).
     With the lines of the first result, when they were followed, so the shapes stay."""
     if on_stage is not None:
         on_stage("refine", "")
     first = Image.composite(drawn, crop.resize((w, h), Image.LANCZOS), crop_area.resize((w, h), Image.BILINEAR))
-    control = lines_image(first, person, w, h) if person is not None else None
+    control = lines_image(first, person, w, h, mode or "person") if person is not None else None
     result = _fill_once(pipe, prompt + REFINE, False, True, first, crop_area, w, h, REFINE_STRENGTH, control)
     if _flagged(result, crop, crop_area, w, h, face):
         _note("the safety checker hid the last touch; the first result is kept")

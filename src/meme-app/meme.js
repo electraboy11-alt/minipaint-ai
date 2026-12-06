@@ -246,7 +246,12 @@ async function sharpenRequest() {
 	return callBackend('/api/sharpen', { method: 'POST', body });
 }
 
-/** lines: keep the person's lines (pose, hands, a t-shirt's print) while the area is repainted. */
+/* One rule for every tool: it changes only its own area, and what it doesn't change keeps its
+ * lines. lines: what the line-keeping model follows while the area is repainted:
+ *   'photo'   a look (body, clothes, retouch): the person's lines and the room's, so nothing is
+ *             invented in the room around a bigger arm
+ *   'person'  a character: the person's lines only, the costume's scene may replace the room
+ *   false     the area is meant to be new (background, a hand-painted area) */
 async function aiRequest(text, mask = paintMask, strength = null, lines = false) {
 	if (current) {
 		const blob = await new Promise((res) => current.toBlob(res, 'image/png'));
@@ -256,7 +261,7 @@ async function aiRequest(text, mask = paintMask, strength = null, lines = false)
 		body.append('image', blob, 'image.png');
 		if (mask) body.append('mask', await new Promise((res) => maskForBackend(mask).toBlob(res, 'image/png')), 'mask.png');
 		if (strength !== null) body.append('strength', String(strength));
-		if (lines) body.append('keep_lines', 'true');
+		if (lines) body.append('lines', lines);
 		return callBackend('/api/edit', { method: 'POST', body });
 	}
 	return callBackend('/api/generate', {
@@ -766,6 +771,8 @@ export function hairArea(person, face) {
 }
 
 /** Everything but the person. */
+const PERSON_MARGIN = 0.15; // of the face's width
+
 export function backgroundArea(person) {
 	const m = document.createElement('canvas');
 	m.width = person.width;
@@ -785,7 +792,9 @@ async function toolRequest(tool) {
 	if (tool.tool === 'sharpen') return sharpenRequest();
 	let area;
 	if (tool.area === 'background') {
-		const found = await findPerson(current, 0);
+		// The person with a margin around them: the person finder's outline is rough, and a
+		// background change must not take a hand, the phone or hair with it.
+		const found = await findPerson(current, PERSON_MARGIN);
 		area = backgroundArea(found.person);
 	} else if (tool.area === 'face') {
 		const faces = await findFaces(current);
@@ -797,7 +806,7 @@ async function toolRequest(tool) {
 		area = tool.area === 'hair' ? hairArea(found.person, found.faces[0]) : bodyArea(found.person, found.faces[0]);
 	}
 	if (!hasPaint(area)) throw new Error('Değişecek yeri bulamadım. “Değişecek yeri boya” ile o yeri boyayıp aynı isteği yeniden yaz.');
-	return aiRequest(tool.prompt, area, tool.strength, tool.area === 'body' || tool.area === 'muscles');
+	return aiRequest(tool.prompt, area, tool.strength, tool.area === 'body' || tool.area === 'muscles' ? 'photo' : false);
 }
 
 /** Paint below the chin, as wide as arms reach (the body), or just the face. */
@@ -839,7 +848,7 @@ async function lookRequest(look, text) {
 		}
 		const area = bodyArea(found.person, found.faces[0]);
 		if (!hasPaint(area)) throw new Error('Fotoğrafta vücut bulamadım. “Değişecek yeri boya” ile kolları ve gövdeyi boyayıp yeniden “' + look.name + '” yaz.');
-		return aiRequest(described, area, look.strength, true);
+		return aiRequest(described, area, look.strength, 'photo');
 	}
 	const faces = await findFaces(current);
 	if (!faces.length) {
@@ -906,7 +915,7 @@ async function modeRequest(mode, text) {
 	if (!faces.length) {
 		throw new Error('Fotoğrafta yüz bulamadım. “Değişecek yeri boya” ile yüz dışındaki yerleri boyayıp yeniden “' + mode.name + '” yaz.');
 	}
-	return aiRequest(described, everythingButFaces(current.width, current.height, faces), CHARACTER_STRENGTH, true);
+	return aiRequest(described, everythingButFaces(current.width, current.height, faces), CHARACTER_STRENGTH, 'person');
 }
 
 function updateModes() {

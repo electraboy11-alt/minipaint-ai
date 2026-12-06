@@ -8,7 +8,7 @@ the browser only sends images, masks and prompts here and gets PNG images back.
 Endpoints
 - GET  /api/health    the provider, whether it is ready (key set / packages installed), model
 - POST /api/generate  JSON {"prompt", "size"?}            -> {"image": base64 PNG}
-- POST /api/edit      form: image (PNG), mask (PNG)?, prompt, size?, strength?, keep_lines? (local)
+- POST /api/edit      form: image (PNG), mask (PNG)?, prompt, size?, strength?, lines? person|photo (local)
                       -> {"image": base64 PNG}
 - POST /api/sharpen   form: image (PNG) -> {"image": base64 PNG}, sharper (local only)
 - GET  /api/update    installed and newest version; POST /api/update installs it and restarts;
@@ -219,6 +219,7 @@ async def edit(
     size: str = Form("auto"),
     strength: float | None = Form(None),
     keep_lines: bool = Form(False),
+    lines: str = Form(""),
 ) -> dict[str, str]:
     prompt, size = check_prompt(prompt), check_size(size)
     image_bytes, image_size, image_img = await read_png(image, "image")
@@ -233,9 +234,11 @@ async def edit(
         kwargs["mask"] = ("mask.png", mask_bytes, "image/png")
     if provider() == "local":
         engine = local_engine()
+        # keep_lines (older pages) is "person"; lines names the mode (local_ai.LINE_MODES).
+        line_mode: bool | str = lines if lines in local_ai.LINE_MODES else "person" if keep_lines else False
         if strength is not None and not 0.3 <= strength <= 1.0:
             raise HTTPException(422, "strength must be between 0.3 and 1.0")
-        return await run_in_threadpool(local_call, lambda: engine.edit(prompt, image_img, mask_img, strength, keep_lines))
+        return await run_in_threadpool(local_call, lambda: engine.edit(prompt, image_img, mask_img, strength, line_mode))
     kwargs["image"] = ("image.png", image_bytes, "image/png")
     client = app.state.client_factory()
     return first_image(call(lambda: client.images.edit(**kwargs)))
