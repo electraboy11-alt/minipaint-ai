@@ -258,3 +258,26 @@ def test_the_new_head_keeps_the_pose_of_its_photo(monkeypatch):
         seen.append(faceswap.turn(landing)) or placed, np.zeros(placed.shape[:2], np.float32)))
     faceswap.head(target, source)
     assert seen and seen[0] > 0.1  # still looking right
+
+
+def test_the_user_can_move_size_and_turn_the_new_head(monkeypatch):
+    import faces
+
+    source, target = Image.new("RGB", (400, 400), (200, 150, 120)), Image.new("RGB", (600, 400), (200, 150, 120))
+    monkeypatch.setattr(faces, "find", lambda img: [face_at(100, 100, 112)] if img.size == source.size else [face_at(250, 100, 112)])
+    monkeypatch.setattr(faces, "person_mask", lambda img, grow=0: Image.new("L", img.size, 255))
+
+    def where(adjust=None):
+        _, new, _, _ = faceswap.head(target, source, adjust=adjust)
+        ys, xs = np.nonzero(np.asarray(new) > 127)
+        return xs.mean(), ys.mean(), len(xs)
+
+    x0, y0, n0 = where()
+    x1, y1, _ = where({"x": 0.3})
+    _, y2, _ = where({"y": 0.3})
+    _, _, n3 = where({"scale": 1.3})
+    assert x1 > x0 + 20 and abs(y1 - y0) < 3  # to the right
+    assert y2 > y0 + 20  # down
+    assert n3 > n0 * 1.4  # bigger
+    _, _, n4 = where({"scale": 99})
+    assert n4 < n0 * 1.6 ** 2 * 1.1  # kept within ADJUST

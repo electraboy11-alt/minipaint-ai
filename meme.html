@@ -110,6 +110,29 @@
 		<p class="sr-only" id="painter-status" role="status"></p>
 	</dialog>
 
+	<dialog class="painter" id="fit-dialog" aria-labelledby="fit-title">
+		<h2 id="fit-title">Kafayı ayarla</h2>
+		<p class="painter-help" id="fit-help">Kafayı düğmelerle taşı, büyüt ya da döndür; önizleme hızlıdır (yapay zekâsız). <b>Uygula</b> deyince son hâli yapay zekâyla oturtulur.</p>
+		<div class="painter-stage"><img id="fit-img" class="fit-img" alt="Önizleme: kafa yeni yerinde" aria-describedby="fit-help"></div>
+		<div class="painter-tools" role="group" aria-label="Kafanın yeri, boyu ve açısı">
+			<button type="button" data-fit="x:-1">← Sola</button>
+			<button type="button" data-fit="x:1">Sağa →</button>
+			<button type="button" data-fit="y:-1">↑ Yukarı</button>
+			<button type="button" data-fit="y:1">↓ Aşağı</button>
+			<button type="button" data-fit="scale:-1">− Küçült</button>
+			<button type="button" data-fit="scale:1">+ Büyüt</button>
+			<button type="button" data-fit="angle:-1">↺ Sola döndür</button>
+			<button type="button" data-fit="angle:1">↻ Sağa döndür</button>
+			<button type="button" id="fit-reset">Sıfırla</button>
+		</div>
+		<div class="painter-tools">
+			<span id="fit-state" class="painter-help"></span>
+			<span class="spacer"></span>
+			<button type="button" id="fit-cancel">Vazgeç</button>
+			<button type="button" class="primary" id="fit-done">Uygula</button>
+		</div>
+		<p class="sr-only" id="fit-status" role="status"></p>
+	</dialog>
 	<dialog class="painter" id="mode-dialog" aria-labelledby="mode-dialog-title">
 		<form method="dialog" id="mode-form">
 			<h2 id="mode-dialog-title">Yeni mod</h2>

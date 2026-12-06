@@ -890,7 +890,8 @@ HEAD_BLEND = 0.35
 
 
 def swap(image: Image.Image, face: Image.Image | None, everyone: bool = False, mode: str = "swap",
-         person: str | None = None, source_person: str | None = None, both: bool = False) -> bytes:
+         person: str | None = None, source_person: str | None = None, both: bool = False,
+         adjust: dict[str, float] | None = None, preview: bool = False) -> bytes:
     """`image` with the face of the person in `face`. mode "swap": their identity drawn into
     this face (its pose, expression and light stay; see faceswap.swap). "paste": their face
     itself, bent, lit and coloured to sit on this head, no pixel drawn by a model
@@ -900,7 +901,9 @@ def swap(image: Image.Image, face: Image.Image | None, everyone: bool = False, m
     (SWAP_BLEND). LOCAL_SWAP_BLEND=0 draws nothing over.
     person / source_person: which face (faceswap.PLACES) is changed and which is taken; without
     `face` the face is taken from `image` itself ("soldakinin yüzünü sağdakine koy"). both: the
-    two faces (person and source_person, else the right and the left one) trade places."""
+    two faces (person and source_person, else the right and the left one) trade places.
+    adjust: the user's own fit of a new head (faceswap.head). preview: quickly, nothing drawn
+    by a model (while the user fits the head)."""
     import faceswap
     import upscale
 
@@ -919,7 +922,7 @@ def swap(image: Image.Image, face: Image.Image | None, everyone: bool = False, m
             faceswap.download(lambda what: on_stage("load", what) if on_stage is not None else None)
         _note(f"{'pasting' if mode == 'paste' else 'swapping'} a face into {rgb.size}{', everyone' if everyone else ''}")
         try:
-            blend = os.environ.get("LOCAL_SWAP_BLEND", "1") != "0"
+            blend = os.environ.get("LOCAL_SWAP_BLEND", "1") != "0" and not preview
             enlarge = (lambda im: upscale.enlarge4(im, device())) if upscale.available() else None
 
             filled = None  # a side of the face filled from its other side (head): drawn over
@@ -929,7 +932,7 @@ def swap(image: Image.Image, face: Image.Image | None, everyone: bool = False, m
                 if mode == "paste":
                     return faceswap.paste(picture, face, everyone, to, take)
                 if mode == "head":
-                    got = faceswap.head(picture, face, everyone, _clear_head if blend else None, to, take)
+                    got = faceswap.head(picture, face, everyone, _clear_head if blend else None, to, take, adjust)
                     filled = got[3] if filled is None else ImageChops.lighter(filled, got[3])
                     return got[0], got[1]
                 return faceswap.swap(picture, face, enlarge, everyone, to, take)

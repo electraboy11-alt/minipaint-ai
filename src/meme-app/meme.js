@@ -171,6 +171,16 @@ function showResult(el, canvas, label) {
 		prompt.focus();
 	});
 	actions.append(dl, again);
+	if (resultFit) {
+		// A new head: the user can move, size and turn it themselves.
+		const fit = resultFit;
+		const adjust = document.createElement('button');
+		adjust.type = 'button';
+		adjust.textContent = 'Kafayı ayarla';
+		adjust.addEventListener('click', () => openFit(fit));
+		actions.appendChild(adjust);
+		resultFit = null;
+	}
 	el.appendChild(actions);
 	scrollDown();
 	if (current) history.push(current);
@@ -483,6 +493,7 @@ async function submit(chosen = null) {
 		} else {
 			lastPromptUsed = null;
 			resultNote = null;
+			resultFit = null;  // set again by a head swap (swapRequest)
 			showResult(el, await (mode ? modeRequest(mode, text) : aiRequest(text)), 'Yapay zekâ sonucu: ' + text);
 			showNote(el);
 			if (lastPromptUsed && lastPromptUsed !== text) {
@@ -1185,10 +1196,20 @@ function askForFace(everyone, mode = 'swap') {
 /** current with the face of the person in `face` on it (on every face with `everyone`). */
 /** places: { person, sourcePerson, both, samePhoto } (see /api/swap); with samePhoto the
  * face is taken from this photo. */
-async function swapRequest(face, everyone = false, mode = 'swap', places = {}) {
+async function swapRequest(face, everyone = false, mode = 'swap', places = {}, image = current, adjust = null, preview = false) {
 	if (!face && !places.samePhoto) throw new Error('Önce yüzü gelecek fotoğrafı seç: “+ Yüz fotoğrafı” ile ekle.');
 	const body = new FormData();
-	body.append('image', await new Promise((res) => current.toBlob(res, 'image/png')), 'image.png');
+	body.append('image', await new Promise((res) => image.toBlob(res, 'image/png')), 'image.png');
+	if (adjust) {
+		body.append('adjust_x', String(adjust.x));
+		body.append('adjust_y', String(adjust.y));
+		body.append('adjust_scale', String(adjust.scale));
+		body.append('adjust_angle', String(adjust.angle));
+	}
+	if (preview) body.append('preview', 'true');
+	if (mode === 'head' && !preview) {
+		resultFit = { face, everyone, places: { person: places.person, sourcePerson: places.sourcePerson, both: places.both, samePhoto: places.samePhoto }, image, adjust: adjust || { ...NO_FIT } };
+	}
 	if (face && !places.samePhoto) body.append('face', await new Promise((res) => face.toBlob(res, 'image/png')), 'face.png');
 	if (everyone) body.append('everyone', 'true');
 	body.append('mode', mode);
@@ -1200,6 +1221,90 @@ async function swapRequest(face, everyone = false, mode = 'swap', places = {}) {
 
 /** Said under the next result (a step that could not be done); set while it is made. */
 let resultNote = null;
+/** The next result is a new head: what made it, so the user can fit it (openFit). */
+let resultFit = null;
+
+// The user's own fit of a new head: each button press moves it this much (see faceswap.ADJUST).
+const NO_FIT = { x: 0, y: 0, scale: 1, angle: 0 };
+const FIT_STEP = { x: 0.04, y: 0.04, scale: 0.05, angle: 3 };
+const FIT_LIMITS = { x: [-1, 1], y: [-1, 1], scale: [0.6, 1.6], angle: [-45, 45] };
+let fitting = null;
+let fitAsked = 0;
+
+/** The fit dialog for a head swap's result: `fit` is what made it (image before, face, ...). */
+function openFit(fit) {
+	if (busy) return;
+	fitting = { ...fit, adjust: { ...fit.adjust } };
+	$('fit-img').src = current ? current.toDataURL('image/png') : '';
+	fitText();
+	$('fit-dialog').showModal();
+	previewFit();
+}
+
+function fitText() {
+	const a = fitting.adjust;
+	const parts = [];
+	if (a.x) parts.push((a.x > 0 ? 'sağa ' : 'sola ') + Math.round(Math.abs(a.x) / FIT_STEP.x));
+	if (a.y) parts.push((a.y > 0 ? 'aşağı ' : 'yukarı ') + Math.round(Math.abs(a.y) / FIT_STEP.y));
+	if (a.scale !== 1) parts.push('boy %' + Math.round(a.scale * 100));
+	if (a.angle) parts.push((a.angle > 0 ? 'sağa ' : 'sola ') + Math.abs(a.angle) + '°');
+	$('fit-state').textContent = parts.length ? parts.join(', ') : 'İlk yerinde';
+}
+
+async function previewFit() {
+	const asked = ++fitAsked;
+	$('fit-status').textContent = 'Önizleme hazırlanıyor…';
+	try {
+		const f = fitting;
+		const canvas = await swapRequest(f.face, f.everyone, 'head', f.places, f.image, f.adjust, true);
+		if (asked !== fitAsked || fitting !== f) return;  // a newer press is on its way
+		$('fit-img').src = canvas.toDataURL('image/png');
+		$('fit-status').textContent = 'Önizleme güncellendi: ' + $('fit-state').textContent;
+	} catch (e) {
+		if (asked === fitAsked) $('fit-status').textContent = e.message;
+		$('fit-state').textContent = e.message;
+	}
+}
+
+let fitTimer = null;
+for (const b of document.querySelectorAll('[data-fit]')) {
+	b.addEventListener('click', () => {
+		const [key, dir] = b.dataset.fit.split(':');
+		const a = fitting.adjust;
+		const [low, high] = FIT_LIMITS[key];
+		a[key] = Math.round(Math.min(high, Math.max(low, a[key] + Number(dir) * FIT_STEP[key])) * 1000) / 1000;
+		fitText();
+		clearTimeout(fitTimer);
+		fitTimer = setTimeout(previewFit, 350);  // several presses, one preview
+	});
+}
+$('fit-reset').addEventListener('click', () => { fitting.adjust = { ...NO_FIT }; fitText(); previewFit(); });
+$('fit-cancel').addEventListener('click', () => { fitting = null; $('fit-dialog').close(); });
+$('fit-dialog').addEventListener('close', () => { fitting = null; });
+$('fit-done').addEventListener('click', async () => {
+	const f = fitting;
+	$('fit-dialog').close();
+	if (!f || busy) return;
+	busy = true;
+	send.disabled = true;
+	const before = { ...f.adjust };
+	userMessage('Kafayı ayarla → ' + ($('fit-state').textContent || 'ilk yerinde'), f.image, f.face);
+	const el = workingMessage(localAI ? 'Bilgisayarında hazırlanıyor…' : null);
+	const stopProgress = localAI ? watchProgress(el) : () => {};
+	try {
+		resultNote = null;
+		const canvas = await swapRequest(f.face, f.everyone, 'head', f.places, f.image, before, false);
+		showResult(el, canvas, 'Yapay zekâ sonucu: kafa ayarlandı');
+		showNote(el);
+	} catch (e) {
+		showError(el, e.message || String(e));
+	} finally {
+		stopProgress();
+		busy = false;
+		send.disabled = false;
+		prompt.focus();
+	}
+});
 
 const CHEST_PROMPT = 'big defined pectoral muscles, muscular chest under a tight t-shirt, same t-shirt, photorealistic, sharp focus';
 

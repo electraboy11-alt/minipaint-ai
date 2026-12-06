@@ -196,6 +196,8 @@ textarea:focus { outline: none; }
 }
 .painter-tools { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; margin-top: 12px; }
 .painter-tools .spacer { flex: 1; }
+.fit-img { max-width: 100%; max-height: 55vh; border-radius: 12px; }
+#fit-state { margin: 0; }
 .painter-tools button {
 	border: 0; background: var(--surface-2); color: var(--text);
 	padding: 8px 14px; border-radius: 999px; font-size: 15px;

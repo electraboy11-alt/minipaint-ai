@@ -265,17 +265,25 @@ async def sharpen(image: UploadFile = File(...)) -> dict[str, str]:
 @app.post("/api/swap")
 async def swap(image: UploadFile = File(...), face: UploadFile | None = File(None), everyone: bool = Form(False),
                mode: str = Form("swap"), person: str = Form(""), source_person: str = Form(""),
-               both: bool = Form(False)) -> dict[str, str]:
+               both: bool = Form(False), adjust_x: float = Form(0.0), adjust_y: float = Form(0.0),
+               adjust_scale: float = Form(1.0), adjust_angle: float = Form(0.0),
+               preview: bool = Form(False)) -> dict[str, str]:
     """image with the face of the person in `face` put on its biggest face (on every face with
     `everyone`), on this computer (see local_ai.swap). mode "swap": their identity drawn into
     this face; "paste": their face itself; "head": their head, hair and face. person /
     source_person: which face is changed and which taken ("left", "middle", "right", "1".."10");
     without `face` it is taken from image itself; both: two faces in image trade places.
-    Local mode only."""
+    adjust_*: the user's own fit of the new head (mode "head", see faceswap.ADJUST); preview:
+    quickly, nothing drawn by a model. Local mode only."""
     if mode not in local_ai.SWAP_MODES:
         raise HTTPException(422, "mode must be swap, paste or head")
     if person not in faceswap.PLACES or source_person not in faceswap.PLACES:
         raise HTTPException(422, "person must be left, middle, right or 1..10")
+    adjust = {"x": adjust_x, "y": adjust_y, "scale": adjust_scale, "angle": adjust_angle}
+    if any(not low <= adjust[k] <= high for k, (low, high) in faceswap.ADJUST.items()):
+        raise HTTPException(422, "adjust is out of range")
+    if adjust == {"x": 0.0, "y": 0.0, "scale": 1.0, "angle": 0.0}:
+        adjust = None
     _, _, img = await read_png(image, "image")
     face_img = None
     if face is not None:
@@ -286,7 +294,7 @@ async def swap(image: UploadFile = File(...), face: UploadFile | None = File(Non
         raise HTTPException(400, "yüz değiştirme sadece bilgisayarındaki yapay zekâyla çalışır (face swap needs AI_PROVIDER=local)")
     engine = local_engine()
     return await run_in_threadpool(local_call, lambda: engine.swap(img, face_img, everyone, mode, person or None,
-                                                                   source_person or None, both))
+                                                                   source_person or None, both, adjust, preview))
 
 
 @app.get("/api/speed")

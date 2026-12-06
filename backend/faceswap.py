@@ -632,9 +632,32 @@ def _fill_up(image: Any, mask: Any) -> Any:
     return np.where(mask[..., None] > 0, soft, image)
 
 
+# The user's own fit of a new head, at most: moved by up to the face's size, 0.6 to 1.6 times
+# as big, turned up to 45 degrees.
+ADJUST = {"x": (-1.0, 1.0), "y": (-1.0, 1.0), "scale": (0.6, 1.6), "angle": (-45.0, 45.0)}
+
+
+def _adjusted(adjust: dict[str, float] | None) -> Any:
+    """The head frame moved, scaled and turned round the face's middle by `adjust` (see head)."""
+    import numpy as np
+
+    a = {"x": 0.0, "y": 0.0, "scale": 1.0, "angle": 0.0, **(adjust or {})}
+    for key, (low, high) in ADJUST.items():
+        a[key] = float(np.clip(float(a[key]), low, high))
+    cx, cy = SIZE + 64, SIZE + 64
+    t = np.radians(a["angle"])
+    c, s = np.cos(t) * a["scale"], np.sin(t) * a["scale"]
+    # frame point p -> c + R S (p - c) + shift, as the frame the old head's frame is moved by
+    move = np.array([[c, -s, cx - c * cx + s * cy + a["x"] * SIZE],
+                     [s, c, cy - s * cx - c * cy + a["y"] * SIZE],
+                     [0, 0, 1]], np.float64)
+    return move
+
+
 def head(target: Image.Image, source: Image.Image, everyone: bool = False,
          clear: Callable[[Any, Any], Any] | None = None, person: str | None = None,
-         source_person: str | None = None) -> tuple[Image.Image, Image.Image, Image.Image, Image.Image]:
+         source_person: str | None = None, adjust: dict[str, float] | None = None
+         ) -> tuple[Image.Image, Image.Image, Image.Image, Image.Image]:
     """`target` with the head of the person in `source` (hair and face, its own pixels) on its
     biggest head (or the one at `person`), or every head with `everyone`. First the old head is taken away: the head,
     down to under the chin (a beard), is cleared: filled from the room around it, and under
@@ -643,7 +666,9 @@ def head(target: Image.Image, source: Image.Image, everyone: bool = False,
     turned, scaled and moved to sit where the old one was (mirrored when it looks the other
     way), with the old face's colour, light and sharpness; a side of the face the photo does
     not show is filled from its other side (_fill_far_side). Returns the picture, where the
-    new head is, what was cleared and where a side was filled (white)."""
+    new head is, what was cleared and where a side was filled (white).
+    adjust: the user's own fit (see ADJUST): x, y moved by that share of the face's size
+    (right, down), scale, angle in degrees (clockwise)."""
     import cv2
     import numpy as np
 
@@ -670,7 +695,8 @@ def head(target: Image.Image, source: Image.Image, everyone: bool = False,
         image, mask_src, points = src, src_person, kps
         to_frame = _head_matrix(points)
         frame = (HEAD, HEAD)
-        from_frame = np.linalg.inv(_head_matrix(face["kps"]))
+        old_frame = np.linalg.inv(_head_matrix(face["kps"]))  # where the old head is
+        from_frame = old_frame @ _adjusted(adjust)  # where the new one goes
         whole = from_frame @ to_frame  # source -> target
         placed = cv2.warpAffine(image, whole[:2], (w, h), flags=cv2.INTER_LANCZOS4, borderMode=cv2.BORDER_REFLECT)
         landing = np.asarray(points, np.float64) @ whole[:2, :2].T + whole[:2, 2]
@@ -678,17 +704,18 @@ def head(target: Image.Image, source: Image.Image, everyone: bool = False,
         new = cv2.warpAffine(_head_area(cv2.warpAffine(mask_src, to_frame[:2], frame, flags=cv2.INTER_NEAREST)),
                              from_frame[:2], (w, h), flags=cv2.INTER_LINEAR)
         new = cv2.erode((new > 127).astype(np.uint8) * 255, np.ones((3, 3), np.uint8))  # no halo of the old background
-        old = cv2.warpAffine(_head_area(cv2.warpAffine(person, np.linalg.inv(from_frame)[:2], frame, flags=cv2.INTER_NEAREST)),
-                             from_frame[:2], (w, h), flags=cv2.INTER_NEAREST)
+        old = cv2.warpAffine(_head_area(cv2.warpAffine(person, np.linalg.inv(old_frame)[:2], frame, flags=cv2.INTER_NEAREST)),
+                             old_frame[:2], (w, h), flags=cv2.INTER_NEAREST)
         chin = np.zeros(frame, np.uint8)
         cv2.ellipse(chin, (SIZE + 64, SIZE + 128), (46, 26), 0, 0, 360, 255, -1)
-        under = cv2.warpAffine(chin, from_frame[:2], (w, h), flags=cv2.INTER_NEAREST) & person
+        under = cv2.warpAffine(chin, old_frame[:2], (w, h), flags=cv2.INTER_NEAREST) & person
         old_all |= old
         under_all |= under
         # Colour, light and sharpness from the face that was there (before it is cleared).
         to_photo = (from_frame @ shift)[:2]
         inner = cv2.warpAffine(_shape(SIZE, 0.8), to_photo, (w, h), borderValue=0)
-        placed = _match_colour(placed, photo, inner, inner, 0.7)
+        old_inner = cv2.warpAffine(_shape(SIZE, 0.8), (old_frame @ shift)[:2], (w, h), borderValue=0)
+        placed = _match_colour(placed, photo, inner, old_inner, 0.7)
         face_mask = new & cv2.warpAffine(_shape(SIZE), to_photo, (w, h), borderValue=0)
         placed = _relight(placed, photo, face_mask, float(np.sqrt(max(1, np.count_nonzero(face_mask)))))
         placed = _match_sharpness(placed, photo, new)

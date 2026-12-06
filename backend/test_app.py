@@ -125,8 +125,10 @@ class FakeLocal:
         self.calls.append(("edit", prompt, image.size, mask is not None))
         return png(*image.size)
 
-    def swap(self, image, face, everyone=False, mode="swap", person=None, source_person=None, both=False):
+    def swap(self, image, face, everyone=False, mode="swap", person=None, source_person=None, both=False,
+             adjust=None, preview=False):
         self.calls.append(("swap", image.size, face and face.size, everyone, mode, person, source_person, both))
+        self.adjusted = (adjust, preview)
         if face and face.size == (1, 1):
             raise RuntimeError("Blocked: yüz fotoğrafında yüz bulamadım")
         return png(*image.size)
@@ -341,6 +343,11 @@ def test_a_face_swap_runs_on_this_computer_and_says_plainly_when_there_is_no_fac
     assert local.calls[-1] == ("swap", (8, 6), None, False, "swap", "right", "left", False)
     assert client.post("/api/swap", files=one, data={"person": "behind"}).status_code == 422
     assert client.post("/api/swap", files=one).status_code == 422  # no face and none named
+    # The user's own fit of a new head, quickly first: inside its limits only.
+    fit = {"mode": "head", "adjust_x": "0.2", "adjust_scale": "1.3", "preview": "true"}
+    assert client.post("/api/swap", files=files, data=fit).status_code == 200
+    assert local.adjusted == ({"x": 0.2, "y": 0.0, "scale": 1.3, "angle": 0.0}, True)
+    assert client.post("/api/swap", files=files, data={**fit, "adjust_scale": "5"}).status_code == 422
     local.calls.clear()
     r = client.post("/api/swap", files={"image": ("i.png", png(8, 6), "image/png"), "face": ("f.png", png(1, 1), "image/png")})
     assert r.status_code == 422 and r.json()["detail"] == "yüz fotoğrafında yüz bulamadım"
