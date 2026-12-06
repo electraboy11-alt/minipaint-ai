@@ -37,28 +37,35 @@ const BODY = has(['gogus', 'chest', 'kasl', 'kas\\b', 'fit\\b', 'zayif', 'sisman
 const MUSCLES = has(['gogus', 'chest', 'pec', 'kasl', 'kas\\b', 'fit\\b', 'pazu', 'muscular', 'muscle', 'abs\\b', 'biceps']);
 const SWAP = has(['surat ?degis', 'suratini', 'suratimi', 'suratlari', 'yuz ?degis', 'yuzleri ?degis', 'yuzunu ?degis', 'yuzumu', 'yuzunu koy', 'yuzunu yapistir', 'yuzu uyarla', 'yuzu oldugu gibi', 'kafasini koy', 'kafami koy', 'yuz ?takas', 'kafa ?degis', 'kafami', 'kafasini', 'sacimla birlikte', 'head ?swap', 'face ?swap', 'swap (the )?face']);
 // "X'in yüzünü/suratını ... koy/yapıştır/yerleştir": a face put somewhere.
-const PUT_FACE = /(yuzunu|yuzumu|yuzu|suratini|suratimi|surati|kafasini|kafami|kafayi)[^.!?]*(koy|yapistir|yerlestir|gecir|tak|degistir|aktar)|\bput (the |his |her |my )?\S* ?(face|head)/;
-// Which of the two photos the face comes from: the first (shown on the left) or the second.
-const FIRST = '(soldaki|sol taraf|soldan|ilk|birinci|1\\.|left|first)';
-const SECOND = '(sagdaki|sag taraf|sagdan|ikinci|sonraki|2\\.|right|second)';
+const PUT_FACE = /(yuzunu|yuzumu|yuzu|suratini|suratimi|surati|kafasini|kafami|kafayi)[^!?]*(koy|yapistir|yerlestir|gecir|tak|degistir|aktar)|\bput (the |his |her |my )?\S* ?(face|head)/;
+// Which photo is which, by its place in the order they were added (shown left to right).
+const PLACES = [
+	[1, '(soldaki|sol taraf|soldan|ilk|birinci|1\\.|left|first)'],
+	[2, '(sagdaki|sag taraf|sagdan|ikinci|sonraki|2\\.|right|second)'],
+	[3, '(ucuncu|3\\.|third)'], [4, '(dorduncu|4\\.|fourth)'], [5, '(besinci|5\\.|fifth)'],
+	[6, '(altinci|6\\.|sixth)'], [7, '(yedinci|7\\.|seventh)'], [8, '(sekizinci|8\\.|eighth)'],
+	[9, '(dokuzuncu|9\\.|ninth)'], [10, '(onuncu|10\\.|tenth)'],
+	[-1, '(sonuncu|son foto|en son|last)'],
+];
 const SOURCE = /(yuzu|suratini|suratimi|surati|kafasini|kafami|kafayi|face|head)/;
 
-/** 'first' or 'second': the photo whose face is wanted, by "soldaki ... suratını ..."; null when
- * the text does not say (the second photo is the face then). */
-export function faceFrom(text) {
+/** { from, to }: the photo (1 = the first added) whose face is wanted, by "soldaki adamın
+ * suratını ..." (the place named last before the face word), and the other place named, the
+ * photo to put it on; null where the text does not say. `count`: how many photos there are
+ * ("sonuncu" is the last). Null when no face word. */
+export function faceFrom(text, count = 2) {
 	const t = fold(text);
 	const at = t.search(SOURCE);
 	if (at < 0) return null;
-	// The side named last before the face word ("soldaki adamın suratını").
-	const before = t.slice(0, at);
-	const near = (side) => { const m = [...before.matchAll(new RegExp('(^|[^a-z])' + side, 'g'))]; return m.length ? m[m.length - 1].index : -1; };
-	const first = near(FIRST);
-	const second = near(SECOND);
-	if (first < 0 && second < 0) {
-		// "sağdakine soldakinin yüzünü koy": only the target named before -> the other one.
-		return null;
+	const named = [];
+	for (const [n, words] of PLACES) {
+		for (const m of t.matchAll(new RegExp('(^|[^a-z0-9])' + words, 'g'))) named.push({ n: n < 0 ? count : n, at: m.index });
 	}
-	return first > second ? 'first' : 'second';
+	named.sort((a, b) => a.at - b.at);
+	const before = named.filter((x) => x.at < at);
+	const from = before.length ? before[before.length - 1].n : null;
+	const other = named.find((x) => x.n !== from);
+	return { from, to: other ? other.n : null };
 }
 
 // "herkesin" / "tüm yüzler": every face in the photo, not only the biggest.

@@ -127,6 +127,12 @@ main {
 .face-chip { display: inline-flex; align-items: center; gap: 6px; color: var(--text); }
 .face-chip[hidden], .attachment [hidden] { display: none; }
 .face-chip { padding-left: 10px; border-left: 1px solid var(--surface-2); }
+.photo-tray { display: flex; flex-wrap: wrap; gap: 8px; flex-basis: 100%; }
+.photo-tray[hidden] { display: none; }
+.tray-photo { display: inline-flex; align-items: center; gap: 4px; background: var(--surface-2); border-radius: 12px; padding: 4px; }
+.tray-photo img { width: 36px; height: 36px; }
+.tray-photo .chip-btn { padding: 4px 8px; font-size: 13px; background: var(--surface); }
+.tray-photo .chip-x { width: 26px; height: 26px; font-size: 16px; }
 .mode { padding-left: 14px; }
 .mode kbd { font: inherit; color: var(--text); }
 .chip-x {

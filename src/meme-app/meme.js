@@ -176,9 +176,23 @@ function showResult(el, canvas, label) {
 	setCurrent(canvas, 'Son sonuç düzenlenecek');
 }
 
+/** The photos added (pasted or chosen, at most MAX_PHOTOS), in the order added: the one
+ * edited (current), the face for a face swap (facePhoto) and others to switch to. */
+const MAX_PHOTOS = 10;
+let photos = [];
+
+/** canvas as the photo edited: it takes the place of the one edited before (a result), or is
+ * added to the photos. null takes all photos away. */
 function setCurrent(canvas, label) {
+	if (!canvas) photos = [];
+	else if (!photos.includes(canvas)) {
+		const at = photos.indexOf(current);
+		if (at >= 0) photos[at] = canvas;
+		else photos.push(canvas);
+	}
 	current = canvas;
 	if (!canvas) setFacePhoto(null);
+	renderTray();
 	setPaintMask(null);
 	$('attachment').hidden = !canvas;
 	updateModes();
@@ -354,10 +368,14 @@ async function submit(chosen = null) {
 	let swapLook = null;
 	if (!chosen && !captionMode && current && !paintMask) {
 		const asked = route(text);
-		if (asked.tool === 'swap' && facePhoto && faceFrom(text) === 'first') {
-			// "Soldakinin yüzünü sağdakine koy": the first photo is the face, the second is edited.
-			const face = current;
-			setCurrent(facePhoto, 'Düzenlenecek fotoğraf');
+		const pick = asked.tool === 'swap' && photos.length > 1 ? faceFrom(text, photos.length) : null;
+		if (pick && pick.from && photos[pick.from - 1]) {
+			// "Soldakinin yüzünü sağdakine koy", "üçüncüdeki yüzü ilkine koy": the photo named is
+			// the face, the other one named (else the one edited, else the next) is edited.
+			const face = photos[pick.from - 1];
+			const target = (pick.to && pick.to !== pick.from && photos[pick.to - 1])
+				|| (current !== face ? current : photos.find((p) => p !== face));
+			if (target !== current) setCurrent(target, 'Düzenlenecek fotoğraf');
 			setFacePhoto(face);
 		}
 		if (asked.tool === 'swap' && facePhoto) {
@@ -430,22 +448,98 @@ function autoGrow() {
 	prompt.style.height = Math.min(prompt.scrollHeight, 160) + 'px';
 }
 
-async function attach(f) {
-	if (!f) return;
+/** The image file f as a canvas, or null (an error shown) when it is not one. */
+async function readPhoto(f) {
 	if (!f.type.startsWith('image/')) {
 		showError(addMessage('bot', () => {}), 'Bu bir görsel dosyası değil.');
-		return;
+		return null;
 	}
 	const url = URL.createObjectURL(f);
 	try {
 		const img = await loadImage(url);
-		setCurrent(toCanvas(img, img.naturalWidth, img.naturalHeight), 'Bu fotoğraf düzenlenecek');
-		prompt.focus();
+		return toCanvas(img, img.naturalWidth, img.naturalHeight);
 	} catch (e) {
 		showError(addMessage('bot', () => {}), e.message);
+		return null;
 	} finally {
 		URL.revokeObjectURL(url);
 	}
+}
+
+/** Photos added beside the ones there (chosen together, or pasted one after another): the
+ * first one is edited, the next is the face for a face swap, the rest wait in the tray. At
+ * most MAX_PHOTOS in all; past that the user is told. */
+async function attachAll(files) {
+	const list = Array.from(files || []).filter(Boolean);
+	if (!list.length) return;
+	const room = MAX_PHOTOS - photos.length;
+	if (list.length > room) {
+		showError(addMessage('bot', () => {}), room > 0
+			? 'En fazla ' + MAX_PHOTOS + ' fotoğraf eklenebilir; ilk ' + room + ' tanesi eklendi.'
+			: 'En fazla ' + MAX_PHOTOS + ' fotoğraf eklenebilir. Yenisini eklemek için birini × ile kaldır.');
+	}
+	for (const f of list.slice(0, Math.max(0, room))) {
+		const canvas = await readPhoto(f);
+		if (!canvas) continue;
+		if (!current) setCurrent(canvas, 'Bu fotoğraf düzenlenecek');
+		else {
+			photos.push(canvas);
+			if (!facePhoto) setFacePhoto(canvas);
+			else renderTray();
+		}
+	}
+	prompt.focus();
+}
+
+async function attach(f) {
+	if (f) await attachAll([f]);
+}
+
+/** The photos that are neither edited nor the face, each with buttons to make it so. */
+function renderTray() {
+	const tray = $('photo-tray');
+	tray.textContent = '';
+	const others = photos.filter((p) => p !== current && p !== facePhoto);
+	tray.hidden = !others.length;
+	for (const canvas of others) {
+		const n = photos.indexOf(canvas) + 1;
+		const item = document.createElement('span');
+		item.className = 'tray-photo';
+		const img = document.createElement('img');
+		img.src = canvas.toDataURL('image/png');
+		img.alt = n + '. fotoğraf';
+		const edit = document.createElement('button');
+		edit.type = 'button';
+		edit.className = 'chip-btn';
+		edit.textContent = 'Düzenle';
+		edit.setAttribute('aria-label', 'Düzenle: ' + n + '. fotoğraf');
+		edit.addEventListener('click', () => { setCurrent(canvas, 'Bu fotoğraf düzenlenecek'); prompt.focus(); });
+		const face = document.createElement('button');
+		face.type = 'button';
+		face.className = 'chip-btn';
+		face.textContent = 'Yüz yap';
+		face.setAttribute('aria-label', 'Yüz yap: ' + n + '. fotoğraf');
+		face.addEventListener('click', () => { setFacePhoto(canvas); prompt.focus(); });
+		const x = document.createElement('button');
+		x.type = 'button';
+		x.className = 'chip-x';
+		x.textContent = '×';
+		x.setAttribute('aria-label', 'Kaldır: ' + n + '. fotoğraf');
+		x.addEventListener('click', () => { photos = photos.filter((p) => p !== canvas); renderTray(); prompt.focus(); });
+		item.append(img, edit, face, x);
+		tray.appendChild(item);
+	}
+}
+
+/** The edited photo taken away: the next one is edited instead (all gone with the last). */
+function removeCurrent() {
+	const rest = photos.filter((p) => p !== current);
+	if (!rest.length) { setCurrent(null); return; }
+	const next = rest.find((p) => p !== facePhoto) || rest[0];
+	photos = rest;
+	if (next === facePhoto) setFacePhoto(null);
+	current = null;
+	setCurrent(next, 'Bu fotoğraf düzenlenecek');
 }
 
 form.addEventListener('submit', (e) => { e.preventDefault(); submit(); });
@@ -458,13 +552,12 @@ prompt.addEventListener('keydown', (e) => {
 prompt.addEventListener('input', autoGrow);
 $('add').addEventListener('click', () => file.click());
 file.addEventListener('change', async () => {
-	const [first, second] = file.files;
+	const files = Array.from(file.files);
 	file.value = '';
-	await attach(first);
-	// Two photos at once: the second is the face for a face swap.
-	if (second && current) await attachFace(second);
+	// Several at once: the first is edited, the second is the face for a face swap.
+	await attachAll(files);
 });
-$('attachment-clear').addEventListener('click', () => { setCurrent(null); prompt.focus(); });
+$('attachment-clear').addEventListener('click', () => { removeCurrent(); prompt.focus(); });
 $('caption-toggle').addEventListener('click', () => {
 	setCaptionMode(!captionMode);
 	if (captionMode && !current) file.click();
@@ -472,8 +565,9 @@ $('caption-toggle').addEventListener('click', () => {
 });
 $('mode-clear').addEventListener('click', () => { setCaptionMode(false); prompt.focus(); });
 document.addEventListener('paste', (e) => {
-	const item = Array.from(e.clipboardData ? e.clipboardData.items : []).find((i) => i.type.startsWith('image/'));
-	if (item) { e.preventDefault(); attach(item.getAsFile()); }
+	// Pasted one after another, photos are added beside the ones there (see attachAll).
+	const items = Array.from(e.clipboardData ? e.clipboardData.items : []).filter((i) => i.type.startsWith('image/'));
+	if (items.length) { e.preventDefault(); attachAll(items.map((i) => i.getAsFile())); }
 });
 for (const b of document.querySelectorAll('.suggestion')) {
 	b.addEventListener('click', () => {
@@ -879,7 +973,9 @@ let facePhoto = null;
 let faceOnly = false;
 
 function setFacePhoto(canvas) {
+	if (canvas && !photos.includes(canvas)) photos.push(canvas);
 	facePhoto = canvas;
+	renderTray();
 	$('face-chip').hidden = !canvas;
 	$('face-add').hidden = !!canvas;
 	if (canvas) $('face-img').src = canvas.toDataURL('image/png');
@@ -891,21 +987,20 @@ async function attachFace(f) {
 		showError(addMessage('bot', () => {}), 'Bu bir görsel dosyası değil.');
 		return false;
 	}
-	const url = URL.createObjectURL(f);
-	try {
-		const img = await loadImage(url);
-		setFacePhoto(toCanvas(img, img.naturalWidth, img.naturalHeight));
-		return true;
-	} catch (e) {
-		showError(addMessage('bot', () => {}), e.message);
-		return false;
-	} finally {
-		URL.revokeObjectURL(url);
-	}
+	const canvas = await readPhoto(f);
+	if (!canvas) return false;
+	if (facePhoto) photos = photos.filter((p) => p !== facePhoto);  // the new face takes its place
+	if (photos.length >= MAX_PHOTOS) photos.splice(photos.findIndex((p) => p !== current), 1);
+	setFacePhoto(canvas);
+	return true;
 }
 
 $('face-add').addEventListener('click', () => { faceOnly = true; faceFile.click(); });
-$('face-clear').addEventListener('click', () => { setFacePhoto(null); $('face-add').focus(); });
+$('face-clear').addEventListener('click', () => {
+	photos = photos.filter((p) => p !== facePhoto);
+	setFacePhoto(null);
+	$('face-add').focus();
+});
 
 /** mode: 'swap' (their identity drawn into this face: pose, expression, light stay) or 'paste'
  * (their face itself put on this head). */
