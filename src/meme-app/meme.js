@@ -761,6 +761,7 @@ const LOOKS = [
 	{ name: 'Netleştir', area: 'sharpen', prompt: '' },
 	{ name: 'Yüzü uyarla', area: 'swap', mode: 'swap', prompt: '' },
 	{ name: 'Yüzü olduğu gibi koy', area: 'swap', mode: 'paste', prompt: '' },
+	{ name: 'Kafayı değiştir', area: 'swap', mode: 'head', prompt: '' },
 	{ name: 'Yakışıklı', area: 'face', strength: 0.3, prompt: 'handsome face, sharp jawline, clear skin, photorealistic, natural lighting' },
 ];
 
@@ -926,7 +927,9 @@ function askForFace(everyone, mode = 'swap') {
 			+ (everyone ? 'bu fotoğraftaki bütün yüzlere' : 'bu fotoğraftaki en büyük yüzün yerine') + ' konacak. '
 			+ (mode === 'paste'
 				? 'Yüz olduğu gibi taşınır (ifadesi, teni), bu kafanın duruşuna ve ışığına oturtulur.'
-				: 'Bu fotoğraftaki yüzün duruşu, ifadesi ve ışığı kalır, kişi değişir.');
+				: mode === 'head'
+					? 'Kafa saçıyla birlikte taşınır; eski kafadan kalan saç ve sakal yeniden çizilir.'
+					: 'Bu fotoğraftaki yüzün duruşu, ifadesi ve ışığı kalır, kişi değişir.');
 		const actions = document.createElement('div');
 		actions.className = 'actions';
 		const b = document.createElement('button');
@@ -941,7 +944,7 @@ function askForFace(everyone, mode = 'swap') {
 
 /** current with the face of the person in `face` on it (on every face with `everyone`). */
 async function swapRequest(face, everyone = false, mode = 'swap') {
-	if (!face) throw new Error('Önce yüzü gelecek fotoğrafı seç: “Yüzü uyarla” ya da “Yüzü olduğu gibi koy” düğmesine bas.');
+	if (!face) throw new Error('Önce yüzü gelecek fotoğrafı seç: “+ Yüz fotoğrafı” ile ekle.');
 	const body = new FormData();
 	body.append('image', await new Promise((res) => current.toBlob(res, 'image/png')), 'image.png');
 	body.append('face', await new Promise((res) => face.toBlob(res, 'image/png')), 'face.png');

@@ -163,3 +163,39 @@ def test_the_face_takes_the_photo_s_light_and_shadow_but_keeps_its_detail():
     lit = faceswap._relight(face, photo, mask, 100).astype(int)
     assert lit[20, 10].sum() < lit[20, 90].sum() - 60  # the shadow came along
     assert lit[50, 30].sum() < lit[20, 30].sum() - 60 and lit[50, 70].sum() < lit[20, 70].sum() - 60  # the line stayed
+
+
+def test_a_head_comes_with_its_hair_and_what_is_left_of_the_old_one_is_redrawn(monkeypatch):
+    import cv2
+    import faces
+
+    # The source: a head (hair, a face with a mouth) and a hand held beside it.
+    src = np.full((400, 400, 3), 40, dtype=np.uint8)
+    src_person = np.zeros((400, 400), dtype=np.uint8)
+    cv2.ellipse(src_person, (156, 150), (55, 80), 0, 0, 360, 255, -1)
+    cv2.ellipse(src, (156, 150), (55, 80), 0, 0, 360, (50, 35, 25), -1)  # hair
+    cv2.ellipse(src, (156, 165), (45, 55), 0, 0, 360, (225, 170, 140), -1)  # face
+    src[188:193, 135:177] = (90, 30, 30)  # mouth
+    src_person[130:190, 245:285] = 255  # a hand
+    src[130:190, 245:285] = (225, 170, 140)
+    # The target: a bigger old head on a body, in a green room.
+    photo = np.full((400, 600, 3), (30, 90, 40), dtype=np.uint8)
+    person = np.zeros((400, 600), dtype=np.uint8)
+    cv2.ellipse(person, (306, 150), (75, 105), 0, 0, 360, 255, -1)
+    person[215:, 220:390] = 255
+    photo[person > 0] = (200, 150, 120)
+    source, target = Image.fromarray(src), Image.fromarray(photo)
+    found = {source.size: [face_at(100, 100, 112)], target.size: [face_at(250, 100, 112)]}
+    masks = {source.size: src_person, target.size: person}
+    monkeypatch.setattr(faces, "find", lambda img: found[img.size])
+    monkeypatch.setattr(faces, "person_mask", lambda img, grow=0: Image.fromarray(masks[img.size]))
+    out, new, cleared = faceswap.head(target, source)
+    out = np.asarray(out).astype(int)
+    assert out[190, 306].sum() < out[175, 306].sum() - 60  # the new face's mouth
+    assert new.getpixel((306, 160)) > 200 and new.getpixel((306, 300)) == 0  # the head, not the body
+    assert (out[150:190, 395:435] == (30, 90, 40)).all()  # no hand
+    # The old head is cleared before the new one goes on: its hair beside the new head and
+    # a beard under the chin are gone (filled from the room around).
+    assert cleared.getpixel((238, 150)) == 255 and cleared.getpixel((306, 232)) == 255
+    assert out[150, 238][1] > out[150, 238][0] + 20  # green, not the old skin
+    assert (out[350:, :150] == (30, 90, 40)).all() and cleared.getpixel((50, 350)) == 0  # the room

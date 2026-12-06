@@ -391,7 +391,9 @@ def _relight(face: Any, photo: Any, mask: Any, reach: float) -> Any:
         return cv2.GaussianBlur(channel * (mask > 127), (0, 0), sigma) / np.maximum(weight, 1e-3)
 
     change = np.clip(broad(b[..., 0]) - broad(a[..., 0]), -40, 40)
-    a[..., 0] = np.clip(a[..., 0] + change * (mask > 127), 0, 255)
+    # Faded out at the mask's edge, so no line shows where the light change stops.
+    fade = cv2.GaussianBlur(cv2.erode((mask > 127).astype(np.float32), np.ones((3, 3), np.uint8), iterations=max(1, round(sigma / 2))), (0, 0), sigma / 2)
+    a[..., 0] = np.clip(a[..., 0] + change * fade, 0, 255)
     return cv2.cvtColor(a.astype(np.uint8), cv2.COLOR_LAB2RGB)
 
 
@@ -440,3 +442,135 @@ def paste(target: Image.Image, source: Image.Image, everyone: bool = False) -> t
         out = cv2.seamlessClone(placed, out, mask, (int((x0 + x1 + 1) // 2), int((y0 + y1 + 1) // 2)), cv2.NORMAL_CLONE)
         changed = np.maximum(changed, mask)
     return Image.fromarray(out), Image.fromarray(changed)
+
+
+# A head in its own frame: the upright 128 px face in the middle of a canvas three times as
+# big, so the hair above and beside it fits.
+HEAD = 3 * SIZE
+
+
+def _head_matrix(kps: Any) -> Any:
+    """3x3: the photo -> the head frame (see HEAD)."""
+    import numpy as np
+
+    m = np.vstack([_matrix(kps, SIZE), [0, 0, 1]])
+    return np.array([[1, 0, SIZE], [0, 1, SIZE], [0, 0, 1]], dtype=np.float64) @ m
+
+
+def _head_area(person: Any, _unused: Any = None) -> Any:
+    """The head in the head frame: the person (their mask, warped into it) round the face,
+    down to the chin, without a hand or a phone held beside it."""
+    import cv2
+    import numpy as np
+
+    area = person.copy()
+    # The head's room: an oval round the face, from the chin to well above the brows.
+    room = np.zeros_like(area)
+    cv2.ellipse(room, (SIZE + 64, SIZE + 40), (78, 100), 0, 0, 360, 255, -1)
+    room[SIZE + 60:] = 0  # below the eyes only the face itself: no shoulder, no collar
+    cv2.ellipse(room, (SIZE + 64, SIZE + 66), (50, 62), 0, 0, 360, 255, -1)
+    area &= room
+    area[SIZE + 124:] = 0  # below the chin is the neck: kept from the photo
+    # What is joined to the face, after cutting thin links (a hand touching the hair).
+    cut = cv2.erode(area, cv2.getStructuringElement(cv2.MORPH_ELLIPSE, (9, 9)))
+    count, labels = cv2.connectedComponents(cut)
+    middle = labels[SIZE + 64, SIZE + 64]
+    if count < 2 or middle == 0:
+        return area
+    keep = cv2.dilate((labels == middle).astype(np.uint8) * 255, cv2.getStructuringElement(cv2.MORPH_ELLIPSE, (9, 9)))
+    return area & keep
+
+
+def clear_plain(image: Any, mask: Any) -> Any:
+    """image with the area in mask filled from what is around it (OpenCV's inpainting, no
+    model): a blank where the old head was."""
+    import cv2
+
+    return cv2.inpaint(image, mask, 5, cv2.INPAINT_TELEA)
+
+
+def _fill_up(image: Any, mask: Any) -> Any:
+    """image with each column of mask filled from the first pixel under it: what is under a
+    chin (a beard) becomes the collar or shirt below it, not the wall beside it."""
+    import numpy as np
+
+    out = image.copy()
+    h = mask.shape[0]
+    for x in np.flatnonzero(mask.any(axis=0)):
+        rows = np.flatnonzero(mask[:, x])
+        out[rows, x] = image[min(h - 1, rows[-1] + 1), x]
+    return out
+
+
+def head(target: Image.Image, source: Image.Image, everyone: bool = False,
+         clear: Callable[[Any, Any], Any] | None = None) -> tuple[Image.Image, Image.Image, Image.Image]:
+    """`target` with the head of the person in `source` (hair and face, its own pixels) on its
+    biggest head, or every head with `everyone`. First the old head is taken away: the head,
+    down to under the chin (a beard), is cleared by `clear(image, mask)` (default
+    clear_plain), so nothing of it shows round the new one. Then the new head is put on,
+    turned, scaled and moved to sit where the old one was (mirrored when it looks the other
+    way), with the old face's colour, light and sharpness. Returns the picture, where the new
+    head is and what was cleared (white)."""
+    import cv2
+    import numpy as np
+
+    import faces
+
+    src_face, targets = _faces(target, source)
+    kps = src_face.get("kps")
+    if kps is None:
+        raise SwapError("yüzün duruşu okunamadı; yüzün daha net göründüğü bir fotoğraf dene")
+    src = np.asarray(source.convert("RGB"))
+    src_person = np.asarray(faces.person_mask(source.convert("RGB")))
+    photo = np.asarray(target.convert("RGB")).copy()
+    h, w = photo.shape[:2]
+    person = np.asarray(faces.person_mask(target.convert("RGB")))
+    shift = np.array([[1, 0, SIZE], [0, 1, SIZE], [0, 0, 1]], np.float64)
+    heads = []
+    old_all = np.zeros((h, w), dtype=np.uint8)
+    under_all = np.zeros((h, w), dtype=np.uint8)
+    for face in targets if everyone else targets[:1]:
+        if face.get("kps") is None:
+            continue
+        if turn(kps) * turn(face["kps"]) < -0.01:  # looks the other way: mirrored
+            image, mask_src, points = np.ascontiguousarray(src[:, ::-1]), np.ascontiguousarray(src_person[:, ::-1]), _mirror(kps, src.shape[1])
+        else:
+            image, mask_src, points = src, src_person, kps
+        to_frame = _head_matrix(points)
+        frame = (HEAD, HEAD)
+        from_frame = np.linalg.inv(_head_matrix(face["kps"]))
+        whole = from_frame @ to_frame  # source -> target
+        placed = cv2.warpAffine(image, whole[:2], (w, h), flags=cv2.INTER_LANCZOS4, borderMode=cv2.BORDER_REFLECT)
+        new = cv2.warpAffine(_head_area(cv2.warpAffine(mask_src, to_frame[:2], frame, flags=cv2.INTER_NEAREST)),
+                             from_frame[:2], (w, h), flags=cv2.INTER_LINEAR)
+        new = cv2.erode((new > 127).astype(np.uint8) * 255, np.ones((3, 3), np.uint8))  # no halo of the old background
+        old = cv2.warpAffine(_head_area(cv2.warpAffine(person, np.linalg.inv(from_frame)[:2], frame, flags=cv2.INTER_NEAREST)),
+                             from_frame[:2], (w, h), flags=cv2.INTER_NEAREST)
+        chin = np.zeros(frame, np.uint8)
+        cv2.ellipse(chin, (SIZE + 64, SIZE + 128), (46, 26), 0, 0, 360, 255, -1)
+        under = cv2.warpAffine(chin, from_frame[:2], (w, h), flags=cv2.INTER_NEAREST) & person
+        old_all |= old
+        under_all |= under
+        # Colour, light and sharpness from the face that was there (before it is cleared).
+        to_photo = (from_frame @ shift)[:2]
+        inner = cv2.warpAffine(_shape(SIZE, 0.8), to_photo, (w, h), borderValue=0)
+        placed = _match_colour(placed, photo, inner, inner, 0.7)
+        face_mask = new & cv2.warpAffine(_shape(SIZE), to_photo, (w, h), borderValue=0)
+        placed = _relight(placed, photo, face_mask, float(np.sqrt(max(1, np.count_nonzero(face_mask)))))
+        placed = _match_sharpness(placed, photo, new)
+        heads.append((placed, new))
+    if not heads:
+        raise SwapError("düzenlenen fotoğraftaki yüzün duruşu okunamadı")
+    grow = cv2.getStructuringElement(cv2.MORPH_ELLIPSE, (7, 7))
+    under_all = cv2.dilate(under_all, grow) & ~cv2.dilate(old_all, grow)
+    cleared = cv2.dilate(old_all, grow)
+    # Under the chin: the clothes below carried up; the head: the room around it drawn in.
+    out = np.asarray((clear or clear_plain)(_fill_up(photo, under_all), cleared)).astype(np.float32)
+    cleared |= under_all
+    new_all = np.zeros((h, w), dtype=np.float32)
+    for placed, new in heads:
+        alpha = cv2.GaussianBlur(new.astype(np.float32) / 255.0, (0, 0), max(1.0, np.sqrt(np.count_nonzero(new)) / 120))
+        out = out * (1 - alpha[..., None]) + placed.astype(np.float32) * alpha[..., None]
+        new_all = np.maximum(new_all, alpha)
+    picture = Image.fromarray(np.clip(out, 0, 255).round().astype(np.uint8))
+    return picture, Image.fromarray((new_all * 255).astype(np.uint8)), Image.fromarray(cleared)

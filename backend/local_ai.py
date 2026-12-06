@@ -845,14 +845,22 @@ def sharpen(image: Image.Image) -> bytes:
 # draws 128 px; a face from another photo has other light). Low enough to keep who it is.
 SWAP_BLEND = 0.3
 SWAP_PROMPT = "photo of a face, natural skin texture, realistic skin pores, natural lighting, detailed eyes, sharp focus"
-SWAP_MODES = ("swap", "paste")
+SWAP_MODES = ("swap", "paste", "head")
+# What is drawn where the old head was (cleared before the new one is put on), and over the
+# whole new head to join it to the photo.
+CLEAR_PROMPT = "photo, empty background, neck, shirt collar, natural lighting"
+HEAD_PROMPT = "photo of a person, natural hair, natural skin texture, natural lighting, sharp focus"
+HEAD_BLEND = 0.35
 
 
 def swap(image: Image.Image, face: Image.Image, everyone: bool = False, mode: str = "swap") -> bytes:
     """`image` with the face of the person in `face`. mode "swap": their identity drawn into
     this face (its pose, expression and light stay; see faceswap.swap). "paste": their face
     itself, bent, lit and coloured to sit on this head, no pixel drawn by a model
-    (faceswap.paste). "swap" is then drawn over lightly (SWAP_BLEND), unless LOCAL_SWAP_BLEND=0."""
+    (faceswap.paste). "head": their head, hair and face (faceswap.head): the old head is
+    cleared first (drawn again as background, neck and collar), the new head put on and
+    drawn over lightly. "swap" is drawn over lightly
+    (SWAP_BLEND). LOCAL_SWAP_BLEND=0 draws nothing over."""
     import faceswap
     import upscale
 
@@ -865,8 +873,11 @@ def swap(image: Image.Image, face: Image.Image, everyone: bool = False, mode: st
             faceswap.download(lambda what: on_stage("load", what) if on_stage is not None else None)
         _note(f"{'pasting' if mode == 'paste' else 'swapping'} a face into {rgb.size}{', everyone' if everyone else ''}")
         try:
+            blend = os.environ.get("LOCAL_SWAP_BLEND", "1") != "0"
             if mode == "paste":
                 out, area = faceswap.paste(rgb, face, everyone)
+            elif mode == "head":
+                out, area, _ = faceswap.head(rgb, face, everyone, _clear_head if blend else None)
             else:
                 enlarge = (lambda im: upscale.enlarge4(im, device())) if upscale.available() else None
                 out, area = faceswap.swap(rgb, face, enlarge, everyone)
@@ -874,12 +885,25 @@ def swap(image: Image.Image, face: Image.Image, everyone: bool = False, mode: st
             raise Blocked(str(e)) from e
         faceswap.unload()  # the graphics card's memory goes to the inpainting model
         # "paste" draws nothing: the face is the photo's own pixels, fitted (see faceswap.paste).
-        if mode != "paste" and os.environ.get("LOCAL_SWAP_BLEND", "1") != "0":
-            out = _blend_face(out, area)
+        if mode != "paste" and blend:
+            out = _blend_face(out, area, HEAD_PROMPT, HEAD_BLEND) if mode == "head" else _blend_face(out, area)
     return _png(match_grain(out, rgb, area.point(lambda v: 255 if v > 127 else 0)))
 
 
-def _blend_face(picture: Image.Image, area: Image.Image) -> Image.Image:
+def _clear_head(image: Any, mask: Any) -> Any:
+    """The old head taken away before a new one is put on: filled from around it first (no
+    model), then drawn again by the inpainting model as background, neck and collar."""
+    import numpy as np
+
+    import faceswap
+
+    plain = Image.fromarray(faceswap.clear_plain(image, mask))
+    _note("clearing the old head")
+    return np.asarray(_blend_face(plain, Image.fromarray(mask), CLEAR_PROMPT, 1.0, ""))
+
+
+def _blend_face(picture: Image.Image, area: Image.Image, prompt: str = SWAP_PROMPT, strength: float = SWAP_BLEND,
+                lines: str = "person") -> Image.Image:
     """The last touch over the new face(s) (see SWAP_BLEND); a little wider than the face, so
     the seam is drawn over too. Each face is worked on close up, so it gets the detail of the
     photo around it."""
@@ -892,7 +916,7 @@ def _blend_face(picture: Image.Image, area: Image.Image) -> Image.Image:
     wide = area.point(lambda v: 255 if v > 30 else 0).filter(ImageFilter.MaxFilter(max(3, (size // 16) | 1)))
     mask = Image.new("RGBA", picture.size, (0, 0, 0, 255))
     mask.putalpha(wide.point(lambda v: 0 if v else 255))  # transparent = drawn over
-    out, _ = _checked(lambda: _fill(SWAP_PROMPT, picture, mask, SWAP_BLEND, "person", side=max(256, round(size * 2.2))),
+    out, _ = _checked(lambda: _fill(prompt, picture, mask, strength, lines, side=max(256, round(size * 2.2))),
                       drawn=lambda r: r[1])
     return out
 

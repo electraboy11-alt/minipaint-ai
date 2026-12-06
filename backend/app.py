@@ -11,7 +11,7 @@ Endpoints
 - POST /api/edit      form: image (PNG), mask (PNG)?, prompt, size?, strength?, lines? person|photo, keep_print? (local)
                       -> {"image": base64 PNG}
 - POST /api/sharpen   form: image (PNG) -> {"image": base64 PNG}, sharper (local only)
-- POST /api/swap      form: image (PNG), face (PNG), everyone?, mode? swap|paste -> {"image": base64 PNG},
+- POST /api/swap      form: image (PNG), face (PNG), everyone?, mode? swap|paste|head -> {"image": base64 PNG},
                       the face put on (local only)
 - GET  /api/update    installed and newest version; POST /api/update installs it and restarts;
                       POST /api/update/token saves the GitHub token for that (backend/.env)
@@ -266,9 +266,9 @@ async def swap(image: UploadFile = File(...), face: UploadFile = File(...), ever
                mode: str = Form("swap")) -> dict[str, str]:
     """image with the face of the person in `face` put on its biggest face (on every face with
     `everyone`), on this computer (see local_ai.swap). mode "swap": their identity drawn into
-    this face; "paste": their face itself. Local mode only."""
+    this face; "paste": their face itself; "head": their head, hair and face. Local mode only."""
     if mode not in local_ai.SWAP_MODES:
-        raise HTTPException(422, "mode must be swap or paste")
+        raise HTTPException(422, "mode must be swap, paste or head")
     _, _, img = await read_png(image, "image")
     _, _, face_img = await read_png(face, "face")
     if provider() != "local":
