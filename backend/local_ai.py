@@ -57,6 +57,7 @@ _pipes: dict[str, Any] = {}
 
 _device: str | None = None
 _inpaint_missing = False
+_lines_missing = False  # the line-keeping ControlNet could not be had this run
 # Set by the worker to report progress: on_step(step, steps) and on_stage("load", model).
 on_step: Any = None
 on_stage: Any = None
@@ -180,6 +181,18 @@ NEGATIVE = (
     "cartoon, painting, 3d render, nsfw, nude, shirtless, bare chest, naked torso, tattoo, tattoos, "
     "body paint, text, letters, logo"
 )
+
+
+# Keeps the lines of the person while they are repainted (the pose, the hands, a t-shirt's
+# print): ControlNet 1.1 Canny by lllyasviel, about 0.7 GB in fp16. Licence: CreativeML OpenRAIL-M.
+# The lines come from the photo itself (OpenCV's Canny), so no other model is needed.
+CONTROLNET_MODEL = "lllyasviel/control_v11p_sd15_canny"
+LINES_SCALE = 0.6  # how strictly the lines are followed
+LINES_END = 0.7  # followed for the first 70% of the steps; the rest is left to the model
+
+
+def controlnet_model() -> str:
+    return os.environ.get("LOCAL_CONTROLNET_MODEL", "").strip() or CONTROLNET_MODEL
 
 
 def inpaint_models() -> tuple[str, ...]:
@@ -314,22 +327,7 @@ def _load(kind: str, model: str, loader: Any, download: bool = True) -> Any:
     dtype = torch.float32 if fp32 else torch.float16
     if dev == "cuda" and needs_cudnn_benchmark(gpu()[0]):
         torch.backends.cudnn.benchmark = True
-    pipe = None
-    errors: list[str] = []
-    # The cache first, so no internet is needed once the model is here. The fp16 files are
-    # half the download and also serve fp32 (they are widened on loading), but not every
-    # model has them.
-    for local_only in (True, False) if download else (True,):
-        for variant in (("fp16", None) if dev in ("cuda", "mps") else (None,)):
-            try:
-                pipe = loader.from_pretrained(model, dtype=dtype, variant=variant, local_files_only=local_only)
-                break
-            except Exception as e:  # not cached, or no such variant
-                errors.append(f"{type(e).__name__}: {e}")
-        if pipe is not None:
-            break
-    if pipe is None:
-        raise RuntimeError(f"model {model} could not be loaded: {errors[-1] if errors else 'unknown error'}")
+    pipe = _from_pretrained(loader, model, dtype, dev, download)
     if kind == "inpaint":
         # DPM++ 2M Karras: as good in 20 steps as the default sampler in 30 or more.
         from diffusers import DPMSolverMultistepScheduler
@@ -341,6 +339,91 @@ def _load(kind: str, model: str, loader: Any, download: bool = True) -> Any:
     name, mem = gpu()
     _note(f"loaded {model} on {dev} {name} ({mem:.1f} GB) in {'fp32' if fp32 else 'fp16'}, RAM {total_ram_gb():.1f} GB")
     return pipe
+
+
+def _from_pretrained(loader: Any, model: str, dtype: Any, dev: str, download: bool) -> Any:
+    errors: list[str] = []
+    # The cache first, so no internet is needed once the model is here. The fp16 files are
+    # half the download and also serve fp32 (they are widened on loading), but not every
+    # model has them.
+    for local_only in (True, False) if download else (True,):
+        for variant in (("fp16", None) if dev in ("cuda", "mps") else (None,)):
+            try:
+                return loader.from_pretrained(model, dtype=dtype, variant=variant, local_files_only=local_only)
+            except Exception as e:  # not cached, or no such variant
+                errors.append(f"{type(e).__name__}: {e}")
+    raise RuntimeError(f"model {model} could not be loaded: {errors[-1] if errors else 'unknown error'}")
+
+
+def _with_lines(pipe: Any) -> Any | None:
+    """The fill-in pipeline with the line-keeping ControlNet added (sharing the loaded
+    model), or None when the ControlNet can't be had (then the fill runs without it)."""
+    global _lines_missing
+    key = f"lines:{controlnet_model()}"
+    if key in _pipes:
+        return _pipes[key]
+    if _lines_missing:
+        return None
+    import torch
+    from diffusers import ControlNetModel, StableDiffusionControlNetInpaintPipeline
+
+    dev, fp32 = device(), full_precision()
+    dtype = torch.float32 if fp32 else torch.float16
+    if on_stage is not None:
+        on_stage("load", controlnet_model())
+    try:
+        net = _from_pretrained(ControlNetModel, controlnet_model(), dtype, dev, download=True)
+    except Exception as e:  # no internet the first time: fill without it, try again next start
+        _lines_missing = True
+        _note(f"line-keeping model not available, filling without it: {e}")
+        return None
+    lines = StableDiffusionControlNetInpaintPipeline.from_pipe(pipe, controlnet=net)
+    unet_device = getattr(getattr(pipe, "unet", None), "device", None)
+    if getattr(unet_device, "type", "cpu") == dev:
+        net.to(dev)  # the model sits on the card whole: the ControlNet joins it
+    else:
+        # The model is streamed through the card: stream both as one pipeline instead.
+        for k in [k for k, v in _pipes.items() if v is pipe]:
+            del _pipes[k]
+        remove = getattr(pipe, "remove_all_hooks", None)
+        if callable(remove):
+            remove()
+        _place(lines, dev, fp32)
+    lines.set_progress_bar_config(disable=True)
+    _pipes[key] = lines
+    _note(f"loaded {controlnet_model()} for keeping the lines")
+    return lines
+
+
+def lines_image(crop: Image.Image, person: Image.Image | None, w: int, h: int) -> Image.Image | None:
+    """The lines (edges) of the person in `crop`, at w x h, for the ControlNet: inside the
+    person only, and not near their outline, so arms and shoulders may grow and the room may
+    change. None when there is no person to follow."""
+    import cv2
+    import numpy as np
+
+    if person is None:
+        return None
+    inside = np.asarray(person.resize((w, h), Image.NEAREST)) > 0
+    r = max(4, round(max(w, h) * 0.04))
+    inside = cv2.erode(inside.astype(np.uint8), cv2.getStructuringElement(cv2.MORPH_ELLIPSE, (2 * r + 1, 2 * r + 1))) > 0
+    if inside.sum() < w * h * 0.02:
+        return None
+    gray = np.asarray(crop.convert("L").resize((w, h), Image.LANCZOS))
+    edges = cv2.Canny(cv2.GaussianBlur(gray, (3, 3), 0), 80, 160)
+    edges[~inside] = 0
+    return Image.fromarray(edges).convert("RGB")
+
+
+def _person(rgb: Image.Image) -> Image.Image | None:
+    try:
+        import faces
+
+        if faces.available():
+            return faces.person_mask(rgb)
+    except Exception as e:
+        _note(f"person not found for the lines: {e}")
+    return None
 
 
 def _model_gb(pipe: Any) -> float:
@@ -509,9 +592,10 @@ def generate(prompt: str, api_size: str) -> bytes:
         return _png(_checked(make))
 
 
-def edit(prompt: str, image: Image.Image, mask: Image.Image | None, strength: float | None = None) -> bytes:
+def edit(prompt: str, image: Image.Image, mask: Image.Image | None, strength: float | None = None, lines: bool = False) -> bytes:
     """The edited picture, at the size it came in. strength (masked edits): how far the
-    painted area may move from the photo; 1 ignores what was there, lower keeps the pose."""
+    painted area may move from the photo; 1 ignores what was there, lower keeps the pose.
+    lines (masked edits): follow the lines of the person (pose, hands, prints) with the ControlNet."""
     original_size = image.size
     rgb = image.convert("RGB")
     # The processor is many times slower than a graphics card: work on a smaller picture there.
@@ -520,7 +604,7 @@ def edit(prompt: str, image: Image.Image, mask: Image.Image | None, strength: fl
 
     if mask is not None:
         with _lock:
-            out, _ = _checked(lambda: _fill(prompt, rgb, mask, strength), drawn=lambda r: r[1])
+            out, _ = _checked(lambda: _fill(prompt, rgb, mask, strength, lines), drawn=lambda r: r[1])
         return _png(out)
 
     def make() -> Image.Image:
@@ -571,7 +655,8 @@ def crop_box(area: Image.Image, side: int = 512) -> tuple[int, int, int, int] | 
     return x0, y0, x1, y1
 
 
-def _fill(prompt: str, rgb: Image.Image, mask: Image.Image, strength: float | None = None) -> tuple[Image.Image, Image.Image]:
+def _fill(prompt: str, rgb: Image.Image, mask: Image.Image, strength: float | None = None,
+          lines: bool = False) -> tuple[Image.Image, Image.Image]:
     """Fills the painted area. Returns the whole picture (unchanged outside the area) and
     what the model drew."""
     from PIL import ImageFilter
@@ -589,11 +674,22 @@ def _fill(prompt: str, rgb: Image.Image, mask: Image.Image, strength: float | No
         w, h = _round8(crop.size[0] * scale), _round8(crop.size[1] * scale)
     pipe, dedicated = _inpaint()
     turbo = not dedicated and _is_turbo(gen_model())
-    _note(f"filling {box} at {w}x{h} with {'the inpainting model' if dedicated else gen_model()}")
+    control = None
+    if lines and dedicated:
+        person = _person(rgb)
+        control = lines_image(crop, person.crop(box) if person is not None else None, w, h)
+        with_lines = _with_lines(pipe) if control is not None else None
+        if with_lines is None:
+            control = None
+        else:
+            pipe = with_lines
+    _note(f"filling {box} at {w}x{h} with {'the inpainting model' if dedicated else gen_model()}"
+          f"{', keeping the lines' if control is not None else ''}")
     # The safety checker often mistakes bare arms and big muscles for nudity. A flagged result
     # is drawn again (another seed), the later tries saying plainly that the person is dressed.
     for attempt in range(BLOCKED_RETRIES + 1):
-        result = _fill_once(pipe, prompt if attempt == 0 else prompt + DRESSED, turbo, dedicated, crop, crop_area, w, h, strength)
+        result = _fill_once(pipe, prompt if attempt == 0 else prompt + DRESSED, turbo, dedicated, crop, crop_area, w, h, strength,
+                            control)
         if not _hidden(result):
             break
         _note(f"the safety checker hid try {attempt + 1}")
@@ -608,12 +704,14 @@ def _fill(prompt: str, rgb: Image.Image, mask: Image.Image, strength: float | No
 
 
 def _fill_once(pipe: Any, prompt: str, turbo: bool, dedicated: bool, crop: Image.Image, crop_area: Image.Image,
-               w: int, h: int, strength: float | None) -> Any:
+               w: int, h: int, strength: float | None, control: Image.Image | None = None) -> Any:
     from PIL import ImageFilter
 
     kwargs: dict[str, Any] = {}
     if not turbo:
         kwargs["negative_prompt"] = NEGATIVE
+    if control is not None:
+        kwargs.update(control_image=control, controlnet_conditioning_scale=LINES_SCALE, control_guidance_end=LINES_END)
     return pipe(
         prompt=prompt,
         image=crop.resize((w, h), Image.LANCZOS),
@@ -656,11 +754,14 @@ def warm_up() -> list[str]:
 
         for model in inpaint_models():  # the best one that can be had
             try:
-                _load("inpaint", model, AutoPipelineForInpainting)
+                pipe = _load("inpaint", model, AutoPipelineForInpainting)
                 names.append(model)
-                break
             except Exception as e:
                 _note(f"inpainting model {model} not available: {e}")
+                continue
+            if _with_lines(pipe) is not None:
+                names.append(controlnet_model())
+            break
         unload()
     try:
         _load_translator()

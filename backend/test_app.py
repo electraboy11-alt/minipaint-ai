@@ -121,7 +121,7 @@ class FakeLocal:
         self.calls.append(("generate", prompt, size))
         return png(4, 2)
 
-    def edit(self, prompt, image, mask, strength=None):
+    def edit(self, prompt, image, mask, strength=None, lines=False):
         self.calls.append(("edit", prompt, image.size, mask is not None))
         return png(*image.size)
 

@@ -5,7 +5,8 @@ only; the app reports it and starts a new one. One request per line on stdin, on
 per line on stdout, both JSON:
 
     {"op": "generate", "prompt": "...", "size": "1024x1024"}
-    {"op": "edit", "prompt": "...", "image": "<base64 PNG>", "mask": "<base64 PNG>" | null}
+    {"op": "edit", "prompt": "...", "image": "<base64 PNG>", "mask": "<base64 PNG>" | null,
+     "strength": 0.8 | null, "lines": true | false}
     -> {"stage": "load", "what": "<model>"} and {"progress": 3, "steps": 20} lines, then
        {"ok": true, "image": "<base64 PNG>", "prompt": "<the English prompt used>"}
      | {"ok": false, "error": "..."}
@@ -56,7 +57,7 @@ def main() -> int:
             if req.get("op") == "generate":
                 png = local_ai.generate(prompt, req.get("size", "auto"))
             elif req.get("op") == "edit":
-                png = local_ai.edit(prompt, picture(req["image"]), picture(req.get("mask")), req.get("strength"))
+                png = local_ai.edit(prompt, picture(req["image"]), picture(req.get("mask")), req.get("strength"), bool(req.get("lines")))
             else:
                 raise ValueError(f"unknown op {req.get('op')!r}")
             answer = {"ok": True, "image": base64.b64encode(png).decode("ascii"), "prompt": prompt}

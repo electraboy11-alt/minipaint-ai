@@ -6,7 +6,7 @@
 
 It installs PyTorch (the build for an NVIDIA graphics card when there is one), diffusers and
 the other packages in requirements-local.txt into this Python, downloads the models once
-(about 12-14 GB with the inpainting model and the Turkish-to-English translator, into the Hugging Face cache in
+(about 13-15 GB with the inpainting model, the line-keeping ControlNet and the Turkish-to-English translator, into the Hugging Face cache in
 the home folder) and writes AI_PROVIDER=local
 into backend/.env. Run it with the app's Python: the Yerel-Yapay-Zeka-Kur launchers do.
 """

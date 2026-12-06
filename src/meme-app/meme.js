@@ -238,7 +238,8 @@ async function callBackend(path, options) {
 }
 
 /** text goes to the model; with a photo, mask (painted pixels = change) and strength may be given. */
-async function aiRequest(text, mask = paintMask, strength = null) {
+/** lines: keep the person's lines (pose, hands, a t-shirt's print) while the area is repainted. */
+async function aiRequest(text, mask = paintMask, strength = null, lines = false) {
 	if (current) {
 		const blob = await new Promise((res) => current.toBlob(res, 'image/png'));
 		const body = new FormData();
@@ -247,6 +248,7 @@ async function aiRequest(text, mask = paintMask, strength = null) {
 		body.append('image', blob, 'image.png');
 		if (mask) body.append('mask', await new Promise((res) => maskForBackend(mask).toBlob(res, 'image/png')), 'mask.png');
 		if (strength !== null) body.append('strength', String(strength));
+		if (lines) body.append('keep_lines', 'true');
 		return callBackend('/api/edit', { method: 'POST', body });
 	}
 	return callBackend('/api/generate', {
@@ -784,7 +786,7 @@ async function toolRequest(tool) {
 		area = tool.area === 'hair' ? hairArea(found.person, found.faces[0]) : bodyArea(found.person, found.faces[0]);
 	}
 	if (!hasPaint(area)) throw new Error('Değişecek yeri bulamadım. “Değişecek yeri boya” ile o yeri boyayıp aynı isteği yeniden yaz.');
-	return aiRequest(tool.prompt, area, tool.strength);
+	return aiRequest(tool.prompt, area, tool.strength, tool.area === 'body' || tool.area === 'muscles');
 }
 
 /** Paint below the chin, as wide as arms reach (the body), or just the face. */
@@ -825,7 +827,7 @@ async function lookRequest(look, text) {
 		}
 		const area = bodyArea(found.person, found.faces[0]);
 		if (!hasPaint(area)) throw new Error('Fotoğrafta vücut bulamadım. “Değişecek yeri boya” ile kolları ve gövdeyi boyayıp yeniden “' + look.name + '” yaz.');
-		return aiRequest(described, area, look.strength);
+		return aiRequest(described, area, look.strength, true);
 	}
 	const faces = await findFaces(current);
 	if (!faces.length) {
@@ -892,7 +894,7 @@ async function modeRequest(mode, text) {
 	if (!faces.length) {
 		throw new Error('Fotoğrafta yüz bulamadım. “Değişecek yeri boya” ile yüz dışındaki yerleri boyayıp yeniden “' + mode.name + '” yaz.');
 	}
-	return aiRequest(described, everythingButFaces(current.width, current.height, faces), CHARACTER_STRENGTH);
+	return aiRequest(described, everythingButFaces(current.width, current.height, faces), CHARACTER_STRENGTH, true);
 }
 
 function updateModes() {

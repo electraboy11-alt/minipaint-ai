@@ -122,10 +122,11 @@ class FillPipe:
         self.hidden = hidden
         self.prompts = []
 
-    def __call__(self, image, width, height, prompt, **_):
+    def __call__(self, image, width, height, prompt, **kw):
         from types import SimpleNamespace
 
         self.prompts.append(prompt)
+        self.control = kw.get("control_image")
         flagged = len(self.prompts) <= self.hidden
         return SimpleNamespace(images=[Image.new("RGB", (width, height), (255, 255, 255))], nsfw_content_detected=[flagged])
 
@@ -261,3 +262,39 @@ def test_muscles_keep_the_middle_of_the_shirt_and_what_is_below_the_person(monke
     assert area.getpixel((300, 200)) == 255 and area.getpixel((310, 200)) == 255  # the outline, and room to grow
     assert area.getpixel((200, 190)) == 0  # the print
     assert area.getpixel((200, 310)) == 0  # below the person
+
+
+def person_photo():
+    """A dark shirt with a white print in a white room; the person is the shirt."""
+    photo = Image.new("RGB", (400, 400), (240, 240, 240))
+    photo.paste((20, 20, 20), (100, 100, 300, 400))
+    photo.paste((250, 250, 250), (170, 200, 230, 215))
+    person = Image.new("L", photo.size, 0)
+    person.paste(255, (100, 100, 300, 400))
+    return photo, person
+
+
+def test_the_lines_kept_are_inside_the_person_and_not_on_the_outline():
+    pytest.importorskip("cv2")
+    photo, person = person_photo()
+    lines = local_ai.lines_image(photo, person, 400, 400).convert("L")
+    assert lines.crop((165, 195, 235, 220)).getextrema()[1] == 255  # the print's edges
+    assert lines.crop((90, 90, 115, 400)).getextrema()[1] == 0  # the outline is free to move
+    assert lines.crop((0, 0, 90, 400)).getextrema()[1] == 0  # the room is free to change
+    assert local_ai.lines_image(photo, None, 400, 400) is None
+
+
+def test_a_body_fill_follows_the_lines_and_works_without_them(card, monkeypatch):
+    pytest.importorskip("cv2")
+    card("NVIDIA GeForce GTX 1650", 4.0)
+    photo, person = person_photo()
+    plain, with_lines = FillPipe(), FillPipe()
+    monkeypatch.setattr(local_ai, "_inpaint", lambda: (plain, True))
+    monkeypatch.setattr(local_ai, "_person", lambda rgb: person)
+    monkeypatch.setattr(local_ai, "_with_lines", lambda pipe: with_lines)
+    mask = masked((400, 400), (100, 100, 300, 400))
+    local_ai.edit("muscular", photo, mask, 0.8, lines=True)
+    assert with_lines.prompts and not plain.prompts and with_lines.control is not None
+    monkeypatch.setattr(local_ai, "_with_lines", lambda pipe: None)  # the ControlNet couldn't be had
+    out = Image.open(__import__("io").BytesIO(local_ai.edit("muscular", photo, mask, 0.8, lines=True)))
+    assert plain.prompts and plain.control is None and out.getpixel((200, 300)) == (255, 255, 255)

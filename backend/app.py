@@ -8,7 +8,8 @@ the browser only sends images, masks and prompts here and gets PNG images back.
 Endpoints
 - GET  /api/health    the provider, whether it is ready (key set / packages installed), model
 - POST /api/generate  JSON {"prompt", "size"?}            -> {"image": base64 PNG}
-- POST /api/edit      form: image (PNG), mask (PNG)?, prompt, size? -> {"image": base64 PNG}
+- POST /api/edit      form: image (PNG), mask (PNG)?, prompt, size?, strength?, keep_lines? (local)
+                      -> {"image": base64 PNG}
 - POST /api/local-setup  start setup_local_ai.py (in its own window on Windows)
 - GET  /api/local-setup  {"running", "returncode"} of that setup
 
@@ -212,6 +213,7 @@ async def edit(
     mask: UploadFile | None = File(None),
     size: str = Form("auto"),
     strength: float | None = Form(None),
+    keep_lines: bool = Form(False),
 ) -> dict[str, str]:
     prompt, size = check_prompt(prompt), check_size(size)
     image_bytes, image_size, image_img = await read_png(image, "image")
@@ -228,7 +230,7 @@ async def edit(
         engine = local_engine()
         if strength is not None and not 0.3 <= strength <= 1.0:
             raise HTTPException(422, "strength must be between 0.3 and 1.0")
-        return await run_in_threadpool(local_call, lambda: engine.edit(prompt, image_img, mask_img, strength))
+        return await run_in_threadpool(local_call, lambda: engine.edit(prompt, image_img, mask_img, strength, keep_lines))
     kwargs["image"] = ("image.png", image_bytes, "image/png")
     client = app.state.client_factory()
     return first_image(call(lambda: client.images.edit(**kwargs)))
