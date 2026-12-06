@@ -577,6 +577,7 @@ class FaceIdPipe(FillPipe):
         self.unet = SimpleNamespace(dtype=torch.float32)
         self.missing, self.loaded, self.identities = missing, False, []
         self.colours = []  # what each drawing with the adapter paints (else white)
+        self.controls = []
 
     def load_ip_adapter(self, *a, **k):
         if self.missing:
@@ -593,6 +594,7 @@ class FaceIdPipe(FillPipe):
         embeds = kw.get("ip_adapter_image_embeds")
         assert (embeds is not None) == self.loaded  # given exactly while the adapter is in
         self.identities.append(None if embeds is None else embeds[0].numpy())
+        self.controls.append(kw.get("control_image"))
         out = super().__call__(image, width, height, prompt, **kw)
         if embeds is not None and self.colours:
             out.images[0] = Image.new("RGB", (width, height), self.colours.pop(0))
@@ -624,9 +626,12 @@ def test_a_swapped_head_is_drawn_again_as_the_person_then_swapped_once_more(card
     monkeypatch.setattr(faceswap, "available", lambda: True)
     monkeypatch.setattr(faceswap, "missing", lambda: [])
     monkeypatch.setattr(faceswap, "swap", swap)
-    monkeypatch.setattr(faceswap, "heads", lambda *a: [(who, head.copy(), area.copy())])
+    points = [(330 + 5 * i, 200 + (i % 7) * 15) for i in range(68)]
+    monkeypatch.setattr(faceswap, "heads", lambda *a: [faceswap.Head(who, head.copy(), area.copy(), points)])
+    monkeypatch.setattr(faceswap, "expression", lambda p: ", mouth open, talking" if p is points else "")
     monkeypatch.setattr(faces, "person_mask", lambda img, grow=0: Image.new("L", img.size, 255))
     monkeypatch.setattr(local_ai, "_with_lines", lambda pipe: None)
+    monkeypatch.setattr(local_ai, "_with_pose", lambda pipe: pipe)
     # Two drawings (the balanced speed); the first is more alike and kept.
     blue, red = (40, 40, 230), (230, 40, 40)
     monkeypatch.setattr(faceswap, "likeness", lambda img, w, a: 0.6 if img.getpixel((400, 160))[2] > 150 else 0.3)
@@ -646,6 +651,9 @@ def test_a_swapped_head_is_drawn_again_as_the_person_then_swapped_once_more(card
         given = pipe.identities[0]
         assert not given[0].any() and np.allclose(given[1].ravel(), who)
         assert pipe.identities[2] is None and not pipe.loaded
+        # Drawn in the old face's pose and expression: its points, and in words.
+        assert pipe.controls[0] is not None and pipe.controls[0].getbbox() is not None
+        assert "mouth open" in pipe.prompts[0] and "mouth open" not in pipe.prompts[2]
         r, g, b = out.getpixel((400, 160))
         assert b > r + 60  # the more alike drawing
         assert passes == [None, 1]

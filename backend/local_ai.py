@@ -58,7 +58,7 @@ _pipes: dict[str, Any] = {}
 
 _device: str | None = None
 _inpaint_missing = False
-_lines_missing = False
+_controls_missing: set[str] = set()
 _face_id_missing = False
 # The inpainting model's safety checker, run by _flagged instead of by the pipeline, which
 # would black the picture out before it can be looked at.
@@ -417,24 +417,35 @@ def _from_pretrained(loader: Any, model: str, dtype: Any, dev: str, download: bo
 def _with_lines(pipe: Any) -> Any | None:
     """The fill-in pipeline with the line-keeping ControlNet added (sharing the loaded
     model), or None when the ControlNet can't be had (then the fill runs without it)."""
-    global _lines_missing
-    key = f"lines:{controlnet_model()}"
+    return _with_control(pipe, controlnet_model())
+
+
+def _with_pose(pipe: Any) -> Any | None:
+    """The fill-in pipeline with the pose ControlNet (POSE_MODEL), or None."""
+    return _with_control(pipe, POSE_MODEL)
+
+
+def _with_control(pipe: Any, model: str) -> Any | None:
+    key = f"lines:{model}"
     if key in _pipes:
         return _pipes[key]
-    if _lines_missing:
+    if model in _controls_missing:
         return None
     import torch
     from diffusers import ControlNetModel, StableDiffusionControlNetInpaintPipeline
 
+    # One ControlNet at a time: two do not fit a 4 GB card beside the model.
+    for other in [k for k in _pipes if k.startswith("lines:")]:
+        del _pipes[other]
     dev, fp32 = device(), full_precision()
     dtype = torch.float32 if fp32 else torch.float16
     if on_stage is not None:
-        on_stage("load", controlnet_model())
+        on_stage("load", model)
     try:
-        net = _from_pretrained(ControlNetModel, controlnet_model(), dtype, dev, download=True)
+        net = _from_pretrained(ControlNetModel, model, dtype, dev, download=True)
     except Exception as e:  # no internet the first time: fill without it, try again next start
-        _lines_missing = True
-        _note(f"line-keeping model not available, filling without it: {e}")
+        _controls_missing.add(model)
+        _note(f"ControlNet {model} not available, filling without it: {e}")
         return None
     lines = StableDiffusionControlNetInpaintPipeline.from_pipe(pipe, controlnet=net)
     unet_device = getattr(getattr(pipe, "unet", None), "device", None)
@@ -450,7 +461,7 @@ def _with_lines(pipe: Any) -> Any | None:
         _place(lines, dev, fp32)
     lines.set_progress_bar_config(disable=True)
     _pipes[key] = lines
-    _note(f"loaded {controlnet_model()} for keeping the lines")
+    _note(f"loaded {model}")
     return lines
 
 
@@ -735,10 +746,12 @@ def crop_box(area: Image.Image, side: int = 512) -> tuple[int, int, int, int] | 
 
 def _fill(prompt: str, rgb: Image.Image, mask: Image.Image, strength: float | None = None,
           lines: str = "", keep_print: bool = False, side: int = 512,
-          identity: Any = None) -> tuple[Image.Image, Image.Image]:
+          identity: Any = None, points: Any = None, refine: bool = True) -> tuple[Image.Image, Image.Image]:
     """Fills the painted area. Returns the whole picture (unchanged outside the area) and
     what the model drew. identity: a face's identity (faceswap.face_id) the drawn face takes,
-    when the face-identity adapter is loaded (see _face_id_on)."""
+    when the face-identity adapter is loaded (see _face_id_on). points: a face's 68 points
+    (faceswap.face_points), whose pose and expression the drawn face takes (POSE_MODEL).
+    refine: the last touch (_refine) may run."""
     from PIL import ImageChops, ImageFilter
 
     area = repaint_area(mask, rgb.size)
@@ -766,6 +779,13 @@ def _fill(prompt: str, rgb: Image.Image, mask: Image.Image, strength: float | No
             control = None
         else:
             pipe = with_lines
+    scale, end = LINES_SCALE, LINES_END
+    if points is not None and dedicated and control is None:
+        import faceswap
+
+        with_pose = _with_pose(pipe)
+        if with_pose is not None:
+            pipe, control, scale, end = with_pose, faceswap.pose_image(points, box, (w, h)), POSE_SCALE, 1.0
     _note(f"filling {box} at {w}x{h} with {'the inpainting model' if dedicated else gen_model()}"
           f"{', keeping the lines' if control is not None else ''}")
     # The safety checker often mistakes bare arms and big muscles for nudity. A flagged result
@@ -773,7 +793,7 @@ def _fill(prompt: str, rgb: Image.Image, mask: Image.Image, strength: float | No
     face = _face_px(rgb)
     for attempt in range(BLOCKED_RETRIES + 1):
         result = _fill_once(pipe, prompt if attempt == 0 else prompt + DRESSED, turbo, dedicated, crop, crop_area, w, h, strength,
-                            control, identity)
+                            control, identity, scale, end)
         flagged = _flagged(result, crop, crop_area, w, h, face * (w / crop.size[0]) ** 2 if face else None)
         if not flagged:
             break
@@ -781,7 +801,7 @@ def _fill(prompt: str, rgb: Image.Image, mask: Image.Image, strength: float | No
     if flagged:
         _refuse_hidden(None)
     drawn = result.images[0]
-    if (dedicated and chosen["refine"] and (strength is None or strength > REFINE_STRENGTH + 0.15)
+    if (refine and dedicated and chosen["refine"] and (strength is None or strength > REFINE_STRENGTH + 0.15)
             and os.environ.get("LOCAL_REFINE", "1") != "0"):
         drawn = _refine(pipe, prompt, drawn, crop, crop_area, w, h, person.crop(box) if control is not None else None,
                         face * (w / crop.size[0]) ** 2 if face else None, lines, identity)
@@ -909,6 +929,14 @@ HEAD_BLEND = 0.35
 FACE_ID = ("h94/IP-Adapter-FaceID", "ip-adapter-faceid_sd15.bin")
 REDRAW_PROMPT = "photo of a person, natural hair, natural skin, natural lighting"
 REDRAW_STRENGTH = 0.7  # the pose and the light of the photo stay; the face and hair are new
+# The old face's pose and expression (its 68 points, faceswap.face_points) kept in the head
+# drawn again: ControlNet 1.1 OpenPose by lllyasviel (about 0.7 GB in fp16; CreativeML
+# OpenRAIL-M), given the points as OpenPose draws a face, and told them in words
+# (faceswap.expression). Without it the model drew a talking, turned meme face with a closed
+# mouth, looking ahead; with it the mouth stays open and the head turned, and the face read
+# as alike or more (ArcFace 0.70 -> 0.72).
+POSE_MODEL = "lllyasviel/control_v11p_sd15_openpose"
+POSE_SCALE = 1.3
 
 
 def redraw_on() -> bool:
@@ -947,7 +975,7 @@ def _face_id_off(pipe: Any) -> None:
         unload()
 
 
-def _redraw_heads(picture: Image.Image, heads: list[tuple[Any, Image.Image, Image.Image]]) -> Image.Image | None:
+def _redraw_heads(picture: Image.Image, heads: list[Any]) -> Image.Image | None:
     """picture with each head (faceswap.heads) drawn again with its identity, or None when
     that can't be done here (no inpainting model or no adapter)."""
     import faceswap
@@ -957,13 +985,15 @@ def _redraw_heads(picture: Image.Image, heads: list[tuple[Any, Image.Image, Imag
     _face_id_off(_inpaint()[0])  # it can be had: loaded for each head below
     _note(f"drawing {len(heads)} head(s) again with the new identity")
 
-    def draw(picture: Image.Image, mask: Image.Image, who: Any) -> tuple[Image.Image, Image.Image]:
+    def draw(picture: Image.Image, mask: Image.Image, head: Any) -> tuple[Image.Image, Image.Image]:
         # The pipeline is fetched each time: _checked may load it again (in full precision).
         pipe = _inpaint()[0]
         if not _face_id_on(pipe):
             raise RuntimeError("yüz modeli yüklenemedi (the face identity adapter could not be loaded)")
         try:
-            return _fill(REDRAW_PROMPT, picture, mask, REDRAW_STRENGTH, side=256, identity=who)
+            words = faceswap.expression(head.points) if head.points is not None else ""
+            return _fill(REDRAW_PROMPT + words, picture, mask, REDRAW_STRENGTH, side=256, identity=head.who,
+                         points=head.points, refine=False)
         finally:
             _face_id_off(pipe)
 
@@ -971,13 +1001,13 @@ def _redraw_heads(picture: Image.Image, heads: list[tuple[Any, Image.Image, Imag
     # person, another 0.69 (ArcFace). With "tries" (see SPEEDS) the most alike is kept.
     tries = SPEEDS[speed()]["tries"]
     try:
-        for who, area, _ in heads:
+        for head in heads:
             mask = Image.new("RGBA", picture.size, (0, 0, 0, 255))
-            mask.putalpha(area.convert("L").point(lambda v: 0 if v > 127 else 255))  # transparent = drawn
+            mask.putalpha(head.area.convert("L").point(lambda v: 0 if v > 127 else 255))  # transparent = drawn
             best, alike = picture, -2.0
             for n in range(tries):
-                drawn, _ = _checked(lambda: draw(picture, mask, who), drawn=lambda r: r[1])
-                score = faceswap.likeness(drawn, who, area) if tries > 1 else 0.0
+                drawn, _ = _checked(lambda: draw(picture, mask, head), drawn=lambda r: r[1])
+                score = faceswap.likeness(drawn, head.who, head.area) if tries > 1 else 0.0
                 _note(f"head drawn again, try {n + 1}: alike {score:.2f}")
                 if score > alike:
                     best, alike = drawn, score
@@ -1039,14 +1069,14 @@ def swap(image: Image.Image, face: Image.Image | None, everyone: bool = False, m
                 if not blend or not redraw_on():
                     return got, changed
                 try:
-                    heads = faceswap.heads(got, face, everyone, to, take)
+                    heads = faceswap.heads(got, face, everyone, to, take, picture)
                 except faceswap.SwapError:  # the new face not found again: kept as swapped
                     return got, changed
                 again = _redraw_heads(got, heads)
                 if again is None:
                     return got, changed
-                for _, head, _ in heads:
-                    redrawn = head if redrawn is None else ImageChops.lighter(redrawn, head)
+                for one_head in heads:
+                    redrawn = one_head.area if redrawn is None else ImageChops.lighter(redrawn, one_head.area)
                 # Swapped once more: the drawn face is like the person, the swapper makes it
                 # more so (once is as alike as three times, and cleaner).
                 try:
@@ -1208,7 +1238,8 @@ def match_grain(filled: Image.Image, photo: Image.Image, area: Image.Image) -> I
 
 
 def _fill_once(pipe: Any, prompt: str, turbo: bool, dedicated: bool, crop: Image.Image, crop_area: Image.Image,
-               w: int, h: int, strength: float | None, control: Image.Image | None = None, identity: Any = None) -> Any:
+               w: int, h: int, strength: float | None, control: Image.Image | None = None, identity: Any = None,
+               scale: float = LINES_SCALE, end: float = LINES_END) -> Any:
     from PIL import ImageFilter
 
     kwargs: dict[str, Any] = {}
@@ -1221,7 +1252,7 @@ def _fill_once(pipe: Any, prompt: str, turbo: bool, dedicated: bool, crop: Image
         who = torch.from_numpy(identity).reshape(1, 1, 1, -1).to(dtype=pipe.unet.dtype)
         kwargs["ip_adapter_image_embeds"] = [torch.cat([torch.zeros_like(who), who])]
     if control is not None:
-        kwargs.update(control_image=control, controlnet_conditioning_scale=LINES_SCALE, control_guidance_end=LINES_END)
+        kwargs.update(control_image=control, controlnet_conditioning_scale=scale, control_guidance_end=end)
     return pipe(
         prompt=prompt,
         image=crop.resize((w, h), Image.LANCZOS),
@@ -1343,6 +1374,8 @@ def warm_up() -> list[str]:
             if _face_id_on(pipe):
                 names.append(FACE_ID[0])
                 _face_id_off(pipe)
+            if _with_pose(pipe) is not None:
+                names.append(POSE_MODEL)
             break
         unload()
     try:

@@ -5,6 +5,9 @@ from FaceFusion's model assets (github.com/facefusion/facefusion-assets):
 - inswapper_128_fp16.onnx: draws a face, 128x128, with the identity it is given, in the pose,
   light and expression of the face it replaces. By InsightFace (Jia Guo, Jiankang Deng et al.).
 - arcface_w600k_r50.onnx: reads a face's identity (512 numbers). InsightFace's ArcFace.
+- 2dfan4.onnx (about 100 MB, fetched the first time it is needed, optional): 68 points of a
+  face (jaw, brows, eyes, nose, lips), so a head drawn again keeps the old one's pose and
+  expression. FAN by Adrian Bulat and Georgios Tzimiropoulos (face-alignment, BSD-3-Clause).
 InsightFace releases these models for non-commercial use only: fine for personal memes, not
 for an app that is sold. Both run with onnxruntime on the processor (a 128 px face is fast).
 
@@ -18,7 +21,7 @@ import hashlib
 import importlib.util
 import os
 import urllib.request
-from typing import Any, Callable
+from typing import Any, Callable, NamedTuple
 
 from PIL import Image
 
@@ -28,11 +31,16 @@ MODELS = {
     "swapper": ("inswapper_128_fp16.onnx", "c4eccca86ad177586c85c28bf1a64a9d9ed237e283a15818d831f7facfd3f420", 277680829),
     "identity": ("arcface_w600k_r50.onnx", "f1f79dc3b0b79a69f94799af1fffebff09fbd78fd96a275fd8f0cbbea23270d1", 174388474),
 }
+# Fetched only when needed; the swap works without them.
+EXTRA = {
+    "points": ("2dfan4.onnx", "678c6fa539d52335a31c980feefdf4a6e02d781d83dce00af8a894f114557285", 97904803),
+}
 # Where ArcFace expects the five points in its 112x112 face (InsightFace's template).
 TEMPLATE = ((38.2946, 51.6963), (73.5318, 51.5014), (56.0252, 71.7366), (41.5493, 92.3655), (70.7299, 92.2041))
 SIZE = 128  # the swapper's face
 
 _cache: dict[str, Any] = {}
+_points_missing = False
 
 
 class SwapError(RuntimeError):
@@ -44,17 +52,18 @@ def available() -> bool:
 
 
 def path(kind: str) -> str:
-    return os.path.join(DIR, MODELS[kind][0])
+    return os.path.join(DIR, {**MODELS, **EXTRA}[kind][0])
 
 
 def missing() -> list[str]:
     return [k for k in MODELS if not os.path.isfile(path(k))]
 
 
-def download(note: Callable[[str], None] | None = None) -> None:
-    """Fetches the models that are not here yet; a file is kept only if its checksum is right."""
-    for kind in missing():
-        name, sha, size = MODELS[kind]
+def download(note: Callable[[str], None] | None = None, kinds: list[str] | None = None) -> None:
+    """Fetches the models that are not here yet (MODELS, or `kinds`); a file is kept only if its
+    checksum is right."""
+    for kind in missing() if kinds is None else [k for k in kinds if not os.path.isfile(path(k))]:
+        name, sha, size = {**MODELS, **EXTRA}[kind]
         if note:
             note(f"{name} ({size // 1_000_000} MB, bir kez indirilir)")
         part = path(kind) + ".part"
@@ -297,12 +306,92 @@ def _swap_once(target: Image.Image, source: Image.Image, enlarge: Callable[[Imag
     return picture, Image.fromarray((changed * 255).astype(np.uint8))
 
 
+def _points_model() -> Any | None:
+    """The 68-point model (EXTRA), downloaded the first time; None when it can't be had."""
+    global _points_missing
+    if "points" not in _cache:
+        if _points_missing:
+            return None
+        try:
+            download(kinds=["points"])
+            import onnxruntime as ort
+
+            options = ort.SessionOptions()
+            options.log_severity_level = 3
+            _cache["points"] = ort.InferenceSession(path("points"), options, providers=["CPUExecutionProvider"])
+        except Exception:  # no internet, or onnxruntime refuses it: heads are drawn without
+            _points_missing = True  # not again until the app restarts: each try waits on the network
+            return None
+    return _cache["points"]
+
+
+def face_points(rgb: Any, face: dict[str, Any]) -> Any | None:
+    """68 points of the face in `face`'s box (the photo's pixels), in the usual order: jaw
+    0-16, brows 17-26, nose 27-35, eyes 36-47, lips 48-67; None without the model."""
+    import cv2
+    import numpy as np
+
+    model = _points_model()
+    if model is None:
+        return None
+    x0, y0, x1, y1 = face["x"], face["y"], face["x"] + face["w"], face["y"] + face["h"]
+    # The model reads a 256 px picture with the face 195 px wide in its middle.
+    k = 195 / max(1, x1 - x0, y1 - y0)
+    m = np.array([[k, 0, (256 - (x0 + x1) * k) / 2], [0, k, (256 - (y0 + y1) * k) / 2]], dtype=np.float32)
+    crop = cv2.warpAffine(rgb, m, (256, 256), borderValue=0.0)
+    found = model.run(None, {model.get_inputs()[0].name: (crop.transpose(2, 0, 1)[None] / 255.0).astype(np.float32)})[0]
+    points = found[0, :, :2].astype(np.float32) * (256 / 64)  # given on its 64 px heat maps
+    return cv2.transform(points[None], cv2.invertAffineTransform(m))[0]
+
+
+def expression(points: Any) -> str:
+    """The face's pose and expression in the words an image model knows (", mouth open, ..."),
+    from its 68 points: what the head drawn again is told, with the points themselves."""
+    import numpy as np
+
+    p = np.asarray(points, dtype=np.float64)
+    eyes = float(np.linalg.norm(p[45] - p[36])) or 1.0
+    words = []
+    if np.linalg.norm(p[66] - p[62]) / (np.linalg.norm(p[54] - p[48]) or 1.0) > 0.18:
+        words.append("mouth open, talking")
+    if abs(p[30][0] - (p[36][0] + p[45][0]) / 2) / eyes > 0.12:
+        words.append("face turned to the side")
+    if abs(np.degrees(np.arctan2(p[45][1] - p[36][1], p[45][0] - p[36][0]))) > 12:
+        words.append("head tilted")
+    return "".join(", " + w for w in words)
+
+
+def pose_image(points: Any, box: tuple[int, int, int, int], size: tuple[int, int]) -> Image.Image:
+    """The points as white dots on black, the crop `box` of the photo drawn at `size`: what
+    the pose ControlNet reads (as OpenPose draws a face)."""
+    import cv2
+    import numpy as np
+
+    w, h = size
+    out = np.zeros((h, w, 3), dtype=np.uint8)
+    sx, sy = w / max(1, box[2] - box[0]), h / max(1, box[3] - box[1])
+    r = max(2, round(3 * max(w, h) / 512))
+    for x, y in points:
+        cv2.circle(out, (round((x - box[0]) * sx), round((y - box[1]) * sy)), r, (255, 255, 255), -1)
+    return Image.fromarray(out)
+
+
+class Head(NamedTuple):
+    """A head to draw again (see heads)."""
+
+    who: Any  # the identity it is drawn with (face_id)
+    area: Image.Image  # white: the face, the hair, the ears
+    below: Image.Image  # the face below the brows, soft edged (see settle_heads)
+    points: Any | None  # the 68 points of the face it replaces (face_points), or None
+
+
 def heads(target: Image.Image, source: Image.Image, everyone: bool = False, person: str | None = None,
-          source_person: str | None = None) -> list[tuple[Any, Image.Image, Image.Image]]:
+          source_person: str | None = None, photo: Image.Image | None = None) -> list[Head]:
     """For each face to change in `target` (as swap picks them): the identity of the face taken
     from `source` (face_id), the head round the face (white: the face, the hair and the ears,
-    an oval tilted with the face), to be drawn again with that identity, and the face below
-    the brows (soft edged; see settle_heads)."""
+    an oval tilted with the face), to be drawn again with that identity, the face below the
+    brows (soft edged; see settle_heads), and the points of the face that was there in
+    `photo` (the picture before the swap; its pose and expression are kept)."""
     import cv2
     import numpy as np
 
@@ -322,10 +411,16 @@ def heads(target: Image.Image, source: Image.Image, everyone: bool = False, pers
         angle = float(np.degrees(np.arctan2(k[1][1] - k[0][1], k[1][0] - k[0][0])))
         mask = np.zeros((target.height, target.width), dtype=np.uint8)
         cv2.ellipse(mask, (round(centre[0]), round(centre[1])), (round(span * 1.6), round(span * 2.1)), angle, 0, 360, 255, -1)
+        points = face_points(np.asarray((photo or target).convert("RGB")), face)
+        if points is not None:
+            # The old face itself, its chin too (lower when the mouth is open), and some room.
+            hull = np.zeros_like(mask)
+            cv2.fillConvexPoly(hull, cv2.convexHull(np.round(points).astype(np.int32)), 255)
+            mask |= cv2.dilate(hull, cv2.getStructuringElement(cv2.MORPH_ELLIPSE, (2 * round(span * 0.4) + 1,) * 2))
         yy, xx = np.mgrid[:target.height, :target.width]
         above_eyes = (xx - eyes[0]) * up[0] + (yy - eyes[1]) * up[1]
         below = np.clip((span * 0.45 - above_eyes) / (span * 0.3), 0, 1) * (mask > 0)
-        out.append((who, Image.fromarray(mask), Image.fromarray((below * 255).astype(np.uint8))))
+        out.append(Head(who, Image.fromarray(mask), Image.fromarray((below * 255).astype(np.uint8)), points))
     return out
 
 
@@ -348,8 +443,52 @@ def likeness(picture: Image.Image, who: Any, area: Image.Image) -> float:
     return best
 
 
+TONE = 0.8  # how far the new face's skin goes to the old one's colour in this light
+
+
+def _tone(out: Any, photo: Any, head: Head) -> Any:
+    """The new face (in `out`) in the light of the old one (in `photo`): the old face's skin
+    colour as this photo's light makes it (warm, cold) mostly taken (TONE), its brightness
+    half way (the new person's skin may be lighter or darker), and its light and shadow (which
+    side is lit) half way. A drawn face otherwise looks pale and evenly lit, pasted."""
+    import cv2
+    import numpy as np
+
+    import faces
+
+    if head.points is None:
+        return out
+    found = [f for f in faces.find(Image.fromarray(out)) if f.get("kps") is not None
+             and np.asarray(head.area)[min(out.shape[0] - 1, round(f["y"] + f["h"] / 2)), min(out.shape[1] - 1, round(f["x"] + f["w"] / 2))] > 127]
+    points = face_points(out, found[0]) if found else None
+    if points is None:
+        return out
+
+    def skin_of(rgb: Any, pts: Any) -> Any:  # the face inside its outline, where it is skin
+        hull = np.zeros(rgb.shape[:2], dtype=np.uint8)
+        cv2.fillConvexPoly(hull, cv2.convexHull(np.round(pts[:27]).astype(np.int32)), 255)
+        inner = cv2.erode(hull, np.ones((9, 9), np.uint8)) > 0
+        return inner & (cv2.inRange(cv2.cvtColor(rgb, cv2.COLOR_RGB2YCrCb), (30, 133, 70), (255, 185, 140)) > 0)
+
+    old, new = skin_of(photo, head.points), skin_of(out, points)
+    if old.sum() < 200 or new.sum() < 200:
+        return out
+    lab_new = cv2.cvtColor(out, cv2.COLOR_RGB2LAB).astype(np.float32)
+    lab_old = cv2.cvtColor(photo, cv2.COLOR_RGB2LAB).astype(np.float32)
+    shift = np.clip((lab_old[old].mean(axis=0) - lab_new[new].mean(axis=0)) * TONE, [-30, -15, -15], [30, 15, 15])
+    shift[0] *= 0.5
+    area = cv2.GaussianBlur((np.asarray(head.area) > 127).astype(np.float32), (0, 0), 4)
+    weight = cv2.GaussianBlur(new.astype(np.float32), (0, 0), 3) * area
+    toned = cv2.cvtColor(np.clip(lab_new + shift * weight[..., None], 0, 255).astype(np.uint8), cv2.COLOR_LAB2RGB)
+    span = float(np.linalg.norm(points[45] - points[36])) or 10.0
+    lit = _relight(toned, photo, old.astype(np.uint8) * 255, span * 2)
+    done = (toned.astype(np.float32) + lit.astype(np.float32)) / 2
+    keep = (area <= 1e-3)[..., None]  # outside the head not a pixel changes
+    return np.where(keep, out.astype(np.float32), done)
+
+
 def settle_heads(drawn: Image.Image, swapped: Image.Image, changed: Image.Image, photo: Image.Image,
-                 found: list[tuple[Any, Image.Image, Image.Image]]) -> Image.Image:
+                 found: list[Head]) -> Image.Image:
     """The heads drawn again (`drawn`, see heads) and then swapped once more (`swapped`, changed
     where `changed` is white) put together: the swapped face only below the brows (above
     them the swapper draws the new fringe again, as a dark band), the heads half way from
@@ -363,15 +502,17 @@ def settle_heads(drawn: Image.Image, swapped: Image.Image, changed: Image.Image,
 
     below = np.zeros((drawn.height, drawn.width), dtype=np.float32)
     head = np.zeros_like(below)
-    for _, area, face in found:
-        below = np.maximum(below, np.asarray(face.convert("L"), dtype=np.float32) / 255)
-        head = np.maximum(head, np.asarray(area.convert("L"), dtype=np.float32))
+    for one in found:
+        below = np.maximum(below, np.asarray(one.below.convert("L"), dtype=np.float32) / 255)
+        head = np.maximum(head, np.asarray(one.area.convert("L"), dtype=np.float32))
     keep = (np.asarray(changed.convert("L"), dtype=np.float32) / 255 * below)[..., None]
     out = np.asarray(drawn.convert("RGB"), dtype=np.float32) * (1 - keep) + np.asarray(swapped.convert("RGB"), dtype=np.float32) * keep
     out = np.clip(out, 0, 255).astype(np.uint8)
     soft = _match_sharpness(out, np.asarray(photo.convert("RGB")), head.astype(np.uint8))
     blend = (cv2.GaussianBlur(head / 255, (0, 0), 6) * 0.5)[..., None]
     out = out.astype(np.float32) * (1 - blend) + soft.astype(np.float32) * blend
+    for one in found:
+        out = _tone(np.clip(out, 0, 255).astype(np.uint8), np.asarray(photo.convert("RGB")), one).astype(np.float32)
     # The person as drawn (the new hair too), a little wider; outside it inside the oval, the
     # photo, where it is background (not the old head: its ear or hair would come back).
     span = max(4, round(np.sqrt(np.count_nonzero(head)) / 12))

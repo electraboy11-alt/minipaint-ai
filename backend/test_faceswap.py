@@ -38,6 +38,7 @@ def models(monkeypatch):
     swapper, reader = Session(white), Session(np.ones((1, 512), dtype=np.float32))
     monkeypatch.setattr(faceswap, "_models", lambda: (swapper, reader, np.eye(512, dtype=np.float32)))
     monkeypatch.setattr(faceswap, "PASSES", 1)
+    monkeypatch.setattr(faceswap, "_points_model", lambda: None)  # never downloaded in a test
     return swapper
 
 
@@ -289,7 +290,8 @@ def test_a_head_to_draw_again_reaches_above_the_face_and_the_swapped_face_stays_
     photo = Image.new("RGB", (600, 400), (30, 90, 40))
     face = face_at(250, 120, 112)
     monkeypatch.setattr(faces, "find", lambda img: [face] if img.size == photo.size else [face_at(10, 10, 60)])
-    [(who, head, below)] = faceswap.heads(photo, Image.new("RGB", (100, 100)))
+    [(who, head, below, points)] = faceswap.heads(photo, Image.new("RGB", (100, 100)))
+    assert points is None  # without the 68-point model
     assert who.shape == (512,) and abs(float(np.linalg.norm(who)) - 1) < 1e-5
     eyes_y, mouth_y = face["kps"][0][1], face["kps"][3][1]
     assert head.getpixel((306, round(eyes_y) - 70)) == 255  # the hair above the face is drawn again
@@ -302,7 +304,7 @@ def test_a_head_to_draw_again_reaches_above_the_face_and_the_swapped_face_stays_
     person = Image.new("L", photo.size, 0)
     person.paste(255, (296, 0, 316, 400))  # a narrow head: the oval's sides are background
     monkeypatch.setattr(faces, "person_mask", lambda img, grow=0: person if img is drawn else Image.new("L", img.size, 0))
-    out = faceswap.settle_heads(drawn, swapped, Image.new("L", photo.size, 255), photo, [(who, head, below)])
+    out = faceswap.settle_heads(drawn, swapped, Image.new("L", photo.size, 255), photo, [faceswap.Head(who, head, below, None)])
 
     def near(xy, colour):
         return sum(abs(a - b) for a, b in zip(out.getpixel(xy), colour)) < 40
@@ -311,3 +313,40 @@ def test_a_head_to_draw_again_reaches_above_the_face_and_the_swapped_face_stays_
     assert near((306, round(eyes_y) - 60), (90, 60, 30))
     side = next(x for x in range(150, 300) if head.getpixel((x, round(eyes_y))) == 255)
     assert near(((side + 296) // 2, round(eyes_y)), (30, 90, 40))
+
+
+def test_a_talking_turned_face_is_told_so_and_a_still_one_is_not():
+    def face(mouth_gap, nose_x, right_eye_y=100):
+        p = np.zeros((68, 2))
+        p[36], p[45] = (100, 100), (160, right_eye_y)  # the eyes' outer corners
+        p[30] = (nose_x, 130)  # the nose tip
+        p[48], p[54] = (110, 160), (150, 160)  # the mouth's corners
+        p[62], p[66] = (130, 158), (130, 158 + mouth_gap)  # the inner lips
+        return p
+
+    assert faceswap.expression(face(0, 130)) == ""
+    said = faceswap.expression(face(14, 150, 130))
+    assert "mouth open" in said and "turned" in said and "tilted" in said
+
+
+def test_a_drawn_face_takes_the_old_face_s_warmth_and_its_lit_side(monkeypatch):
+    import cv2
+    import faces
+
+    size = (200, 200)
+    # The outline (jaw and brows, the first 27 points) round the middle; the rest inside.
+    ring = np.array([(100 + 60 * np.cos(t), 100 + 60 * np.sin(t)) for t in np.linspace(0, 2 * np.pi, 27, endpoint=False)]
+                    + [(100, 100)] * 41)
+    ring[36], ring[45] = (75, 90), (125, 90)  # the eyes' outer corners
+    old = np.zeros((200, 200, 3), dtype=np.uint8)
+    old[:, :100], old[:, 100:] = (235, 165, 125), (170, 110, 80)  # warm skin, lit from the left
+    new = np.full((200, 200, 3), (215, 190, 180), dtype=np.uint8)  # pale, evenly lit
+    area = Image.new("L", size, 0)
+    area.paste(255, (20, 20, 180, 180))
+    monkeypatch.setattr(faces, "find", lambda img: [{"x": 40, "y": 40, "w": 120, "h": 120, "kps": [[0, 0]] * 5}])
+    monkeypatch.setattr(faceswap, "face_points", lambda rgb, face: ring)
+    out = faceswap._tone(new, old, faceswap.Head(None, area, area, ring)).astype(np.uint8)
+    lab = lambda rgb: cv2.cvtColor(np.ascontiguousarray(rgb), cv2.COLOR_RGB2LAB).astype(float)
+    assert lab(out)[100, 90:110, 1].mean() > lab(new)[100, 90:110, 1].mean() + 3  # warmer (redder)
+    assert lab(out)[100, 60:80, 0].mean() > lab(out)[100, 120:140, 0].mean() + 5  # the left side lit
+    assert (out[5, 5] == new[5, 5]).all()  # outside the head nothing changes
