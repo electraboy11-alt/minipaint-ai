@@ -206,10 +206,15 @@ def save_token(value: str, env_path: str) -> None:
         raise UpdateError("bu bir GitHub anahtarına benzemiyor (github_pat_ ya da ghp_ ile başlamalı)")
     lines: list[str] = []
     try:
-        with open(env_path, encoding="utf-8") as f:
-            lines = [ln for ln in f.read().splitlines() if not ln.strip().startswith("UPDATE_TOKEN=")]
+        with open(env_path, "rb") as f:
+            raw = f.read()
     except OSError:
-        pass
+        raw = b""
+    try:
+        text = raw.decode("utf-8-sig")
+    except UnicodeDecodeError:  # saved by an editor in the Windows Turkish code page
+        text = raw.decode("cp1254", errors="replace")
+    lines = [ln for ln in text.splitlines() if not ln.strip().startswith("UPDATE_TOKEN=")]
     lines.append(f"UPDATE_TOKEN={value}")
     with open(env_path, "w", encoding="utf-8") as f:
         f.write("\n".join(lines) + "\n")

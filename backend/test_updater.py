@@ -90,3 +90,12 @@ def test_a_key_that_cannot_see_the_repository_is_fixed_on_github_not_replaced(mo
     monkeypatch.setattr(updater, "_get", refused(401))
     s = updater.status(fresh=True)
     assert not s["fix_on_github"] and "yeni bir anahtar" in s["error"]
+
+
+def test_a_token_is_saved_into_an_env_file_written_in_the_windows_code_page(tmp_path, monkeypatch):
+    env = tmp_path / ".env"
+    env.write_bytes("# açıklama\r\nAI_PROVIDER=local\r\n".encode("cp1254"))
+    updater.save_token("github_pat_" + "c" * 30, str(env))
+    text = env.read_text(encoding="utf-8")
+    assert "AI_PROVIDER=local" in text and "UPDATE_TOKEN=github_pat_" in text
+    monkeypatch.delenv("UPDATE_TOKEN", raising=False)

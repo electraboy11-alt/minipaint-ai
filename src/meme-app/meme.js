@@ -1075,6 +1075,12 @@ updateModes();
 		render(await check(true));
 	});
 	$('update-cancel').addEventListener('click', () => { dialog.close(); button.focus(); });
+	// Enter in the key box would close the dialog (a form in a dialog) without saving: save instead.
+	$('update-form').addEventListener('submit', (e) => {
+		e.preventDefault();
+		if (!save.hidden) save.click();
+		else if (!go.hidden) go.click();
+	});
 	retry.addEventListener('click', async () => {
 		text.textContent = 'Bakılıyor…';
 		render(await check(true));
@@ -1083,12 +1089,18 @@ updateModes();
 	save.addEventListener('click', async () => {
 		const body = new FormData();
 		body.append('token', tokenInput.value.trim());
+		if (!tokenInput.value.trim()) { text.textContent = 'Önce anahtarı kutuya yapıştır.'; tokenInput.focus(); return; }
 		save.disabled = true;
+		text.textContent = 'Kaydediliyor ve GitHub ile deneniyor…';
 		try {
 			const r = await fetch(backendUrl() + '/api/update/token', { method: 'POST', body });
 			const j = await r.json().catch(() => null);
 			if (!r.ok) text.textContent = 'Kaydedilemedi: ' + (j && j.detail ? j.detail : 'HTTP ' + r.status);
-			else { tokenInput.value = ''; render(j); }
+			else {
+				tokenInput.value = '';
+				render(j);
+				text.textContent = 'Anahtar kaydedildi. ' + text.textContent;
+			}
 		} catch (e) {
 			text.textContent = 'Kaydedilemedi: uygulamaya ulaşılamadı.';
 		}
