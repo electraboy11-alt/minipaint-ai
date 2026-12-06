@@ -11,6 +11,8 @@ Endpoints
 - POST /api/edit      form: image (PNG), mask (PNG)?, prompt, size?, strength?, keep_lines? (local)
                       -> {"image": base64 PNG}
 - POST /api/sharpen   form: image (PNG) -> {"image": base64 PNG}, sharper (local only)
+- GET  /api/update    installed and newest version; POST /api/update installs it and restarts;
+                      POST /api/update/token saves the GitHub token for that (backend/.env)
 - POST /api/local-setup  start setup_local_ai.py (in its own window on Windows)
 - GET  /api/local-setup  {"running", "returncode"} of that setup
 
@@ -47,6 +49,7 @@ from pydantic import BaseModel, Field
 import faces
 import local_ai
 import local_client
+import updater
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 load_dotenv(os.path.join(HERE, ".env"))
@@ -193,8 +196,9 @@ def health() -> dict[str, Any]:
     if provider() == "local":
         info = app.state.local.describe()
         memory = {"ram_gb": round(local_ai.total_ram_gb(), 1), "page_file_gb": local_ai.page_file_gb()}
-        return {"ok": True, "provider": "local", "ready": info["ready"], "device": info["device"], "model": info["model"], "key_configured": key, **memory}
-    return {"ok": True, "provider": "openai", "ready": key, "model": MODEL, "key_configured": key}
+        return {"ok": True, "provider": "local", "ready": info["ready"], "device": info["device"], "model": info["model"], "key_configured": key,
+                "version": updater.current(), **memory}
+    return {"ok": True, "provider": "openai", "ready": key, "model": MODEL, "key_configured": key, "version": updater.current()}
 
 
 @app.post("/api/generate")
@@ -246,6 +250,41 @@ async def sharpen(image: UploadFile = File(...)) -> dict[str, str]:
         raise HTTPException(400, "netleştirme sadece bilgisayarındaki yapay zekâyla çalışır (sharpening needs AI_PROVIDER=local)")
     engine = local_engine()
     return await run_in_threadpool(local_call, lambda: engine.sharpen(img))
+
+
+@app.get("/api/update")
+def update_status(fresh: bool = False) -> dict[str, Any]:
+    """The installed and the newest version of the app on GitHub (the token is never sent)."""
+    return {**updater.status(fresh), "restarts": callable(getattr(app.state, "restart", None))}
+
+
+@app.post("/api/update/token")
+def update_token(request: Request, token: str = Form(...)) -> dict[str, Any]:
+    """Saves the GitHub token for updates in backend/.env (from the app's own page only)."""
+    check_own_origin(request)
+    try:
+        updater.save_token(token, app.state.env_path or os.path.join(HERE, ".env"))
+    except updater.UpdateError as e:
+        raise HTTPException(422, str(e)) from e
+    return update_status(fresh=True)
+
+
+@app.post("/api/update")
+def update_install(request: Request) -> dict[str, Any]:
+    """Downloads the newest version over this folder, then restarts the app (when it was
+    started from its icon), so the new code runs."""
+    check_own_origin(request)
+    try:
+        done = updater.install()
+    except updater.UpdateError as e:
+        raise HTTPException(502, str(e)) from e
+    local_client.stop()  # the next picture starts the new image code
+    restart = getattr(app.state, "restart", None)
+    if callable(restart):
+        import threading
+
+        threading.Timer(1.0, restart).start()  # after this answer has gone out
+    return {**done, "restarting": callable(restart)}
 
 
 @app.get("/api/progress")

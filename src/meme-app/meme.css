@@ -220,3 +220,15 @@ textarea:focus { outline: none; }
 	border: 1px solid #3a3a3c; border-radius: 999px; padding: 4px 10px;
 }
 .mode select:focus-visible { outline: 2px solid var(--accent); }
+
+.update-btn {
+	position: relative; border: 1px solid var(--surface-2); border-radius: 999px;
+	padding: 6px 14px; background: transparent; color: var(--muted); font-size: 15px;
+}
+.update-btn:hover { color: var(--text); background: var(--surface-2); }
+.update-btn .dot {
+	position: absolute; top: 2px; right: 2px; width: 10px; height: 10px; border-radius: 50%;
+	background: #ff9f0a; border: 2px solid var(--bg, #1c1c1e);
+}
+.update-steps { padding-left: 20px; margin: 0 0 8px; }
+.update-steps li { margin: 4px 0; }

@@ -348,8 +348,40 @@ def load_settings() -> None:
     load_dotenv(os.path.join(HERE, ".env"))
 
 
-def run(app_mode: bool) -> None:
+def wait_for_port_free(seconds: float = 30.0) -> None:
+    """After an update the old app is still closing: wait until its port is free."""
+    end = time.time() + seconds
+    while port_open() and time.time() < end:
+        time.sleep(0.5)
+
+
+def restarter(app_mode: bool, server, holder: dict):
+    """What the app calls after an update: start a new copy of this program (which waits for
+    the port, installs new packages and opens a window), then end this one."""
+    def restart() -> None:
+        log("restarting after an update")
+        args = [sys.executable, os.path.abspath(__file__), *(["--app"] if app_mode else []), "--after-update"]
+        if os.name == "nt":
+            flags = subprocess.DETACHED_PROCESS | subprocess.CREATE_NEW_PROCESS_GROUP
+            subprocess.Popen(args, cwd=HERE, creationflags=flags, close_fds=True,
+                             stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+        else:
+            subprocess.Popen(args, cwd=HERE, start_new_session=True, close_fds=True,
+                             stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+        server.should_exit = True
+        window = holder.get("window")
+        if window is not None and window.poll() is None:
+            window.terminate()
+        # Whatever the main thread is waiting on (a window, a console), this copy ends now.
+        threading.Timer(3.0, lambda: os._exit(0)).start()
+
+    return restart
+
+
+def run(app_mode: bool, after_update: bool = False) -> None:
     os.chdir(HERE)
+    if after_update:
+        wait_for_port_free()
     ensure_env()
     load_settings()
     log(
@@ -366,6 +398,10 @@ def run(app_mode: bool) -> None:
     server, thread = start_server()
     if not wait_for_server():
         raise RuntimeError(f"Sunucu {PORT} portunda açılamadı. Başka bir program bu portu kullanıyor olabilir.")
+    holder: dict = {}
+    backend = sys.modules.get("app")
+    if backend is not None and hasattr(backend, "app"):
+        backend.app.state.restart = restarter(app_mode, server, holder)
 
     def stop() -> None:
         server.should_exit = True
@@ -373,6 +409,7 @@ def run(app_mode: bool) -> None:
 
     if app_mode:
         window = open_app_window()
+        holder["window"] = window
         if window is not None:
             window.wait()
             # The browser may hand the window to a process already using our profile and exit at
@@ -607,7 +644,7 @@ def main() -> None:
             where = install_shortcut()
             print(f"Masaüstüne eklendi: {where}")
             return
-        run(app_mode="--app" in args)
+        run(app_mode="--app" in args, after_update="--after-update" in args)
     except Exception as e:
         report(f"{NAME} açılamadı: {e}\n\nAyrıntı: {LOG}")
         try:

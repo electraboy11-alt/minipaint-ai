@@ -171,6 +171,15 @@ def generate(prompt: str, api_size: str) -> tuple[bytes, str]:
     return _ask({"op": "generate", "prompt": prompt, "size": api_size})
 
 
+def stop() -> None:
+    """Ends the worker (after an update, so the next request starts the new code)."""
+    global _proc
+    with _lock:
+        if _proc is not None and _proc.poll() is None:
+            _proc.kill()
+        _proc = None
+
+
 def sharpen(image: Image.Image) -> tuple[bytes, str]:
     """The picture redrawn sharper by the super-resolution network (bigger when small)."""
     return _ask({"op": "sharpen", "image": _b64png(image)})

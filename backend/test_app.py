@@ -322,3 +322,38 @@ def test_sharpening_runs_on_this_computer_only(local, fake, monkeypatch):
     monkeypatch.setenv("AI_PROVIDER", "openai")
     r = client.post("/api/sharpen", files={"image": ("i.png", png(8, 6), "image/png")})
     assert r.status_code == 400 and not fake.calls
+
+
+def test_the_update_token_is_kept_and_never_sent_back(tmp_path, monkeypatch):
+    import updater
+
+    env = tmp_path / ".env"
+    env.write_text("")
+    backend.app.state.env_path = str(env)
+    monkeypatch.setattr(updater, "_get", lambda url, **_: b'{"sha": "' + b"c" * 40 + b'", "commit": {"message": "x"}}')
+    secret = "github_pat_" + "z" * 40
+    try:
+        r = client.post("/api/update/token", data={"token": secret}, headers={"origin": "https://evil.example"})
+        assert r.status_code == 403 and secret not in env.read_text()
+        r = client.post("/api/update/token", data={"token": secret})
+        assert r.status_code == 200 and secret in env.read_text() and secret not in r.text
+        assert secret not in client.get("/api/update").text
+    finally:
+        backend.app.state.env_path = None
+        monkeypatch.delenv("UPDATE_TOKEN", raising=False)
+
+
+def test_an_installed_update_restarts_the_app(monkeypatch):
+    import threading
+
+    import updater
+
+    monkeypatch.setattr(updater, "install", lambda: {"installed": 3, "sha": "d" * 40, "message": "x"})
+    restarted = threading.Event()
+    backend.app.state.restart = restarted.set
+    try:
+        r = client.post("/api/update")
+        assert r.status_code == 200 and r.json()["restarting"]
+        assert restarted.wait(5)
+    finally:
+        backend.app.state.restart = None
