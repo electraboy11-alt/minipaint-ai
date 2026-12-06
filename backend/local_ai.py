@@ -922,11 +922,15 @@ def swap(image: Image.Image, face: Image.Image | None, everyone: bool = False, m
             blend = os.environ.get("LOCAL_SWAP_BLEND", "1") != "0"
             enlarge = (lambda im: upscale.enlarge4(im, device())) if upscale.available() else None
 
+            filled = None  # a side of the face filled from its other side (head): drawn over
+
             def one(picture: Image.Image, to: str | None, take: str | None) -> tuple[Image.Image, Image.Image]:
+                nonlocal filled
                 if mode == "paste":
                     return faceswap.paste(picture, face, everyone, to, take)
                 if mode == "head":
                     got = faceswap.head(picture, face, everyone, _clear_head if blend else None, to, take)
+                    filled = got[3] if filled is None else ImageChops.lighter(filled, got[3])
                     return got[0], got[1]
                 return faceswap.swap(picture, face, enlarge, everyone, to, take)
 
@@ -939,7 +943,8 @@ def swap(image: Image.Image, face: Image.Image | None, everyone: bool = False, m
         faceswap.unload()  # the graphics card's memory goes to the inpainting model
         # "paste" draws nothing: the face is the photo's own pixels, fitted (see faceswap.paste).
         if mode != "paste" and blend:
-            out = _blend_face(out, area, HEAD_PROMPT, HEAD_BLEND, seam=True) if mode == "head" else _blend_face(out, area, seam=True)
+            out = (_blend_face(out, area, HEAD_PROMPT, HEAD_BLEND, seam=True, extra=filled) if mode == "head"
+                   else _blend_face(out, area, seam=True))
     return _png(match_grain(out, rgb, area.point(lambda v: 255 if v > 127 else 0)))
 
 
@@ -953,11 +958,12 @@ def _clear_head(image: Any, mask: Any) -> Any:
 
 
 def _blend_face(picture: Image.Image, area: Image.Image, prompt: str = SWAP_PROMPT, strength: float = SWAP_BLEND,
-                lines: str = "person", seam: bool = False) -> Image.Image:
+                lines: str = "person", seam: bool = False, extra: Image.Image | None = None) -> Image.Image:
     """The last touch over the new face(s) (see SWAP_BLEND); a little wider than the face, so
     the seam is drawn over too. Each face is worked on close up, so it gets the detail of the
     photo around it. seam: only the edge, the middle of the face (eyes, nose, mouth) kept:
-    drawn over, a face drifts towards a face the model likes and looks less like the person."""
+    drawn over, a face drifts towards a face the model likes and looks less like the person.
+    extra: also drawn over (a side of the face filled from its other side, to join it in)."""
     from PIL import ImageChops, ImageFilter
 
     box = area.point(lambda v: 255 if v > 30 else 0).getbbox()
@@ -968,6 +974,8 @@ def _blend_face(picture: Image.Image, area: Image.Image, prompt: str = SWAP_PROM
     if seam:
         core = area.point(lambda v: 255 if v > 200 else 0).filter(ImageFilter.MinFilter(min(61, max(3, (size // 5) | 1))))
         wide = ImageChops.subtract(wide, core)
+    if extra is not None:
+        wide = ImageChops.lighter(wide, extra.convert("L").point(lambda v: 255 if v > 40 else 0))
     mask = Image.new("RGBA", picture.size, (0, 0, 0, 255))
     mask.putalpha(wide.point(lambda v: 0 if v else 255))  # transparent = drawn over
     out, _ = _checked(lambda: _fill(prompt, picture, mask, strength, lines, side=max(256, round(size * 2.2))),

@@ -375,12 +375,14 @@ def _match_sharpness(face: Any, photo: Any, mask: Any) -> Any:
     return out
 
 
-def _bend(image: Any, whole: Any, src_kps: Any, dst_kps: Any, back: Any, size: tuple[int, int]) -> Any:
+def _bend(image: Any, whole: Any, src_kps: Any, dst_kps: Any, back: Any, size: tuple[int, int],
+          reach: float = 0.3) -> Any:
     """image (the source photo) moved onto the target by `whole` (turned, scaled, moved), and
     bent so the five points land where the target's are: the eyes on its eyes, the mouth's
     corners on its mouth's. A thin-plate spline through those points and a ring round the face
     that follows `whole`, so only the face bends and its outline stays smooth. A point that
-    would move far (a very different face) moves only part of the way, so nothing tears."""
+    would move far (a very different face) moves only part of the way (`reach` eye distances at
+    most), so nothing tears."""
     import cv2
     import numpy as np
 
@@ -394,7 +396,7 @@ def _bend(image: Any, whole: Any, src_kps: Any, dst_kps: Any, back: Any, size: t
     eyes = max(1.0, float(np.linalg.norm(dst[1] - dst[0])))
     shift = dst - moved
     far = np.linalg.norm(shift, axis=1, keepdims=True)
-    dst = moved + shift * np.minimum(1.0, 0.3 * eyes / np.maximum(far, 1e-6))
+    dst = moved + shift * np.minimum(1.0, reach * eyes / np.maximum(far, 1e-6))
     angles = np.linspace(0, 2 * np.pi, 20, endpoint=False)
     ring = np.column_stack([64 + 64 * np.cos(angles), 70 + 76 * np.sin(angles)]) @ back[:, :2].T + back[:, 2]
     # Target points -> source points: what is drawn at each target pixel.
@@ -455,6 +457,64 @@ def _relight(face: Any, photo: Any, mask: Any, reach: float) -> Any:
     return cv2.cvtColor(a.astype(np.uint8), cv2.COLOR_LAB2RGB)
 
 
+def _fill_far_side(placed: Any, image: Any, points: Any, landing: Any, target_kps: Any) -> tuple[Any, Any]:
+    """placed (the face in `image`, with its five `points`, put on the target so they land at
+    `landing`) with the side of the face it was turned away from filled from its other side,
+    mirrored: a face photographed from the side shows little of one cheek, eye and the side of
+    the nose, and on a head looking more to the front that side would be stretched and blurred
+    (or be the background). The mirrored side is bent so its eyes, nose and mouth land on the
+    same points; the more the face turns away and the less the target does, the more of it.
+    Returns the face and where it was filled (0..1)."""
+    import cv2
+    import numpy as np
+
+    none = np.zeros(placed.shape[:2], np.float32)
+    if points is None or landing is None or target_kps is None:
+        return placed, none
+    t_src = turn(points)
+    try:
+        most = float(os.environ.get("LOCAL_FAR_SIDE", "") or FAR_SIDE)
+    except ValueError:
+        most = FAR_SIDE
+    amount = float(np.clip((abs(t_src) - abs(turn(target_kps))) / 0.3, 0, 1)) * most
+    if amount < 0.05:
+        return placed, none
+    h, w = placed.shape[:2]
+    other = np.ascontiguousarray(image[:, ::-1])
+    other_kps = _mirror(points, image.shape[1])
+    back = cv2.invertAffineTransform(_matrix(landing, SIZE))
+    whole = np.vstack([back, [0, 0, 1]]) @ np.vstack([_matrix(other_kps, SIZE), [0, 0, 1]])
+    # The same face, so its points may move all the way: eyes on eyes, no double nose.
+    mirrored = _bend(other, whole, other_kps, landing, back, (w, h), reach=1.0)
+    # Which side: the one the nose points to (turned away), past the nose.
+    pts = np.asarray(landing, np.float64)
+    eyes, mouth = (pts[0] + pts[1]) / 2, (pts[3] + pts[4]) / 2
+    down = (mouth - eyes) / max(1e-6, float(np.linalg.norm(mouth - eyes)))
+    across = np.array([down[1], -down[0]])  # towards the picture's right
+    ys, xs = np.mgrid[0:h, 0:w]
+    side = ((xs - pts[2][0]) * across[0] + (ys - pts[2][1]) * across[1]) * (1.0 if t_src > 0 else -1.0)
+    span = 0.18 * max(1.0, float(np.linalg.norm(pts[1] - pts[0])))
+    # Only where that side is missing: outside the face's own outline (the background or the
+    # dark beside a cheek turned away), from the eyes down, where the mirrored side is face.
+    # Where the side shows it stays: two half faces blended would show two eyes, two noses.
+    oval = cv2.warpAffine(_shape(SIZE), back, (w, h), borderValue=0)
+    missing = (_skin_outline(mirrored, oval) & ~_skin_outline(placed, oval)).astype(np.float32) / 255
+    below = ((xs - eyes[0]) * down[0] + (ys - eyes[1]) * down[1]) > 0
+    # A little into the face too: its old edge (the shadow of a cheek turned away) goes.
+    grow = cv2.getStructuringElement(cv2.MORPH_ELLIPSE, (int(span) | 1, int(span) | 1))
+    missing = cv2.dilate(missing * below, grow) * (oval > 0)
+    missing = cv2.GaussianBlur(missing, (0, 0), max(1.0, span / 2))
+    weight = np.clip(side / span, 0, 1) * missing * amount
+    return (placed * (1 - weight[..., None]) + mirrored * weight[..., None]).round().astype(np.uint8), weight
+
+
+# How much of a hidden side is taken from the other side, at most (see _fill_far_side);
+# LOCAL_FAR_SIDE=0 turns it off. It mends the look (no room where a cheek should be) more than
+# the likeness: faces are not quite symmetric, and on a meme looking to the front, ArcFace read
+# the head 0.63 alike to another photo of the person with it, 0.68 without.
+FAR_SIDE = 1.0
+
+
 def paste(target: Image.Image, source: Image.Image, everyone: bool = False, person: str | None = None,
           source_person: str | None = None) -> tuple[Image.Image, Image.Image]:
     """`target` with the face of the person in `source` itself (its pixels: their expression,
@@ -483,6 +543,7 @@ def paste(target: Image.Image, source: Image.Image, everyone: bool = False, pers
         whole = np.vstack([back, [0, 0, 1]]) @ np.vstack([m_src, [0, 0, 1]])
         src_kps = _mirror(kps, src.shape[1]) if image is mirrored else kps
         placed = _bend(image, whole, src_kps, face.get("kps"), back, (w, h))
+        placed, _ = _fill_far_side(placed, image, src_kps, face.get("kps"), face.get("kps"))
         # The face's skin up to the hairline, and always its middle, brows to chin: what the
         # target had there (glasses, its eyes) must not show through.
         core = cv2.warpAffine(_core(SIZE), back, (w, h), borderValue=0)
@@ -569,15 +630,16 @@ def _fill_up(image: Any, mask: Any) -> Any:
 
 def head(target: Image.Image, source: Image.Image, everyone: bool = False,
          clear: Callable[[Any, Any], Any] | None = None, person: str | None = None,
-         source_person: str | None = None) -> tuple[Image.Image, Image.Image, Image.Image]:
+         source_person: str | None = None) -> tuple[Image.Image, Image.Image, Image.Image, Image.Image]:
     """`target` with the head of the person in `source` (hair and face, its own pixels) on its
     biggest head (or the one at `person`), or every head with `everyone`. First the old head is taken away: the head,
     down to under the chin (a beard), is cleared: filled from the room around it, and under
     the chin from the clothes below, then given to `clear(image, mask)` if there is one to be
     drawn again; nothing of it shows round the new one. Then the new head is put on,
     turned, scaled and moved to sit where the old one was (mirrored when it looks the other
-    way), with the old face's colour, light and sharpness. Returns the picture, where the new
-    head is and what was cleared (white)."""
+    way), with the old face's colour, light and sharpness; a side of the face the photo does
+    not show is filled from its other side (_fill_far_side). Returns the picture, where the
+    new head is, what was cleared and where a side was filled (white)."""
     import cv2
     import numpy as np
 
@@ -608,6 +670,8 @@ def head(target: Image.Image, source: Image.Image, everyone: bool = False,
         from_frame = np.linalg.inv(_head_matrix(face["kps"]))
         whole = from_frame @ to_frame  # source -> target
         placed = cv2.warpAffine(image, whole[:2], (w, h), flags=cv2.INTER_LANCZOS4, borderMode=cv2.BORDER_REFLECT)
+        landing = np.asarray(points, np.float64) @ whole[:2, :2].T + whole[:2, 2]
+        placed, filled = _fill_far_side(placed, image, points, landing, face["kps"])
         new = cv2.warpAffine(_head_area(cv2.warpAffine(mask_src, to_frame[:2], frame, flags=cv2.INTER_NEAREST)),
                              from_frame[:2], (w, h), flags=cv2.INTER_LINEAR)
         new = cv2.erode((new > 127).astype(np.uint8) * 255, np.ones((3, 3), np.uint8))  # no halo of the old background
@@ -625,7 +689,7 @@ def head(target: Image.Image, source: Image.Image, everyone: bool = False,
         face_mask = new & cv2.warpAffine(_shape(SIZE), to_photo, (w, h), borderValue=0)
         placed = _relight(placed, photo, face_mask, float(np.sqrt(max(1, np.count_nonzero(face_mask)))))
         placed = _match_sharpness(placed, photo, new)
-        heads.append((placed, new))
+        heads.append((placed, new, filled))
     if not heads:
         raise SwapError("düzenlenen fotoğraftaki yüzün duruşu okunamadı")
     grow = cv2.getStructuringElement(cv2.MORPH_ELLIPSE, (7, 7))
@@ -639,9 +703,12 @@ def head(target: Image.Image, source: Image.Image, everyone: bool = False,
         out = clear(out, cleared)
     out = np.asarray(out).astype(np.float32)
     new_all = np.zeros((h, w), dtype=np.float32)
-    for placed, new in heads:
+    filled_all = np.zeros((h, w), dtype=np.float32)
+    for placed, new, filled in heads:
         alpha = cv2.GaussianBlur(new.astype(np.float32) / 255.0, (0, 0), max(1.0, np.sqrt(np.count_nonzero(new)) / 120))
         out = out * (1 - alpha[..., None]) + placed.astype(np.float32) * alpha[..., None]
         new_all = np.maximum(new_all, alpha)
+        filled_all = np.maximum(filled_all, filled * alpha)
     picture = Image.fromarray(np.clip(out, 0, 255).round().astype(np.uint8))
-    return picture, Image.fromarray((new_all * 255).astype(np.uint8)), Image.fromarray(cleared)
+    as_mask = lambda a: Image.fromarray((np.clip(a, 0, 1) * 255).astype(np.uint8))
+    return picture, as_mask(new_all), Image.fromarray(cleared), as_mask(filled_all)

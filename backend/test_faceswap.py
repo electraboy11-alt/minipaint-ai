@@ -210,7 +210,7 @@ def test_a_head_comes_with_its_hair_and_what_is_left_of_the_old_one_is_redrawn(m
     masks = {source.size: src_person, target.size: person}
     monkeypatch.setattr(faces, "find", lambda img: found[img.size])
     monkeypatch.setattr(faces, "person_mask", lambda img, grow=0: Image.fromarray(masks[img.size]))
-    out, new, cleared = faceswap.head(target, source)
+    out, new, cleared, _ = faceswap.head(target, source)
     out = np.asarray(out).astype(int)
     assert out[190, 306].sum() < out[175, 306].sum() - 60  # the new face's mouth
     assert new.getpixel((306, 160)) > 200 and new.getpixel((306, 300)) == 0  # the head, not the body
@@ -220,3 +220,22 @@ def test_a_head_comes_with_its_hair_and_what_is_left_of_the_old_one_is_redrawn(m
     assert cleared.getpixel((238, 150)) == 255 and cleared.getpixel((306, 232)) == 255
     assert out[150, 238][1] > out[150, 238][0] + 20  # green, not the old skin
     assert (out[350:, :150] == (30, 90, 40)).all() and cleared.getpixel((50, 350)) == 0  # the room
+
+
+def test_a_side_the_photo_does_not_show_is_filled_from_the_other():
+    import cv2
+
+    # A face turned to the picture's right: its nose points there, and past its cheek on that
+    # side is the dark room. The head it goes on looks to the front.
+    image = np.full((300, 300, 3), 20, np.uint8)
+    cv2.ellipse(image, (140, 160), (60, 80), 0, 0, 360, (200, 150, 120), -1)
+    image[:, 190:] = 20
+    points = [[110, 130], [165, 130], [170, 165], [118, 200], [160, 200]]
+    front = [[110, 130], [170, 130], [140, 165], [115, 200], [165, 200]]
+    out, filled = faceswap._fill_far_side(image.copy(), image, points, points, front)
+    assert out[185, 195].astype(int).sum() > image[185, 195].astype(int).sum() + 150  # face, not room
+    assert (out[150:220, 90:130] == image[150:220, 90:130]).all()  # the side it shows stays
+    assert filled[185, 195] > 0.3 and filled[180, 100] == 0
+    # Looking that way too, nothing is missing: nothing is filled.
+    same, none = faceswap._fill_far_side(image.copy(), image, points, points, points)
+    assert (same == image).all() and not none.any()
