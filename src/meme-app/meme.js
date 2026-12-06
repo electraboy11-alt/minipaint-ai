@@ -5,7 +5,7 @@
  * no cost). Talks to the same Python backend as the editor (backend/), which holds the key.
  */
 import { LINE_HEIGHT, MAX_BOX_SHARE, MAX_SIZE_SHARE, fit_caption } from '../js/libs/meme-fit.js';
-import { route } from './router.js';
+import { route, faceFrom } from './router.js';
 
 const BACKEND_KEY = 'ai_backend_url';
 // Served by the backend itself (the desktop launcher): talk to the same address. Served by
@@ -354,6 +354,12 @@ async function submit(chosen = null) {
 	let swapLook = null;
 	if (!chosen && !captionMode && current && !paintMask) {
 		const asked = route(text);
+		if (asked.tool === 'swap' && facePhoto && faceFrom(text) === 'first') {
+			// "Soldakinin yüzünü sağdakine koy": the first photo is the face, the second is edited.
+			const face = current;
+			setCurrent(facePhoto, 'Düzenlenecek fotoğraf');
+			setFacePhoto(face);
+		}
 		if (asked.tool === 'swap' && facePhoto) {
 			swapLook = { ...LOOKS.find((l) => l.area === 'swap' && l.mode === asked.mode), face: facePhoto, everyone: asked.everyone };
 		} else if (asked.tool === 'swap') {

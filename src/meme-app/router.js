@@ -35,7 +35,32 @@ const FACE_LOOK = has(['yakisikli', 'guzel', 'cekici', 'genc', 'yasli', 'gulumse
 const BODY = has(['gogus', 'chest', 'kasl', 'kas\\b', 'fit\\b', 'zayif', 'sisman', 'gobek', 'karin', 'omuz', 'pazu', 'dovme', 'muscular', 'muscle', 'abs\\b', 'biceps', 'shoulder', 'tattoo', 'slim', 'fat\\b']);
 // A muscles change: the chest gets its own step after the arms (see meme.js chestRequest).
 const MUSCLES = has(['gogus', 'chest', 'pec', 'kasl', 'kas\\b', 'fit\\b', 'pazu', 'muscular', 'muscle', 'abs\\b', 'biceps']);
-const SWAP = has(['yuz ?degis', 'yuzleri ?degis', 'yuzunu ?degis', 'yuzumu', 'yuzunu koy', 'yuzunu yapistir', 'yuzu uyarla', 'yuzu oldugu gibi', 'kafasini koy', 'kafami koy', 'yuz ?takas', 'kafa ?degis', 'kafami', 'kafasini', 'sacimla birlikte', 'head ?swap', 'face ?swap', 'swap (the )?face']);
+const SWAP = has(['surat ?degis', 'suratini', 'suratimi', 'suratlari', 'yuz ?degis', 'yuzleri ?degis', 'yuzunu ?degis', 'yuzumu', 'yuzunu koy', 'yuzunu yapistir', 'yuzu uyarla', 'yuzu oldugu gibi', 'kafasini koy', 'kafami koy', 'yuz ?takas', 'kafa ?degis', 'kafami', 'kafasini', 'sacimla birlikte', 'head ?swap', 'face ?swap', 'swap (the )?face']);
+// "X'in yüzünü/suratını ... koy/yapıştır/yerleştir": a face put somewhere.
+const PUT_FACE = /(yuzunu|yuzumu|yuzu|suratini|suratimi|surati|kafasini|kafami|kafayi)[^.!?]*(koy|yapistir|yerlestir|gecir|tak|degistir|aktar)|\bput (the |his |her |my )?\S* ?(face|head)/;
+// Which of the two photos the face comes from: the first (shown on the left) or the second.
+const FIRST = '(soldaki|sol taraf|soldan|ilk|birinci|1\\.|left|first)';
+const SECOND = '(sagdaki|sag taraf|sagdan|ikinci|sonraki|2\\.|right|second)';
+const SOURCE = /(yuzu|suratini|suratimi|surati|kafasini|kafami|kafayi|face|head)/;
+
+/** 'first' or 'second': the photo whose face is wanted, by "soldaki ... suratını ..."; null when
+ * the text does not say (the second photo is the face then). */
+export function faceFrom(text) {
+	const t = fold(text);
+	const at = t.search(SOURCE);
+	if (at < 0) return null;
+	// The side named last before the face word ("soldaki adamın suratını").
+	const before = t.slice(0, at);
+	const near = (side) => { const m = [...before.matchAll(new RegExp('(^|[^a-z])' + side, 'g'))]; return m.length ? m[m.length - 1].index : -1; };
+	const first = near(FIRST);
+	const second = near(SECOND);
+	if (first < 0 && second < 0) {
+		// "sağdakine soldakinin yüzünü koy": only the target named before -> the other one.
+		return null;
+	}
+	return first > second ? 'first' : 'second';
+}
+
 // "herkesin" / "tüm yüzler": every face in the photo, not only the biggest.
 // "olduğu gibi koy": the other face itself, not its identity drawn into this one.
 const PASTE = has(['oldugu gibi', 'komple', 'aynen', 'yapistir', 'as it is', 'paste']);
@@ -61,7 +86,7 @@ export function route(text) {
 		const words = quoted[1].trim();
 		return { tool: 'caption', caption: BOTTOM.test(t) ? ' | ' + words : words, label: 'Yazı ekleniyor' };
 	}
-	if (SWAP.test(t)) {
+	if (SWAP.test(t) || PUT_FACE.test(t)) {
 		return { tool: 'swap', everyone: EVERYONE.test(t), mode: HEAD.test(t) ? 'head' : PASTE.test(t) ? 'paste' : 'swap', label: 'Yüz değiştiriliyor' };
 	}
 	if (SHARPEN.test(t)) {

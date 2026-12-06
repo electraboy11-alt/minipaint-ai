@@ -891,15 +891,12 @@ def swap(image: Image.Image, face: Image.Image, everyone: bool = False, mode: st
 
 
 def _clear_head(image: Any, mask: Any) -> Any:
-    """The old head taken away before a new one is put on: filled from around it first (no
-    model), then drawn again by the inpainting model as background, neck and collar."""
+    """The old head, already filled from around it (faceswap.head), drawn again by the
+    inpainting model as background, neck and collar before the new head is put on."""
     import numpy as np
 
-    import faceswap
-
-    plain = Image.fromarray(faceswap.clear_plain(image, mask))
     _note("clearing the old head")
-    return np.asarray(_blend_face(plain, Image.fromarray(mask), CLEAR_PROMPT, 1.0, ""))
+    return np.asarray(_blend_face(Image.fromarray(image), Image.fromarray(mask), CLEAR_PROMPT, 1.0, ""))
 
 
 def _blend_face(picture: Image.Image, area: Image.Image, prompt: str = SWAP_PROMPT, strength: float = SWAP_BLEND,

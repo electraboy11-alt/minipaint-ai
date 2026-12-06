@@ -307,10 +307,13 @@ def _match_sharpness(face: Any, photo: Any, mask: Any) -> Any:
         return face
 
     def detail(img: Any) -> float:
-        return float(cv2.Laplacian(cv2.cvtColor(img, cv2.COLOR_RGB2GRAY), cv2.CV_32F)[inside].var())
+        # Edges a pixel or more wide, not grain or JPEG noise: a blurry, noisy meme has
+        # little of the first and much of the second (its grain is put back later).
+        grey = cv2.GaussianBlur(cv2.cvtColor(img, cv2.COLOR_RGB2GRAY), (0, 0), 1.0)
+        return float(cv2.Laplacian(grey, cv2.CV_32F)[inside].var())
 
     want = detail(photo)
-    for sigma in (0.0, 0.6, 1.0, 1.5, 2.2, 3.0, 4.0):
+    for sigma in (0.0, 0.6, 1.0, 1.5, 2.2, 3.0, 4.0, 5.5):
         out = face if sigma == 0 else cv2.GaussianBlur(face, (0, 0), sigma)
         if detail(out) <= want * 1.15:
             return out
@@ -499,15 +502,22 @@ def _fill_up(image: Any, mask: Any) -> Any:
     for x in np.flatnonzero(mask.any(axis=0)):
         rows = np.flatnonzero(mask[:, x])
         out[rows, x] = image[min(h - 1, rows[-1] + 1), x]
-    return out
+    # Smoothed sideways inside the area, so a tie or a collar edge below does not run up
+    # in stripes.
+    import cv2
+
+    width = max(3, int(np.sqrt(np.count_nonzero(mask)) / 4)) | 1
+    soft = cv2.blur(out, (width, 1))
+    return np.where(mask[..., None] > 0, soft, image)
 
 
 def head(target: Image.Image, source: Image.Image, everyone: bool = False,
          clear: Callable[[Any, Any], Any] | None = None) -> tuple[Image.Image, Image.Image, Image.Image]:
     """`target` with the head of the person in `source` (hair and face, its own pixels) on its
     biggest head, or every head with `everyone`. First the old head is taken away: the head,
-    down to under the chin (a beard), is cleared by `clear(image, mask)` (default
-    clear_plain), so nothing of it shows round the new one. Then the new head is put on,
+    down to under the chin (a beard), is cleared: filled from the room around it, and under
+    the chin from the clothes below, then given to `clear(image, mask)` if there is one to be
+    drawn again; nothing of it shows round the new one. Then the new head is put on,
     turned, scaled and moved to sit where the old one was (mirrored when it looks the other
     way), with the old face's colour, light and sharpness. Returns the picture, where the new
     head is and what was cleared (white)."""
@@ -565,8 +575,12 @@ def head(target: Image.Image, source: Image.Image, everyone: bool = False,
     under_all = cv2.dilate(under_all, grow) & ~cv2.dilate(old_all, grow)
     cleared = cv2.dilate(old_all, grow)
     # Under the chin: the clothes below carried up; the head: the room around it drawn in.
-    out = np.asarray((clear or clear_plain)(_fill_up(photo, under_all), cleared)).astype(np.float32)
+    # Then `clear` may draw the whole cleared area again (the inpainting model).
+    out = clear_plain(_fill_up(photo, under_all), cleared)
     cleared |= under_all
+    if clear is not None:
+        out = clear(out, cleared)
+    out = np.asarray(out).astype(np.float32)
     new_all = np.zeros((h, w), dtype=np.float32)
     for placed, new in heads:
         alpha = cv2.GaussianBlur(new.astype(np.float32) / 255.0, (0, 0), max(1.0, np.sqrt(np.count_nonzero(new)) / 120))
