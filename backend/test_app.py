@@ -126,11 +126,14 @@ class FakeLocal:
         return png(*image.size)
 
     def swap(self, image, face, everyone=False, mode="swap", person=None, source_person=None, both=False,
-             adjust=None, preview=False):
+             adjust=None, preview=False, more=None, hair=""):
         self.calls.append(("swap", image.size, face and face.size, everyone, mode, person, source_person, both))
         self.adjusted = (adjust, preview)
+        self.more, self.hair = [m.size for m in more or []], hair
         if face and face.size == (1, 1):
             raise RuntimeError("Blocked: yüz fotoğrafında yüz bulamadım")
+        if more:
+            return png(*image.size), "", ["Yüz fotoğrafı karanlık."]
         return png(*image.size)
 
     def sharpen(self, image):
@@ -353,6 +356,17 @@ def test_a_face_swap_runs_on_this_computer_and_says_plainly_when_there_is_no_fac
     assert r.status_code == 422 and r.json()["detail"] == "yüz fotoğrafında yüz bulamadım"
     monkeypatch.setenv("AI_PROVIDER", "openai")
     assert client.post("/api/swap", files=files).status_code == 400 and not fake.calls
+
+
+def test_more_photos_of_the_person_and_their_hair_reach_the_swap_and_advice_comes_back(local, fake):
+    files = [("image", ("i.png", png(8, 6), "image/png")), ("face", ("f.png", png(4, 4), "image/png")),
+             ("more_faces", ("m1.png", png(5, 5), "image/png")), ("more_faces", ("m2.png", png(6, 6), "image/png"))]
+    r = client.post("/api/swap", files=files, data={"hair": "short-curly:black"})
+    assert r.status_code == 200 and r.json()["advice"] == ["Yüz fotoğrafı karanlık."]
+    assert local.more == [(5, 5), (6, 6)] and local.hair == "short-curly:black"
+    assert client.post("/api/swap", files=files, data={"hair": "purple-mohawk"}).status_code == 422
+    many = files[:2] + [("more_faces", (f"m{i}.png", png(5, 5), "image/png")) for i in range(5)]
+    assert client.post("/api/swap", files=many).status_code == 422
 
 
 def test_the_update_token_is_kept_and_never_sent_back(tmp_path, monkeypatch):

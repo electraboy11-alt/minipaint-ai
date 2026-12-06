@@ -55,7 +55,30 @@
 			<span class="face-chip" id="face-chip" hidden>
 				<img id="face-img" alt="Yüzü gelecek fotoğraf">
 				<span>Gelecek yüz</span>
+				<span id="face-more" hidden></span>
 				<button type="button" class="chip-x" id="face-clear" aria-label="Yüz fotoğrafını kaldır">&times;</button>
+				<label class="hair-pick">Saçın
+					<select id="hair-style" title="Kafa yeniden çizilirken saçın böyle çizilir; bu tarayıcıda saklanır">
+						<option value="">kendiliğinden</option>
+						<option value="short-straight">kısa düz</option>
+						<option value="short-curly">kısa kıvırcık</option>
+						<option value="wavy">dalgalı</option>
+						<option value="long-straight">uzun düz</option>
+						<option value="long-curly">uzun kıvırcık</option>
+						<option value="buzz">çok kısa (asker tıraşı)</option>
+						<option value="bald">kel</option>
+					</select>
+				</label>
+				<label class="hair-pick">Rengi
+					<select id="hair-colour">
+						<option value="">kendiliğinden</option>
+						<option value="black">siyah</option>
+						<option value="brown">kahverengi</option>
+						<option value="blond">sarı</option>
+						<option value="red">kızıl</option>
+						<option value="grey">gri</option>
+					</select>
+				</label>
 			</span>
 			<div class="photo-tray" id="photo-tray" role="group" aria-label="Diğer fotoğraflar" hidden></div>
 		</div>

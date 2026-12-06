@@ -409,3 +409,66 @@ def test_a_hand_in_front_of_the_face_is_found_but_not_the_lips_nor_a_face_not_ch
     assert faceswap.occluders(photo, Image.new("L", photo.size, 0)) is None
     monkeypatch.setenv("LOCAL_OCCLUSION", "0")
     assert faceswap.occluders(photo, everywhere) is None
+
+
+def test_more_photos_of_the_person_are_averaged_into_the_identity_but_not_someone_else(monkeypatch):
+    import faces
+
+    def unit(*v):
+        v = np.array(v + (0.0,) * (512 - len(v)), dtype=np.float32)
+        return v / np.linalg.norm(v)
+
+    ids = {10: unit(1, 0.4), 20: unit(1, -0.4), 30: unit(0, 0, 1)}  # by the photo's colour
+    monkeypatch.setattr(faceswap, "face_id", lambda rgb, kps: ids[int(rgb[0, 0, 0])])
+    monkeypatch.setattr(faces, "find", lambda img: [] if img.getpixel((0, 0))[0] == 40 else [face_at(0, 0, 50)])
+    photo = lambda c: Image.new("RGB", (60, 60), (c, c, c))
+    own = faceswap.who(photo(10), face_at(0, 0, 50))
+    both = faceswap.who(photo(10), face_at(0, 0, 50), [photo(20), photo(30), photo(40)])
+    # The same person's other photo pulls the identity to the middle; someone else and a
+    # photo with no face change nothing.
+    assert float(both @ unit(1, 0)) > float(own @ unit(1, 0)) + 0.05
+    assert abs(float(both @ unit(0, 0, 1))) < 1e-6 and abs(float(np.linalg.norm(both)) - 1) < 1e-5
+
+
+def test_a_small_dark_or_turned_face_photo_is_told_but_a_good_one_is_not(monkeypatch):
+    import faces
+
+    def face(x, y, size, turned=0.0):
+        f = face_at(x, y, size)
+        f["kps"][2][0] += turned * size * 0.3
+        return f
+
+    target = Image.new("RGB", (300, 300), (150, 120, 100))
+    for source, found, expect in (
+            (Image.new("RGB", (310, 300), (200, 160, 140)), face(50, 50, 200), 0),
+            (Image.new("RGB", (310, 300), (200, 160, 140)), face(50, 50, 60), 1),  # small
+            (Image.new("RGB", (310, 300), (30, 25, 20)), face(50, 50, 200), 1),  # dark
+            (Image.new("RGB", (310, 300), (200, 160, 140)), face(50, 50, 200, turned=1.0), 1)):
+        monkeypatch.setattr(faces, "find", lambda img, f=found: [f] if img.size == (310, 300) else [face(50, 50, 200)])
+        assert len(faceswap.advise(target, source)) == expect
+
+
+def test_glasses_are_found_where_the_face_parser_sees_them_and_a_speck_is_not_glasses(monkeypatch):
+    import cv2
+
+    import faces
+
+    photo = Image.new("RGB", (400, 400), (200, 150, 120))
+    face = face_at(100, 100, 200)
+    monkeypatch.setattr(faces, "find", lambda img: [face])
+    size = faceswap.PARSING_SIZE
+    m, _ = cv2.estimateAffinePartial2D(np.float32(face["kps"]), np.float32(faceswap.FFHQ) * size)
+    to_photo = lambda x, y: tuple(round(v) for v in cv2.transform(np.float32([[[x, y]]]), cv2.invertAffineTransform(m))[0, 0])
+
+    def parser(*boxes):  # skin everywhere, glasses in the boxes
+        parts = np.zeros((1, 19, size, size), dtype=np.float32)
+        parts[0, 1] = 1
+        for x0, y0, x1, y1 in boxes:
+            parts[0, faceswap.GLASSES_LABEL, y0:y1, x0:x1] = 2
+        monkeypatch.setattr(faceswap, "_parsing_model", lambda: Session(parts))
+
+    parser((170, 225, 350, 260))  # across the eyes
+    lenses = faceswap.glasses(photo)
+    assert lenses.getpixel(to_photo(260, 242)) == 255 and lenses.getpixel(to_photo(260, 400)) == 0
+    parser((250, 240, 256, 246))
+    assert faceswap.glasses(photo) is None

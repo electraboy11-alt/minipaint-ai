@@ -11,6 +11,10 @@ from FaceFusion's model assets (github.com/facefusion/facefusion-assets):
 - xseg_1.onnx (about 70 MB, fetched the first time it is needed, optional): which pixels of a
   face are the face and which are in front of it (a hand, a phone, a microphone), so what is
   in front is kept. XSeg from DeepFaceLab, as converted by FaceFusion; GPL-3.0.
+- bisenet_resnet_34.onnx (about 94 MB, fetched the first time it is needed, optional): the
+  parts of a face (skin, eyes, glasses, hair...), so glasses the person does not wear are
+  taken off the face they go on. BiSeNet by yakhyo/face-parsing (code MIT; the weights are
+  trained on CelebAMask-HQ, for non-commercial use only).
 InsightFace releases these models for non-commercial use only: fine for personal memes, not
 for an app that is sold. Both run with onnxruntime on the processor (a 128 px face is fast).
 
@@ -37,6 +41,7 @@ MODELS = {
 # Fetched only when needed; the swap works without them.
 EXTRA = {
     "points": ("2dfan4.onnx", "678c6fa539d52335a31c980feefdf4a6e02d781d83dce00af8a894f114557285", 97904803),
+    "parsing": ("bisenet_resnet_34.onnx", "4a0b8c958a3c938913bd06a8365dbb3c8761afba6ecbf0d14b3b1f77eb230c96", 93632546),
     "occlusion": ("xseg_1.onnx", "c4d1498b8a03b5fe2a3a5d2ef2a0402ab03bd51edaf5b2d8d5fb764702a97dd3", 70324286,
                   "https://github.com/facefusion/facefusion-assets/releases/download/models-3.1.0/"),
 }
@@ -148,11 +153,88 @@ def face_id(rgb: Any, kps: Any) -> Any:
 
 def identity(rgb: Any, kps: Any) -> Any:
     """The face's identity, as the swapper reads it (unit length)."""
+    return _latent(face_id(rgb, kps))
+
+
+def _latent(who: Any) -> Any:
+    """An identity (face_id) as the swapper reads it (unit length)."""
     import numpy as np
 
     _, _, emap = _models()
-    latent = face_id(rgb, kps) @ emap
+    latent = who @ emap
     return (latent / np.linalg.norm(latent)).astype(np.float32)[None]
+
+
+MORE_PHOTOS = 4  # more photos of the same person, beside the face's own
+
+
+def who(source: Image.Image, face: dict[str, Any], more: list[Image.Image] | None = None) -> Any:
+    """The identity (face_id) of `face` in `source`, together with the biggest face in each of
+    `more` (other photos of the same person, at most MORE_PHOTOS): their mean, unit length.
+    One photo carries its light, angle and expression into the identity; several average
+    those away. A photo in `more` without a face, or of someone else (not alike to the face
+    at all), is left out."""
+    import numpy as np
+
+    import faces
+
+    own = face_id(np.asarray(source.convert("RGB")), face.get("kps"))
+    found = [own]
+    for photo in (more or [])[:MORE_PHOTOS]:
+        rgb = np.asarray(photo.convert("RGB"))
+        seen = [f for f in faces.find(photo.convert("RGB")) if f.get("kps") is not None]
+        if not seen:
+            continue
+        biggest = max(seen, key=lambda f: f["w"] * f["h"])
+        other = face_id(rgb, biggest["kps"])
+        if float(other @ own) > SAME_PERSON:
+            found.append(other)
+    mean = np.mean(found, axis=0)
+    return (mean / np.linalg.norm(mean)).astype(np.float32)
+
+
+def turn(kps: Any) -> float:
+    """How far the face is turned to the side (its five points): the nose's distance from the
+    middle of the eyes, along the eyes, in eye distances; 0 facing the camera."""
+    import numpy as np
+
+    k = np.asarray(kps, dtype=np.float64)
+    across = k[1] - k[0]
+    span = float(np.linalg.norm(across)) or 1.0
+    return float((k[2] - (k[0] + k[1]) / 2) @ (across / span)) / span
+
+
+SMALL_FACE = 90  # px: a face smaller than this in the face photo gives little to go by
+DARK_FACE = 70  # mean lightness (0-255) of a face too dark to show its features
+TURNED = 0.35  # a face turned this much (see turn) shows one cheek and hides the other
+
+
+def advise(target: Image.Image, source: Image.Image, person: str | None = None,
+           source_person: str | None = None, more: bool = False) -> list[str]:
+    """What would make a better result (in the app's words): a face photo whose face is small,
+    dark, or turned to the side (the identity is read from it; the face it goes on keeps its
+    own pose whichever way the photo's face looks). more: other photos of the person are
+    given too, so one turned face matters less."""
+    import cv2
+    import numpy as np
+
+    src, _ = _faces(target, source, person, source_person)
+    said = []
+    if max(src["w"], src["h"]) < SMALL_FACE:
+        said.append("Yüz fotoğrafındaki yüz küçük; yüzün daha yakından çekildiği bir fotoğraf daha iyi sonuç verir.")
+    rgb = np.asarray(source.convert("RGB"))
+    x0, y0 = max(0, round(src["x"])), max(0, round(src["y"]))
+    box = rgb[y0:round(src["y"] + src["h"]), x0:round(src["x"] + src["w"])]
+    if box.size and cv2.cvtColor(np.ascontiguousarray(box), cv2.COLOR_RGB2LAB)[..., 0].mean() < DARK_FACE:
+        said.append("Yüz fotoğrafı karanlık; daha aydınlık bir fotoğraf daha iyi sonuç verir.")
+    if not more and src.get("kps") is not None and abs(turn(src["kps"])) > TURNED:
+        said.append("Yüz fotoğrafında yüz yana dönük; önden çekilmiş bir fotoğraf ya da aynı kişinin birkaç "
+                    "fotoğrafı (“+ Aynı kişi”) daha iyi sonuç verir.")
+    return said
+
+
+# ArcFace's likeness of two photos of one person is mostly above 0.3; of two people, about 0.
+SAME_PERSON = 0.15
 
 
 # How many times the face is swapped, each time on the picture the last swap made (found and
@@ -259,32 +341,35 @@ def _faces(target: Image.Image, source: Image.Image, person: str | None = None,
 
 def swap(target: Image.Image, source: Image.Image, enlarge: Callable[[Image.Image], Image.Image] | None = None,
          everyone: bool = False, person: str | None = None,
-         source_person: str | None = None, passes: int | None = None) -> tuple[Image.Image, Image.Image]:
+         source_person: str | None = None, passes: int | None = None,
+         more: list[Image.Image] | None = None) -> tuple[Image.Image, Image.Image]:
     """`target` with the identity of the person in `source` (its biggest face) drawn on its
     biggest face (the one at `person`, see PLACES), or on every face with `everyone`: the target's pose, expression and light
     stay. Returns the picture and where it changed (white).
     enlarge: draws a 128 px face 4x bigger (super-resolution), used when the face in the photo
     is bigger than the swapper draws it. The face is swapped PASSES times, each on the last
-    result, so more of the old face goes (`passes` times when given)."""
+    result, so more of the old face goes (`passes` times when given). more: other photos of
+    the same person (see who)."""
     import numpy as np
 
-    picture, changed = _swap_once(target, source, enlarge, everyone, person, source_person)
+    src_face, _ = _faces(target, source, person, source_person)
+    latent = _latent(who(source, src_face, more))
+    picture, changed = _swap_once(target, source, enlarge, everyone, person, source_person, latent)
     for _ in range((PASSES if passes is None else passes) - 1):
         try:
-            picture, more = _swap_once(picture, source, enlarge, everyone, person, source_person)
+            picture, again = _swap_once(picture, source, enlarge, everyone, person, source_person, latent)
         except SwapError:
             break  # the new face not found again: keep what there is
-        changed = Image.fromarray(np.maximum(np.asarray(changed), np.asarray(more)))
+        changed = Image.fromarray(np.maximum(np.asarray(changed), np.asarray(again)))
     return picture, changed
 
 
 def _swap_once(target: Image.Image, source: Image.Image, enlarge: Callable[[Image.Image], Image.Image] | None,
-               everyone: bool, person: str | None, source_person: str | None) -> tuple[Image.Image, Image.Image]:
+               everyone: bool, person: str | None, source_person: str | None, latent: Any) -> tuple[Image.Image, Image.Image]:
     import cv2
     import numpy as np
 
-    src_face, targets = _faces(target, source, person, source_person)
-    latent = identity(np.asarray(source.convert("RGB")), src_face.get("kps"))
+    _, targets = _faces(target, source, person, source_person)
     rgb = np.asarray(target.convert("RGB"))
     h, w = rgb.shape[:2]
     out = rgb.astype(np.float32)
@@ -336,6 +421,50 @@ def _points_model() -> Any | None:
 
 def _occlusion_model() -> Any | None:
     return _extra_model("occlusion")
+
+
+def _parsing_model() -> Any | None:
+    return _extra_model("parsing")
+
+
+PARSING_SIZE = 512  # the face as BiSeNet reads it, lined up as in FFHQ
+FFHQ = ((0.37691676, 0.46864664), (0.62285697, 0.46912813), (0.50123859, 0.61331904),
+        (0.39308822, 0.72541100), (0.61150205, 0.72490465))
+GLASSES_LABEL = 6  # of BiSeNet's 19 parts of a face (CelebAMask-HQ)
+GLASSES_MIN = 0.004  # of the read face: fewer pixels of glasses than this is a mistake
+
+
+def glasses(photo: Image.Image, place: str | None = None) -> Image.Image | None:
+    """Where the glasses of the biggest face in `photo` (the one at `place`, see PLACES) are
+    (white, a little wider), or None when it wears none, or without the model. BiSeNet reads
+    a sharp face well; on a blurry one it may see no glasses (the head drawn again then keeps
+    them off anyway)."""
+    import cv2
+    import numpy as np
+
+    import faces
+
+    found = [f for f in faces.find(photo.convert("RGB")) if f.get("kps") is not None]
+    if not found:
+        return None
+    face = pick(found, place, "fotoğrafta") if place else max(found, key=lambda f: f["w"] * f["h"])
+    model = _parsing_model()
+    if model is None:
+        return None
+    rgb = np.asarray(photo.convert("RGB"))
+    m, _ = cv2.estimateAffinePartial2D(np.array(face["kps"], dtype=np.float32), np.array(FFHQ, dtype=np.float32) * PARSING_SIZE,
+                                       method=cv2.LMEDS)
+    if m is None:
+        return None
+    crop = cv2.warpAffine(rgb, m, (PARSING_SIZE, PARSING_SIZE), borderMode=cv2.BORDER_REFLECT).astype(np.float32) / 255
+    blob = ((crop - (0.485, 0.456, 0.406)) / (0.229, 0.224, 0.225)).transpose(2, 0, 1)[None].astype(np.float32)
+    parts = model.run(None, {model.get_inputs()[0].name: blob})[0][0].argmax(0)
+    on = (parts == GLASSES_LABEL).astype(np.uint8) * 255
+    if np.count_nonzero(on) < GLASSES_MIN * PARSING_SIZE * PARSING_SIZE:
+        return None
+    on = cv2.dilate(on, cv2.getStructuringElement(cv2.MORPH_ELLIPSE, (15, 15)))
+    back = cv2.warpAffine(on, cv2.invertAffineTransform(m), (rgb.shape[1], rgb.shape[0]), flags=cv2.INTER_LINEAR, borderValue=0)
+    return Image.fromarray(np.where(back > 127, 255, 0).astype(np.uint8))
 
 
 OCCLUSION_SIZE = 256  # the face as XSeg reads it
@@ -468,7 +597,8 @@ class Head(NamedTuple):
 
 
 def heads(target: Image.Image, source: Image.Image, everyone: bool = False, person: str | None = None,
-          source_person: str | None = None, photo: Image.Image | None = None) -> list[Head]:
+          source_person: str | None = None, photo: Image.Image | None = None,
+          more: list[Image.Image] | None = None) -> list[Head]:
     """For each face to change in `target` (as swap picks them): the identity of the face taken
     from `source` (face_id), the head round the face (white: the face, the hair and the ears,
     an oval tilted with the face), to be drawn again with that identity, the face below the
@@ -479,7 +609,7 @@ def heads(target: Image.Image, source: Image.Image, everyone: bool = False, pers
 
     src_face, targets = _faces(target, source, person, source_person)
     src_rgb = np.asarray(source.convert("RGB"))
-    who = face_id(src_rgb, src_face.get("kps"))
+    identity_of = who(source, src_face, more)
     src_points = face_points(src_rgb, src_face)
     own = (src_rgb, src_points) if src_points is not None else None
     out = []
@@ -505,7 +635,7 @@ def heads(target: Image.Image, source: Image.Image, everyone: bool = False, pers
         yy, xx = np.mgrid[:target.height, :target.width]
         above_eyes = (xx - eyes[0]) * up[0] + (yy - eyes[1]) * up[1]
         below = np.clip((span * 0.45 - above_eyes) / (span * 0.3), 0, 1) * (mask > 0)
-        out.append(Head(who, Image.fromarray(mask), Image.fromarray((below * 255).astype(np.uint8)), points, own))
+        out.append(Head(identity_of, Image.fromarray(mask), Image.fromarray((below * 255).astype(np.uint8)), points, own))
     return out
 
 

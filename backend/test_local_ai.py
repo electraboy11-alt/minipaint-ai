@@ -127,6 +127,7 @@ class FillPipe:
         from types import SimpleNamespace
 
         self.prompts.append(prompt)
+        self.negatives = getattr(self, "negatives", []) + [kw.get("negative_prompt", "")]
         self.control = kw.get("control_image")
         self.strengths = getattr(self, "strengths", []) + [kw.get("strength")]
         flagged = len(self.prompts) <= self.hidden
@@ -328,6 +329,28 @@ def test_the_drawn_part_gets_the_grain_of_the_photo():
     out = np.asarray(local_ai.match_grain(smooth, photo, area), dtype=np.float32)
     assert out[60:140, 60:140].std() > 3  # grainy where drawn
     assert out[:40].std() == 0  # nothing added outside
+
+
+def test_the_drawn_part_is_saved_as_low_a_jpeg_as_the_photo_was_and_a_clean_photo_stays_clean():
+    import numpy as np
+
+    rng = np.random.default_rng(2)
+    yy, xx = np.mgrid[:256, :256]
+    scene = (np.stack([xx, yy, (xx + yy) // 2], axis=-1) * 0.8 + rng.normal(0, 6, (256, 256, 3))).clip(0, 255).astype(np.uint8)
+    buf = io.BytesIO()
+    Image.fromarray(scene).save(buf, "JPEG", quality=15)
+    photo = Image.open(io.BytesIO(buf.getvalue())).convert("RGB")
+    drawn = Image.fromarray(np.roll(scene, 40, axis=1))  # a new, clean face in the middle
+    area = Image.new("L", (256, 256), 0)
+    area.paste(255, (64, 64, 192, 192))
+    filled = Image.composite(drawn, photo, area)
+    inside = np.zeros((256, 256), bool)
+    inside[64:192, 64:192] = True
+    out = local_ai.match_jpeg(filled, photo, area)
+    assert local_ai.blockiness(out, inside) > local_ai.blockiness(filled, inside) + 0.3
+    assert (np.asarray(out)[:60] == np.asarray(filled)[:60]).all()  # nothing changes outside
+    clean = Image.fromarray(scene)
+    assert local_ai.match_jpeg(Image.composite(drawn, clean, area), clean, area) == Image.composite(drawn, clean, area)
 
 
 class SkinPipe(FillPipe):
@@ -557,7 +580,7 @@ def test_a_new_face_is_drawn_over_lightly_close_up_and_only_there(card, monkeypa
     assert len(pipe.strengths) == 1 and out.getpixel((400, 260)) == swapped.getpixel((400, 260))
     # "Yüzlerini değiştir": the two faces of one photo trade places, each taken as it was.
     calls = []
-    def record(picture, face, enlarge, everyone, to, take):
+    def record(picture, face, enlarge, everyone, to, take, **_):
         calls.append((picture.size, face.getpixel((0, 0)), to, take))
         return picture.copy(), area.copy()
     monkeypatch.setattr(faceswap, "swap", record)
@@ -660,6 +683,23 @@ def test_a_swapped_head_is_drawn_again_as_the_person_then_swapped_once_more(card
         assert out.getpixel((330, 130)) != photo.getpixel((330, 130))  # the hair above the face is new
         for far in ((10, 10), (790, 590), (200, 260), (600, 260)):
             assert out.getpixel(far) == photo.getpixel(far)
+        assert all("eyeglasses" in n for n in pipe.negatives[:2])  # no glasses: none drawn
+    # The old face wore glasses, the person does not: they are taken off first. The person's
+    # own glasses are drawn on them.
+    lenses = Image.new("L", photo.size, 0)
+    lenses.paste(255, (360, 230, 440, 250))
+    for wears in (False, True):
+        monkeypatch.setattr(faceswap, "glasses", lambda img, place, w=wears: lenses if w or img.size == photo.size else None)
+        monkeypatch.setattr(local_ai, "_face_id_missing", False)
+        pipe = FaceIdPipe()
+        monkeypatch.setattr(local_ai, "_inpaint", lambda: (pipe, True))
+        local_ai.swap(photo, Image.new("RGB", (50, 50)))
+        if wears:
+            assert local_ai.GLASSES_PROMPT not in pipe.prompts and "wearing eyeglasses" in pipe.prompts[0]
+            assert "eyeglasses" not in pipe.negatives[0]
+        else:
+            assert pipe.prompts[0] == local_ai.GLASSES_PROMPT and pipe.strengths[0] == 1.0
+            assert pipe.strengths[1:3] == [local_ai.REDRAW_STRENGTH] * 2
 
 
 def test_the_fast_speed_draws_in_fewer_steps_smaller_and_once(card, monkeypatch):

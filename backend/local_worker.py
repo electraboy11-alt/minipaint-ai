@@ -64,7 +64,8 @@ def main() -> int:
                 png = local_ai.swap(picture(req["image"]), picture(req["face"]), bool(req.get("everyone")),
                                      req.get("mode") or "swap", req.get("person") or None,
                                      req.get("source_person") or None, bool(req.get("both")),
-                                     req.get("adjust") or None, bool(req.get("preview")))
+                                     req.get("adjust") or None, bool(req.get("preview")),
+                                     [picture(m) for m in req.get("more") or []], req.get("hair") or "")
             elif req.get("op") == "sharpen":
                 png = local_ai.sharpen(picture(req["image"]))
             elif req.get("op") == "edit":
@@ -72,7 +73,8 @@ def main() -> int:
                                      bool(req.get("keep_print")))
             else:
                 raise ValueError(f"unknown op {req.get('op')!r}")
-            answer = {"ok": True, "image": base64.b64encode(png).decode("ascii"), "prompt": prompt}
+            answer = {"ok": True, "image": base64.b64encode(png).decode("ascii"), "prompt": prompt,
+                      "advice": list(local_ai.advice) if req.get("op") == "swap" else []}
         except Exception as e:
             answer = {"ok": False, "error": f"{type(e).__name__}: {e}"}
         try:

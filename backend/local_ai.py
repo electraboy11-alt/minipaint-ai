@@ -746,7 +746,7 @@ def crop_box(area: Image.Image, side: int = 512) -> tuple[int, int, int, int] | 
 
 def _fill(prompt: str, rgb: Image.Image, mask: Image.Image, strength: float | None = None,
           lines: str = "", keep_print: bool = False, side: int = 512,
-          identity: Any = None, points: Any = None, refine: bool = True) -> tuple[Image.Image, Image.Image]:
+          identity: Any = None, points: Any = None, refine: bool = True, avoid: str = "") -> tuple[Image.Image, Image.Image]:
     """Fills the painted area. Returns the whole picture (unchanged outside the area) and
     what the model drew. identity: a face's identity (faceswap.face_id) the drawn face takes,
     when the face-identity adapter is loaded (see _face_id_on). points: a face's 68 points
@@ -793,7 +793,7 @@ def _fill(prompt: str, rgb: Image.Image, mask: Image.Image, strength: float | No
     face = _face_px(rgb)
     for attempt in range(BLOCKED_RETRIES + 1):
         result = _fill_once(pipe, prompt if attempt == 0 else prompt + DRESSED, turbo, dedicated, crop, crop_area, w, h, strength,
-                            control, identity, scale, end)
+                            control, identity, scale, end, avoid)
         flagged = _flagged(result, crop, crop_area, w, h, face * (w / crop.size[0]) ** 2 if face else None)
         if not flagged:
             break
@@ -928,7 +928,34 @@ HEAD_BLEND = 0.35
 # for non-commercial use only.
 FACE_ID = ("h94/IP-Adapter-FaceID", "ip-adapter-faceid_sd15.bin")
 REDRAW_PROMPT = "photo of a person, natural hair, natural skin, natural lighting"
-REDRAW_STRENGTH = 0.7  # the pose and the light of the photo stay; the face and hair are new
+# What would make the last swap better (faceswap.advise), said under its result.
+advice: list[str] = []
+
+# The person's hair, as the user describes it once (kept in the browser): "style:colour".
+HAIR_STYLES = {"short-straight": "short straight", "short-curly": "short curly", "long-straight": "long straight",
+               "long-curly": "long curly", "wavy": "wavy", "buzz": "buzz cut", "bald": "bald head"}
+HAIR_COLOURS = {"black": "black", "brown": "brown", "blond": "blond", "red": "red", "grey": "grey"}
+
+
+def hair_ok(hair: str) -> bool:
+    style, _, colour = (hair or "").partition(":")
+    return (not style or style in HAIR_STYLES) and (not colour or colour in HAIR_COLOURS)
+
+
+def hair_words(hair: str) -> str:
+    """The hair in the words of the redraw prompt (", short curly black hair"); "" for none."""
+    if not hair_ok(hair):
+        return ""
+    style, _, colour = (hair or "").partition(":")
+    if style == "bald":
+        return ", bald head"
+    words = " ".join(w for w in (HAIR_STYLES.get(style, ""), HAIR_COLOURS.get(colour, "")) if w)
+    return f", {words} hair" if words else ""
+
+
+REDRAW_STRENGTH = 0.7
+NO_GLASSES = ", eyeglasses, glasses, sunglasses"  # kept off a head drawn for a person without
+GLASSES_PROMPT = "natural eyes, bare face without glasses, skin"  # where the old face's glasses were  # the pose and the light of the photo stay; the face and hair are new
 # The old face's pose and expression (its 68 points, faceswap.face_points) kept in the head
 # drawn again: ControlNet 1.1 OpenPose by lllyasviel (about 0.7 GB in fp16; CreativeML
 # OpenRAIL-M), given the points as OpenPose draws a face, and told them in words
@@ -975,9 +1002,11 @@ def _face_id_off(pipe: Any) -> None:
         unload()
 
 
-def _redraw_heads(picture: Image.Image, heads: list[Any]) -> Image.Image | None:
+def _redraw_heads(picture: Image.Image, heads: list[Any], hair: str = "", glasses: bool = False) -> Image.Image | None:
     """picture with each head (faceswap.heads) drawn again with its identity, or None when
-    that can't be done here (no inpainting model or no adapter)."""
+    that can't be done here (no inpainting model or no adapter). hair: the person's hair in
+    the prompt's words (hair_words). glasses: the person wears glasses (in their photo);
+    without, glasses are kept off the head drawn (the old face's own may linger otherwise)."""
     import faceswap
 
     if not heads or not _inpaint()[1] or not _face_id_on(_inpaint()[0]):
@@ -992,8 +1021,9 @@ def _redraw_heads(picture: Image.Image, heads: list[Any]) -> Image.Image | None:
             raise RuntimeError("yüz modeli yüklenemedi (the face identity adapter could not be loaded)")
         try:
             words = faceswap.expression(head.points) if head.points is not None else ""
-            return _fill(REDRAW_PROMPT + words, picture, mask, REDRAW_STRENGTH, side=256, identity=head.who,
-                         points=head.points, refine=False)
+            return _fill(REDRAW_PROMPT + hair + (", wearing eyeglasses" if glasses else "") + words, picture, mask,
+                         REDRAW_STRENGTH, side=256, identity=head.who, points=head.points, refine=False,
+                         avoid="" if glasses else NO_GLASSES)
         finally:
             _face_id_off(pipe)
 
@@ -1020,7 +1050,8 @@ def _redraw_heads(picture: Image.Image, heads: list[Any]) -> Image.Image | None:
 
 def swap(image: Image.Image, face: Image.Image | None, everyone: bool = False, mode: str = "swap",
          person: str | None = None, source_person: str | None = None, both: bool = False,
-         adjust: dict[str, float] | None = None, preview: bool = False) -> bytes:
+         adjust: dict[str, float] | None = None, preview: bool = False,
+         more: list[Image.Image] | None = None, hair: str = "") -> bytes:
     """`image` with the face of the person in `face`. mode "swap": their identity drawn into
     this face (its pose, expression and light stay; see faceswap.swap). "paste": their face
     itself, bent, lit and coloured to sit on this head, no pixel drawn by a model
@@ -1032,7 +1063,10 @@ def swap(image: Image.Image, face: Image.Image | None, everyone: bool = False, m
     `face` the face is taken from `image` itself ("soldakinin yüzünü sağdakine koy"). both: the
     two faces (person and source_person, else the right and the left one) trade places.
     adjust: the user's own fit of a new head (faceswap.head). preview: quickly, nothing drawn
-    by a model (while the user fits the head)."""
+    by a model (while the user fits the head). more: other photos of the same person (mode
+    "swap"; their identities are averaged, see faceswap.who). hair: the person's hair
+    (HAIR, "style:colour"), told to the model that draws the head again. What would make a
+    better result (another photo) is left in `advice`."""
     import faceswap
     import upscale
 
@@ -1050,10 +1084,31 @@ def swap(image: Image.Image, face: Image.Image | None, everyone: bool = False, m
         if faceswap.missing():
             faceswap.download(lambda what: on_stage("load", what) if on_stage is not None else None)
         _note(f"{'pasting' if mode == 'paste' else 'swapping'} a face into {rgb.size}{', everyone' if everyone else ''}")
+        advice.clear()
+        if mode == "swap" and not preview and not both:
+            try:
+                advice.extend(faceswap.advise(rgb, face, person, source_person, bool(more)))
+            except faceswap.SwapError:
+                pass  # said by the swap itself, below
         try:
             blend = os.environ.get("LOCAL_SWAP_BLEND", "1") != "0" and not preview
             enlarge = (lambda im: upscale.enlarge4(im, device())) if upscale.available() else None
 
+            # Glasses: the person's own are drawn on them; glasses the old face wore and the
+            # person does not are taken off it first (else the new face wears them).
+            glasses = False
+            if mode == "swap" and blend and redraw_on() and not both:
+                glasses = faceswap.glasses(face, source_person) is not None
+                worn = None if glasses else faceswap.glasses(rgb, person)
+                if worn is not None and _inpaint()[1]:
+                    _note("taking the old face's glasses off")
+                    mask = Image.new("RGBA", rgb.size, (0, 0, 0, 255))
+                    mask.putalpha(worn.point(lambda v: 0 if v > 127 else 255))  # transparent = drawn
+                    try:
+                        rgb = _checked(lambda: _fill(GLASSES_PROMPT, rgb, mask, 1.0, refine=False, avoid=NO_GLASSES),
+                                       drawn=lambda r: r[1])[0].convert("RGB")
+                    except Exception as e:  # the head drawn again keeps them off anyway
+                        _note(f"the glasses could not be taken off: {type(e).__name__}: {e}")
             filled = None  # a side of the face filled from its other side (head): drawn over
             redrawn = None  # the heads drawn again (swap)
 
@@ -1065,14 +1120,14 @@ def swap(image: Image.Image, face: Image.Image | None, everyone: bool = False, m
                     got = faceswap.head(picture, face, everyone, _clear_head if blend else None, to, take, adjust)
                     filled = got[3] if filled is None else ImageChops.lighter(filled, got[3])
                     return got[0], got[1]
-                got, changed = faceswap.swap(picture, face, enlarge, everyone, to, take)
+                got, changed = faceswap.swap(picture, face, enlarge, everyone, to, take, more=more)
                 if not blend or not redraw_on():
                     return got, changed
                 try:
-                    heads = faceswap.heads(got, face, everyone, to, take, picture)
+                    heads = faceswap.heads(got, face, everyone, to, take, picture, more)
                 except faceswap.SwapError:  # the new face not found again: kept as swapped
                     return got, changed
-                again = _redraw_heads(got, heads)
+                again = _redraw_heads(got, heads, hair_words(hair), glasses)
                 if again is None:
                     return got, changed
                 for one_head in heads:
@@ -1080,7 +1135,7 @@ def swap(image: Image.Image, face: Image.Image | None, everyone: bool = False, m
                 # Swapped once more: the drawn face is like the person, the swapper makes it
                 # more so (once is as alike as three times, and cleaner).
                 try:
-                    final, last = faceswap.swap(again, face, enlarge, everyone, to, take, passes=1)
+                    final, last = faceswap.swap(again, face, enlarge, everyone, to, take, passes=1, more=more)
                 except faceswap.SwapError:  # the drawn face not found: it is kept as drawn
                     final, last = again, Image.new("L", again.size, 0)
                 return faceswap.settle_heads(again, final, last, picture, heads), last
@@ -1102,6 +1157,8 @@ def swap(image: Image.Image, face: Image.Image | None, everyone: bool = False, m
         # the new one, as it was in the photo.
         front = faceswap.occluders(rgb, area) if not preview else None
     out = match_grain(out, rgb, area.point(lambda v: 255 if v > 127 else 0))
+    if not preview:
+        out = match_jpeg(out, rgb, area)
     if front is not None:
         out = Image.composite(rgb, out, front)
     return _png(out)
@@ -1243,14 +1300,63 @@ def match_grain(filled: Image.Image, photo: Image.Image, area: Image.Image) -> I
     return Image.fromarray(np.clip(a, 0, 255).astype(np.uint8))
 
 
+def blockiness(img: Image.Image, where: Any) -> float:
+    """How much a JPEG's 8 px blocks show inside `where` (a bool array): the step across the
+    blocks' edges against the step between other neighbouring pixels; about 1 for a picture
+    never saved as a low quality JPEG, more the lower its quality was."""
+    import numpy as np
+
+    a = np.asarray(img.convert("L"), dtype=np.float32)
+    edges, others = [], []
+    for step, inside in ((np.abs(np.diff(a, axis=1)), where[:, 1:] & where[:, :-1]),
+                         (np.abs(np.diff(a, axis=0)).T, (where[1:, :] & where[:-1, :]).T)):
+        at_edge = (np.arange(step.shape[1]) % 8) == 7  # between pixel 8k-1 and 8k
+        edges.append(step[:, at_edge][inside[:, at_edge]])
+        others.append(step[:, ~at_edge][inside[:, ~at_edge]])
+    edge, other = np.concatenate(edges), np.concatenate(others)
+    if edge.size < 64 or other.size < 64:
+        return 1.0
+    return float(edge.mean() / max(other.mean(), 0.5))
+
+
+JPEG_SEEN = 1.25  # a photo whose blocks show more than this (blockiness) was a low quality JPEG
+JPEG_QUALITIES = (90, 75, 60, 50, 40, 30, 20, 15, 10)
+
+
+def match_jpeg(filled: Image.Image, photo: Image.Image, area: Image.Image) -> Image.Image:
+    """`filled` saved as a JPEG as low in quality as `photo` seems to have been, where it was
+    drawn (`area`, white): a clean new face in a meme passed round as JPEGs, its blocks and
+    smudges, looks pasted on. Nothing changes for a photo without JPEG blocks."""
+    import numpy as np
+    from PIL import ImageFilter
+
+    inside = np.asarray(area.convert("L")) > 127
+    outside = ~np.asarray(area.convert("L").filter(ImageFilter.MaxFilter(9))).astype(bool)
+    if inside.sum() < 256 or outside.sum() < 256:
+        return filled
+    want = blockiness(photo, outside)
+    if want < JPEG_SEEN:
+        return filled
+    best, gap = None, None
+    for quality in JPEG_QUALITIES:
+        buf = io.BytesIO()
+        filled.convert("RGB").save(buf, "JPEG", quality=quality)
+        saved = Image.open(io.BytesIO(buf.getvalue())).convert("RGB")
+        off = abs(blockiness(saved, inside) - want)
+        if gap is None or off < gap:
+            best, gap = saved, off
+    _note(f"the drawn area saved as a JPEG like the photo (blockiness {want:.2f})")
+    return Image.composite(best, filled.convert("RGB"), area.convert("L").point(lambda v: 255 if v > 127 else 0))
+
+
 def _fill_once(pipe: Any, prompt: str, turbo: bool, dedicated: bool, crop: Image.Image, crop_area: Image.Image,
                w: int, h: int, strength: float | None, control: Image.Image | None = None, identity: Any = None,
-               scale: float = LINES_SCALE, end: float = LINES_END) -> Any:
+               scale: float = LINES_SCALE, end: float = LINES_END, avoid: str = "") -> Any:
     from PIL import ImageFilter
 
     kwargs: dict[str, Any] = {}
     if not turbo:
-        kwargs["negative_prompt"] = NEGATIVE
+        kwargs["negative_prompt"] = NEGATIVE + avoid
     if identity is not None:
         import torch
 

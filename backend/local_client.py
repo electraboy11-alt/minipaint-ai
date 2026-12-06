@@ -129,6 +129,12 @@ def progress() -> dict[str, Any]:
 
 
 def _ask(request: dict[str, Any]) -> tuple[bytes, str]:
+    answer = _answer(request)
+    return base64.b64decode(answer["image"]), str(answer.get("prompt") or request.get("prompt", ""))
+
+
+def _answer(request: dict[str, Any]) -> dict[str, Any]:
+    """The worker's answer to request (an error raised when it failed)."""
     global _proc
     with _lock:
         if _proc is None or _proc.poll() is not None:
@@ -155,7 +161,7 @@ def _ask(request: dict[str, Any]) -> tuple[bytes, str]:
     answer = json.loads(line)
     if not answer.get("ok"):
         raise RuntimeError(answer.get("error") or "unknown error")
-    return base64.b64decode(answer["image"]), str(answer.get("prompt") or request.get("prompt", ""))
+    return answer
 
 
 def _b64png(img: Image.Image | None) -> str | None:
@@ -187,11 +193,15 @@ def sharpen(image: Image.Image) -> tuple[bytes, str]:
 
 def swap(image: Image.Image, face: Image.Image | None, everyone: bool = False, mode: str = "swap",
          person: str | None = None, source_person: str | None = None, both: bool = False,
-         adjust: dict[str, float] | None = None, preview: bool = False) -> tuple[bytes, str]:
-    """image with the face of the person in `face`, or of another person in image (see local_ai.swap)."""
-    return _ask({"op": "swap", "image": _b64png(image), "face": _b64png(face), "everyone": everyone, "mode": mode,
-                 "person": person, "source_person": source_person, "both": both, "adjust": adjust,
-                 "preview": preview})
+         adjust: dict[str, float] | None = None, preview: bool = False,
+         more: list[Image.Image] | None = None, hair: str = "") -> tuple[bytes, str, list[str]]:
+    """image with the face of the person in `face`, or of another person in image (see
+    local_ai.swap), and what would make it better (local_ai.advice)."""
+    request = {"op": "swap", "image": _b64png(image), "face": _b64png(face), "everyone": everyone, "mode": mode,
+               "person": person, "source_person": source_person, "both": both, "adjust": adjust,
+               "preview": preview, "more": [_b64png(m) for m in more or []], "hair": hair}
+    answer = _answer(request)
+    return base64.b64decode(answer["image"]), "", [str(a) for a in answer.get("advice") or []]
 
 
 def edit(prompt: str, image: Image.Image, mask: Image.Image | None, strength: float | None = None,

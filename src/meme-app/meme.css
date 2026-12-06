@@ -126,7 +126,9 @@ main {
 .attachment { flex-wrap: wrap; }
 .face-chip { display: inline-flex; align-items: center; gap: 6px; color: var(--text); }
 .face-chip[hidden], .attachment [hidden] { display: none; }
-.face-chip { padding-left: 10px; border-left: 1px solid var(--surface-2); }
+.face-chip { padding-left: 10px; border-left: 1px solid var(--surface-2); flex-wrap: wrap; }
+.hair-pick { display: inline-flex; align-items: center; gap: 4px; font-size: 0.85em; }
+.hair-pick select { background: var(--surface-2); color: var(--text); border: 1px solid var(--text); border-radius: 6px; padding: 2px 4px; font: inherit; }
 .photo-tray { display: flex; flex-wrap: wrap; gap: 8px; flex-basis: 100%; }
 .photo-tray[hidden] { display: none; }
 .tray-photo { display: inline-flex; align-items: center; gap: 4px; background: var(--surface-2); border-radius: 12px; padding: 4px; }

@@ -119,14 +119,15 @@ def local_engine() -> Any:
     return engine
 
 
-def local_call(fn: Callable[[], Any]) -> dict[str, str]:
+def local_call(fn: Callable[[], Any]) -> dict[str, Any]:
     """Runs a local model, turning its failure into a 502 with a readable cause. The engine
     returns the PNG, or the PNG and the prompt it actually used (translated to English)."""
-    used = None
+    used, advice = None, None
     try:
         data = fn()
         if isinstance(data, tuple):
-            data, used = data
+            data, used, *rest = data
+            advice = rest[0] if rest else None
     except HTTPException:
         raise
     except Exception as e:
@@ -140,6 +141,8 @@ def local_call(fn: Callable[[], Any]) -> dict[str, str]:
     answer = {"image": base64.b64encode(data).decode("ascii")}
     if used:
         answer["prompt_used"] = used
+    if advice:
+        answer["advice"] = list(advice)
     return answer
 
 
@@ -267,18 +270,25 @@ async def swap(image: UploadFile = File(...), face: UploadFile | None = File(Non
                mode: str = Form("swap"), person: str = Form(""), source_person: str = Form(""),
                both: bool = Form(False), adjust_x: float = Form(0.0), adjust_y: float = Form(0.0),
                adjust_scale: float = Form(1.0), adjust_angle: float = Form(0.0),
-               preview: bool = Form(False)) -> dict[str, str]:
+               preview: bool = Form(False), more_faces: list[UploadFile] | None = File(None),
+               hair: str = Form("")) -> dict[str, Any]:
     """image with the face of the person in `face` put on its biggest face (on every face with
     `everyone`), on this computer (see local_ai.swap). mode "swap": their identity drawn into
     this face; "paste": their face itself; "head": their head, hair and face. person /
     source_person: which face is changed and which taken ("left", "middle", "right", "1".."10");
     without `face` it is taken from image itself; both: two faces in image trade places.
     adjust_*: the user's own fit of the new head (mode "head", see faceswap.ADJUST); preview:
-    quickly, nothing drawn by a model. Local mode only."""
+    quickly, nothing drawn by a model. more_faces: other photos of the same person (at most
+    faceswap.MORE_PHOTOS, mode "swap"); hair: their hair ("style:colour", local_ai.HAIR).
+    Local mode only. The answer's "advice" says what would make a better result."""
     if mode not in local_ai.SWAP_MODES:
         raise HTTPException(422, "mode must be swap, paste or head")
     if person not in faceswap.PLACES or source_person not in faceswap.PLACES:
         raise HTTPException(422, "person must be left, middle, right or 1..10")
+    if not local_ai.hair_ok(hair):
+        raise HTTPException(422, "hair must be style:colour from the app's choices")
+    if more_faces and len(more_faces) > faceswap.MORE_PHOTOS:
+        raise HTTPException(422, f"at most {faceswap.MORE_PHOTOS} more face photos")
     adjust = {"x": adjust_x, "y": adjust_y, "scale": adjust_scale, "angle": adjust_angle}
     if any(not low <= adjust[k] <= high for k, (low, high) in faceswap.ADJUST.items()):
         raise HTTPException(422, "adjust is out of range")
@@ -290,11 +300,13 @@ async def swap(image: UploadFile = File(...), face: UploadFile | None = File(Non
         _, _, face_img = await read_png(face, "face")
     elif not (both or source_person):
         raise HTTPException(422, "face is needed (or source_person, a face in image)")
+    more = [(await read_png(m, "more_faces"))[2] for m in more_faces or []]
     if provider() != "local":
         raise HTTPException(400, "yüz değiştirme sadece bilgisayarındaki yapay zekâyla çalışır (face swap needs AI_PROVIDER=local)")
     engine = local_engine()
     return await run_in_threadpool(local_call, lambda: engine.swap(img, face_img, everyone, mode, person or None,
-                                                                   source_person or None, both, adjust, preview))
+                                                                   source_person or None, both, adjust, preview,
+                                                                   more, hair))
 
 
 @app.get("/api/speed")

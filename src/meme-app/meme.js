@@ -79,6 +79,8 @@ function userMessage(text, canvas, face = null) {
 let localAI = false;
 /** The prompt the local model was actually given (translated to English), from the last answer. */
 let lastPromptUsed = null;
+/** What would make the last face swap better (from the backend), said under its result. */
+let lastAdvice = [];
 let localAIUsed = false;
 
 function workingMessage(note) {
@@ -304,6 +306,7 @@ async function callBackend(path, options) {
 	}
 	if (!j || !j.image) throw new Error('Sunucu görsel döndürmedi.');
 	lastPromptUsed = j.prompt_used || null;
+	lastAdvice = Array.isArray(j.advice) ? j.advice.map(String) : [];
 	const img = await loadImage('data:image/png;base64,' + j.image);
 	return toCanvas(img, img.width, img.height);
 }
@@ -602,13 +605,28 @@ function renderTray() {
 		face.textContent = 'Yüz yap';
 		face.setAttribute('aria-label', 'Yüz yap: ' + n + '. fotoğraf');
 		face.addEventListener('click', () => { setFacePhoto(canvas); prompt.focus(); });
+		const same = document.createElement('button');
+		same.type = 'button';
+		same.className = 'chip-btn';
+		same.textContent = 'Aynı kişi';
+		same.title = 'Gelecek yüzdeki kişinin başka bir fotoğrafı: birkaç fotoğraf benzerliği artırır';
+		same.setAttribute('aria-label', 'Aynı kişi: ' + n + '. fotoğraf');
+		same.setAttribute('aria-pressed', moreFaces.includes(canvas) ? 'true' : 'false');
+		same.hidden = !facePhoto;
+		same.addEventListener('click', () => {
+			const on = !moreFaces.includes(canvas);
+			if (on && moreFaces.length >= MORE_FACES) { say('Aynı kişinin en fazla ' + MORE_FACES + ' fotoğrafı daha eklenebilir.'); return; }
+			setMoreFaces(on ? [...moreFaces, canvas] : moreFaces.filter((p) => p !== canvas));
+			$('face-more').setAttribute('role', 'status');
+			prompt.focus();
+		});
 		const x = document.createElement('button');
 		x.type = 'button';
 		x.className = 'chip-x';
 		x.textContent = '×';
 		x.setAttribute('aria-label', 'Kaldır: ' + n + '. fotoğraf');
-		x.addEventListener('click', () => { photos = photos.filter((p) => p !== canvas); renderTray(); prompt.focus(); });
-		item.append(img, edit, face, x);
+		x.addEventListener('click', () => { photos = photos.filter((p) => p !== canvas); setMoreFaces(moreFaces); prompt.focus(); });
+		item.append(img, edit, face, same, x);
 		tray.appendChild(item);
 	}
 }
@@ -1162,6 +1180,7 @@ export function onlyNear(mask, faces, face) {
 const faceFile = document.createElement('input');
 faceFile.type = 'file';
 faceFile.accept = 'image/*';
+faceFile.multiple = true;  // more photos of the same person: their identities are averaged
 faceFile.hidden = true;
 document.body.appendChild(faceFile);
 let faceForEveryone = false;
@@ -1170,12 +1189,40 @@ let faceMode = 'swap';
 let faceTarget = null;
 /** The face for a face swap, added beside the photo ("+ Yüz fotoğrafı"); null without one. */
 let facePhoto = null;
+/** More photos of the same person as facePhoto (at most MORE_FACES): the swap averages them. */
+const MORE_FACES = 4;
+let moreFaces = [];
+
+function setMoreFaces(list) {
+	moreFaces = list.filter((p) => p !== facePhoto && photos.includes(p)).slice(0, MORE_FACES);
+	const more = $('face-more');
+	more.hidden = !moreFaces.length;
+	more.textContent = moreFaces.length ? '+ aynı kişinin ' + moreFaces.length + ' fotoğrafı' : '';
+	renderTray();
+}
+
+/** The person's hair as the user chose it (kept in this browser): "style:colour" or "". */
+const HAIR_KEY = 'meme-hair';
+function hairChoice() {
+	const style = $('hair-style').value, colour = $('hair-colour').value;
+	return style || colour ? style + ':' + colour : '';
+}
+{
+	const [style, colour] = (localStorage.getItem(HAIR_KEY) || '').split(':');
+	if (style) $('hair-style').value = style;
+	if (colour) $('hair-colour').value = colour;
+	for (const id of ['hair-style', 'hair-colour']) {
+		$(id).addEventListener('change', () => localStorage.setItem(HAIR_KEY, hairChoice()));
+	}
+}
 /** The picker was opened to store the face only (from "+ Yüz fotoğrafı"), not to swap. */
 let faceOnly = false;
 
 function setFacePhoto(canvas) {
 	if (canvas && !photos.includes(canvas)) photos.push(canvas);
+	if (canvas !== facePhoto) moreFaces = canvas ? moreFaces.filter((p) => p !== canvas) : [];
 	facePhoto = canvas;
+	$('face-more').hidden = !moreFaces.length;
 	renderTray();
 	$('face-chip').hidden = !canvas;
 	$('face-add').hidden = !!canvas;
@@ -1214,9 +1261,18 @@ function pickFace(everyone, mode = 'swap') {
 }
 
 faceFile.addEventListener('change', async () => {
-	const f = faceFile.files[0];
+	const [f, ...rest] = faceFile.files;
 	faceFile.value = '';
-	if (!f || !(await attachFace(f)) || faceOnly) return;
+	if (!f || !(await attachFace(f))) return;
+	// More files chosen at once: more photos of the same person.
+	const more = [];
+	for (const other of rest.slice(0, MORE_FACES)) {
+		if (photos.length >= MAX_PHOTOS || !other.type.startsWith('image/')) break;
+		const canvas = await readPhoto(other);
+		if (canvas) { photos.push(canvas); more.push(canvas); }
+	}
+	setMoreFaces(more);
+	if (faceOnly) return;
 	const look = LOOKS.find((l) => l.area === 'swap' && l.mode === faceMode);
 	submit({ ...look, face: facePhoto, everyone: faceForEveryone, person: faceTarget });
 	faceTarget = null;
@@ -1269,7 +1325,15 @@ async function swapRequest(face, everyone = false, mode = 'swap', places = {}, i
 	if (places.person) body.append('person', places.person);
 	if (places.sourcePerson) body.append('source_person', places.sourcePerson);
 	if (places.both) body.append('both', 'true');
-	return callBackend('/api/swap', { method: 'POST', body });
+	if (mode === 'swap' && face && face === facePhoto && !places.samePhoto) {
+		for (const [i, more] of moreFaces.entries()) {
+			body.append('more_faces', await new Promise((res) => more.toBlob(res, 'image/png')), 'more' + i + '.png');
+		}
+	}
+	if (mode === 'swap' && !preview && hairChoice()) body.append('hair', hairChoice());
+	const out = await callBackend('/api/swap', { method: 'POST', body });
+	if (!preview && lastAdvice.length) resultNote = lastAdvice.join(' ');
+	return out;
 }
 
 /** Said under the next result (a step that could not be done); set while it is made. */
