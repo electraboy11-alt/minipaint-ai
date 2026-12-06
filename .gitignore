@@ -27,3 +27,4 @@ backend/launch.log
 backend/setup-local.log
 backend/.local-ai.json
 backend/local-ai-worker.log
+backend/.update.json
