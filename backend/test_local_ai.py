@@ -127,6 +127,7 @@ class FillPipe:
 
         self.prompts.append(prompt)
         self.control = kw.get("control_image")
+        self.strengths = getattr(self, "strengths", []) + [kw.get("strength")]
         flagged = len(self.prompts) <= self.hidden
         return SimpleNamespace(images=[Image.new("RGB", (width, height), (255, 255, 255))], nsfw_content_detected=[flagged])
 
@@ -162,7 +163,7 @@ def test_a_hidden_fill_is_drawn_again_dressed(card, monkeypatch):
     monkeypatch.setattr(local_ai, "_inpaint", lambda: (pipe, True))
     out = Image.open(__import__("io").BytesIO(local_ai.edit("muscular arms", Image.new("RGB", (64, 64)), masked((64, 64), (0, 0, 32, 32)))))
     assert out.getpixel((10, 10)) == (255, 255, 255)  # the second try was used
-    assert len(pipe.prompts) == 2 and "clothed" in pipe.prompts[1] and "clothed" not in pipe.prompts[0]
+    assert len(pipe.prompts) >= 2 and "clothed" in pipe.prompts[1] and "clothed" not in pipe.prompts[0]
 
 
 def test_turkish_words_added_to_an_english_description_are_translated_alone(monkeypatch):
@@ -298,3 +299,28 @@ def test_a_body_fill_follows_the_lines_and_works_without_them(card, monkeypatch)
     monkeypatch.setattr(local_ai, "_with_lines", lambda pipe: None)  # the ControlNet couldn't be had
     out = Image.open(__import__("io").BytesIO(local_ai.edit("muscular", photo, mask, 0.8, lines=True)))
     assert plain.prompts and plain.control is None and out.getpixel((200, 300)) == (255, 255, 255)
+
+
+def test_a_strong_fill_gets_a_light_last_touch_and_a_light_one_does_not(card, monkeypatch):
+    card("NVIDIA GeForce GTX 1650", 4.0)
+    photo = Image.new("RGB", (64, 64))
+    for strength, touched in ((0.8, True), (0.3, False)):
+        pipe = FillPipe()
+        monkeypatch.setattr(local_ai, "_inpaint", lambda: (pipe, True))
+        local_ai.edit("x", photo, masked((64, 64), (0, 0, 32, 32)), strength)
+        assert (len(pipe.strengths) == 2) == touched
+        if touched:
+            assert pipe.strengths[1] < pipe.strengths[0]
+
+
+def test_the_drawn_part_gets_the_grain_of_the_photo():
+    import numpy as np
+
+    rng = np.random.default_rng(1)
+    photo = Image.fromarray(np.clip(128 + rng.normal(0, 8, (200, 200, 3)), 0, 255).astype(np.uint8))
+    smooth = Image.new("RGB", (200, 200), (128, 128, 128))
+    area = Image.new("L", (200, 200), 0)
+    area.paste(255, (50, 50, 150, 150))
+    out = np.asarray(local_ai.match_grain(smooth, photo, area), dtype=np.float32)
+    assert out[60:140, 60:140].std() > 3  # grainy where drawn
+    assert out[:40].std() == 0  # nothing added outside

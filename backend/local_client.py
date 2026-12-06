@@ -99,7 +99,7 @@ def exit_reason(code: int) -> str:
     return f"çıkış kodu {code} (0x{unsigned:08X}{', ' + name if name else ''})"
 
 
-_status: dict[str, Any] = {"busy": False, "stage": None, "step": 0, "steps": 0, "since": 0.0}
+_status: dict[str, Any] = {"busy": False, "stage": None, "phase": None, "step": 0, "steps": 0, "since": 0.0}
 
 
 def _report(line: bytes) -> bool:
@@ -112,7 +112,11 @@ def _report(line: bytes) -> bool:
         _status.update(stage="steps", step=int(message["progress"]), steps=int(message.get("steps") or 0))
         return True
     if "stage" in message:
-        _status.update(stage=str(message["stage"]), step=0, steps=0)
+        stage = str(message["stage"])
+        if stage == "refine":  # the steps that follow are the last touch
+            _status.update(phase="refine")
+        else:
+            _status.update(stage=stage, step=0, steps=0)
         return True
     return False
 
@@ -132,7 +136,7 @@ def _ask(request: dict[str, Any]) -> tuple[bytes, str]:
         proc = _proc
         try:
             assert proc.stdin is not None and proc.stdout is not None
-            _status.update(busy=True, stage="start", step=0, steps=0, since=time.time())
+            _status.update(busy=True, stage="start", phase=None, step=0, steps=0, since=time.time())
             proc.stdin.write((json.dumps(request) + "\n").encode())
             proc.stdin.flush()
             while True:

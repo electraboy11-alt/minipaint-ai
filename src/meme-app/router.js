@@ -8,6 +8,7 @@
  *   hair        'sarı saç yap'             the hair above the face
  *   face        'güneş gözlüğü tak'        the face, a little (identity kept)
  *   body        'kaslı yap'                bare skin and outline below the face; clothes keep their print
+ *   fix         'düzelt', 'rötuş yap'      the body, lightly: crooked or melted parts straightened
  *   edit        'kış yap', anything else   the whole picture, by the instruction editor
  *
  * The rules are word lists, Turkish (with or without Turkish letters) and English; the order
@@ -30,6 +31,7 @@ const HAIR = has(['sac', 'kel\\b', 'percem', 'hair', 'bald', 'kafasina sapka', '
 const FACE_THING = has(['gozlu', 'sakal', 'biyi', 'makyaj', 'kupe', 'glasses', 'sunglasses', 'beard', 'mustache', 'makeup']);
 const FACE_LOOK = has(['yakisikli', 'guzel', 'cekici', 'genc', 'yasli', 'gulumse', 'gulen', 'handsome', 'beautiful', 'younger', 'older', 'smile', 'jawline', 'cene']);
 const BODY = has(['kasl', 'kas\\b', 'fit\\b', 'zayif', 'sisman', 'gobek', 'karin', 'omuz', 'pazu', 'dovme', 'muscular', 'muscle', 'abs\\b', 'biceps', 'shoulder', 'tattoo', 'slim', 'fat\\b']);
+const FIX = has(['duzelt', 'rotus', 'gercekci', 'dogal yap', 'fix', 'enhance', 'retouch']);
 const QUOTED = /["“”«»]([^"“”«»]+)["“”«»]/;
 const WRITE = has(['yaz', 'ekle', 'write', 'caption']);
 const BOTTOM = has(['alt', 'alta', 'altina', 'asagi', 'bottom']);
@@ -64,6 +66,9 @@ export function route(text) {
 	}
 	if (BODY.test(t)) {
 		return { tool: 'body', area: 'muscles', strength: 0.8, prompt: text + ', smooth clean skin, same clothes' + PHOTO, label: 'Vücut değişiyor, yüz ve arka plan aynı kalır' };
+	}
+	if (FIX.test(t)) {
+		return { tool: 'fix', area: 'body', strength: 0.35, prompt: 'high quality photo, natural skin texture, correct anatomy, natural proportions' + PHOTO, label: 'Rötuş: vücuttaki eğrilikler düzeltiliyor, yüz ve arka plan aynı kalır' };
 	}
 	return { tool: 'edit', label: '' };
 }

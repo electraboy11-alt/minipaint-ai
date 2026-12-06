@@ -117,7 +117,7 @@ function watchProgress(el) {
 				const done = s.step - firstStep.step;
 				const per = done > 0 ? (s.seconds - firstStep.seconds) / done : 0;
 				const left = per > 0 ? Math.max(1, Math.round(per * (s.steps - s.step))) : null;
-				text.textContent = 'Adım ' + s.step + '/' + s.steps + (left ? ' · yaklaşık ' + left + ' sn kaldı' : '');
+				text.textContent = (s.phase === 'refine' ? 'Son rötuş · ' : '') + 'Adım ' + s.step + '/' + s.steps + (left ? ' · yaklaşık ' + left + ' sn kaldı' : '');
 				bar.hidden = false;
 				bar.value = s.step / s.steps;
 			}

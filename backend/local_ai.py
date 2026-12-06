@@ -202,6 +202,9 @@ def inpaint_models() -> tuple[str, ...]:
 
 # How many more times a fill the safety checker hid is drawn, and what those tries add.
 BLOCKED_RETRIES = 2
+# The last touch over a fill (see _refine): how much it may change, and what it asks for.
+REFINE_STRENGTH = 0.3
+REFINE = ", high quality photo, natural skin texture, correct anatomy, natural proportions"
 DRESSED = ", fully clothed"  # no garment named: a wizard keeps his robe
 
 
@@ -674,7 +677,7 @@ def _fill(prompt: str, rgb: Image.Image, mask: Image.Image, strength: float | No
         w, h = _round8(crop.size[0] * scale), _round8(crop.size[1] * scale)
     pipe, dedicated = _inpaint()
     turbo = not dedicated and _is_turbo(gen_model())
-    control = None
+    control, person = None, None
     if lines and dedicated:
         person = _person(rgb)
         control = lines_image(crop, person.crop(box) if person is not None else None, w, h)
@@ -695,12 +698,53 @@ def _fill(prompt: str, rgb: Image.Image, mask: Image.Image, strength: float | No
         _note(f"the safety checker hid try {attempt + 1}")
     _refuse_hidden(result)
     drawn = result.images[0]
-    filled = drawn.resize(crop.size, Image.LANCZOS)
+    if dedicated and (strength is None or strength > REFINE_STRENGTH + 0.15) and os.environ.get("LOCAL_REFINE", "1") != "0":
+        drawn = _refine(pipe, prompt, drawn, crop, crop_area, w, h, person.crop(box) if control is not None else None)
+    filled = match_grain(drawn.resize(crop.size, Image.LANCZOS), crop, crop_area)
     out = rgb.copy()
     # Soft edges: the painted area (slightly widened) blends into the photo around it.
     blend = crop_area.filter(ImageFilter.MaxFilter(9)).filter(ImageFilter.GaussianBlur(4))
     out.paste(Image.composite(filled, crop, blend), box[:2])
     return out, drawn
+
+
+def _refine(pipe: Any, prompt: str, drawn: Image.Image, crop: Image.Image, crop_area: Image.Image, w: int, h: int,
+            person: Image.Image | None) -> Image.Image:
+    """The last touch: the new part drawn over once more, lightly, as a whole with the photo
+    around it, which straightens what came out crooked or melted (hands, arm lines, edges).
+    With the lines of the first result, when they were followed, so the shapes stay."""
+    if on_stage is not None:
+        on_stage("refine", "")
+    first = Image.composite(drawn, crop.resize((w, h), Image.LANCZOS), crop_area.resize((w, h), Image.BILINEAR))
+    control = lines_image(first, person, w, h) if person is not None else None
+    result = _fill_once(pipe, prompt + REFINE, False, True, first, crop_area, w, h, REFINE_STRENGTH, control)
+    if _hidden(result):
+        _note("the safety checker hid the last touch; the first result is kept")
+        return drawn
+    return result.images[0]
+
+
+def match_grain(filled: Image.Image, photo: Image.Image, area: Image.Image) -> Image.Image:
+    """`filled` with the photo's grain added where it was drawn: what the model draws is
+    smoother than a phone photo, which makes it look pasted on (plastic skin)."""
+    import numpy as np
+    from PIL import ImageFilter
+
+    inside = np.asarray(area) > 127
+    outside = ~np.asarray(area.filter(ImageFilter.MaxFilter(9))).astype(bool)
+    if inside.sum() < 64 or outside.sum() < 64:
+        return filled
+
+    def grain(img: Image.Image) -> Any:
+        a = np.asarray(img.convert("L"), dtype=np.float32)
+        return a - np.asarray(img.convert("L").filter(ImageFilter.GaussianBlur(1.5)), dtype=np.float32)
+
+    want, have = float(grain(photo)[outside].std()), float(grain(filled)[inside].std())
+    if want <= have + 0.5:
+        return filled
+    add = np.random.default_rng(0).normal(0.0, (want * want - have * have) ** 0.5, inside.shape).astype(np.float32)
+    a = np.asarray(filled.convert("RGB"), dtype=np.float32) + (add * inside)[:, :, None]
+    return Image.fromarray(np.clip(a, 0, 255).astype(np.uint8))
 
 
 def _fill_once(pipe: Any, prompt: str, turbo: bool, dedicated: bool, crop: Image.Image, crop_area: Image.Image,
