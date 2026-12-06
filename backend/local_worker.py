@@ -6,7 +6,7 @@ per line on stdout, both JSON:
 
     {"op": "generate", "prompt": "...", "size": "1024x1024"}
     {"op": "edit", "prompt": "...", "image": "<base64 PNG>", "mask": "<base64 PNG>" | null,
-     "strength": 0.8 | null, "lines": "person" | "photo" | false}
+     "strength": 0.8 | null, "lines": "person" | "photo" | false, "keep_print": bool}
     {"op": "sharpen", "image": "<base64 PNG>"}
     -> {"stage": "load", "what": "<model>"} and {"progress": 3, "steps": 20} lines, then
        {"ok": true, "image": "<base64 PNG>", "prompt": "<the English prompt used>"}
@@ -60,7 +60,8 @@ def main() -> int:
             elif req.get("op") == "sharpen":
                 png = local_ai.sharpen(picture(req["image"]))
             elif req.get("op") == "edit":
-                png = local_ai.edit(prompt, picture(req["image"]), picture(req.get("mask")), req.get("strength"), req.get("lines") or False)
+                png = local_ai.edit(prompt, picture(req["image"]), picture(req.get("mask")), req.get("strength"), req.get("lines") or False,
+                                     bool(req.get("keep_print")))
             else:
                 raise ValueError(f"unknown op {req.get('op')!r}")
             answer = {"ok": True, "image": base64.b64encode(png).decode("ascii"), "prompt": prompt}

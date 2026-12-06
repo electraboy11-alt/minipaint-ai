@@ -101,3 +101,32 @@ def muscle_mask(img: Image.Image, grow: int, keep: int) -> Image.Image:
     if len(rows):  # bigger arms grow sideways and up, never onto what is below the person
         area[rows[-1] + 1:] = 0
     return Image.fromarray(area).resize(img.size, Image.BILINEAR).point(lambda v: 255 if v >= 128 else 0)
+
+
+def chest_mask(img: Image.Image, face: dict[str, Any]) -> Image.Image:
+    """Where the chest pass of "Kaslı yap" may draw: the person's clothes from the chin down
+    to about the belly (2.6 face heights below it), and sideways only the middle of the torso
+    (1.35 face widths each side of the face's middle): the shoulders and arms are the first
+    pass's, and a phone or hand at the side stays as it is. Bare skin (a hand held in front,
+    the neck) is left out. The print on the shirt is inside: it is put back from the photo
+    after (local_ai.printed)."""
+    import cv2
+    import numpy as np
+
+    scale = min(1.0, 512 / max(img.size))
+    work = (max(1, round(img.width * scale)), max(1, round(img.height * scale)))
+    person = np.asarray(person_mask(img).resize(work, Image.NEAREST))
+    ycrcb = cv2.cvtColor(np.asarray(img.convert("RGB").resize(work, Image.BILINEAR)), cv2.COLOR_RGB2YCrCb)
+    skin = cv2.inRange(ycrcb, (40, 135, 77), (255, 180, 135))
+    skin = cv2.dilate(skin & person, cv2.getStructuringElement(cv2.MORPH_ELLIPSE, (5, 5)))
+    area = person & ~skin
+    middle = face["x"] + face["w"] / 2
+    left = max(0, round((middle - face["w"] * 1.35) * scale))
+    right = max(0, round((middle + face["w"] * 1.35) * scale))
+    top = max(0, round((face["y"] + face["h"]) * scale))
+    bottom = max(0, round((face["y"] + face["h"] * 3.6) * scale))
+    area[:top] = 0
+    area[bottom:] = 0
+    area[:, :left] = 0
+    area[:, right:] = 0
+    return Image.fromarray(area).resize(img.size, Image.BILINEAR).point(lambda v: 255 if v >= 128 else 0)

@@ -135,6 +135,17 @@ function showError(el, text) {
 	scrollDown();
 }
 
+function showNote(el) {
+	if (!resultNote) return;
+	const p = document.createElement('p');
+	p.className = 'note';
+	p.setAttribute('role', 'status');
+	p.textContent = resultNote;
+	el.appendChild(p);
+	resultNote = null;
+	scrollDown();
+}
+
 function showResult(el, canvas, label) {
 	el.className = 'msg bot';
 	el.removeAttribute('aria-label');
@@ -251,17 +262,20 @@ async function sharpenRequest() {
  *   'photo'   a look (body, clothes, retouch): the person's lines and the room's, so nothing is
  *             invented in the room around a bigger arm
  *   'person'  a character: the person's lines only, the costume's scene may replace the room
- *   false     the area is meant to be new (background, a hand-painted area) */
-async function aiRequest(text, mask = paintMask, strength = null, lines = false) {
-	if (current) {
-		const blob = await new Promise((res) => current.toBlob(res, 'image/png'));
+ *   false     the area is meant to be new (background, a hand-painted area)
+ * source: the picture to change (a step's result for the next step). keepPrint: the print and
+ * writing on the clothes in the area are put back from the photo after. */
+async function aiRequest(text, mask = paintMask, strength = null, lines = false, source = current, keepPrint = false) {
+	if (source) {
+		const blob = await new Promise((res) => source.toBlob(res, 'image/png'));
 		const body = new FormData();
 		body.append('prompt', text);
-		body.append('size', apiSize(current));
+		body.append('size', apiSize(source));
 		body.append('image', blob, 'image.png');
 		if (mask) body.append('mask', await new Promise((res) => maskForBackend(mask).toBlob(res, 'image/png')), 'mask.png');
 		if (strength !== null) body.append('strength', String(strength));
 		if (lines) body.append('lines', lines);
+		if (keepPrint) body.append('keep_print', 'true');
 		return callBackend('/api/edit', { method: 'POST', body });
 	}
 	return callBackend('/api/generate', {
@@ -360,10 +374,14 @@ async function submit(chosen = null) {
 			showResult(el, drawCaptions(current, words), 'Meme: ' + words);
 		} else if (tool) {
 			lastPromptUsed = null;
+			resultNote = null;
 			showResult(el, await toolRequest(tool), 'Yapay zekâ sonucu: ' + text);
+			showNote(el);
 		} else {
 			lastPromptUsed = null;
+			resultNote = null;
 			showResult(el, await (mode ? modeRequest(mode, text) : aiRequest(text)), 'Yapay zekâ sonucu: ' + text);
+			showNote(el);
 			if (lastPromptUsed && lastPromptUsed !== text) {
 				const used = document.createElement('p');
 				used.className = 'note';
@@ -712,8 +730,8 @@ function allModes() {
  * and roughly the pose). 'muscles' repaints the bare skin and the outline only, so the
  * t-shirt keeps its print and nothing is invented on it. */
 const LOOKS = [
-	{ name: 'Kaslı yap', area: 'muscles', strength: 0.8, prompt: 'photo of a very muscular person, big muscular arms, huge biceps, broad shoulders, smooth clean skin, same t-shirt, photorealistic, natural lighting, sharp focus' },
-	{ name: 'Hafif fit', area: 'muscles', strength: 0.6, prompt: 'photo of a fit athletic toned body, defined arms, photorealistic, natural lighting, sharp focus' },
+	{ name: 'Kaslı yap', area: 'muscles', strength: 0.8, chest: 0.55, prompt: 'photo of a very muscular person, big muscular arms, huge biceps, broad shoulders, smooth clean skin, same t-shirt, photorealistic, natural lighting, sharp focus' },
+	{ name: 'Hafif fit', area: 'muscles', strength: 0.6, chest: 0.4, prompt: 'photo of a fit athletic toned body, defined arms, photorealistic, natural lighting, sharp focus' },
 	{ name: 'Doğal yap', area: 'muscles', strength: 0.35, prompt: 'high quality photo, natural skin texture, correct anatomy, natural proportions, photorealistic, natural lighting, sharp focus' },
 	{ name: 'Netleştir', area: 'sharpen', prompt: '' },
 	{ name: 'Yakışıklı', area: 'face', strength: 0.3, prompt: 'handsome face, sharp jawline, clear skin, photorealistic, natural lighting' },
@@ -735,12 +753,15 @@ export function bodyArea(person, face) {
 	return m;
 }
 
-/** grow: room left around the person, as a share of the face's width (more for bigger arms). */
-async function findPerson(canvas, grow = null, muscles = false) {
+/** grow: room left around the person, as a share of the face's width (more for bigger arms).
+ * area: true or 'muscles' (skin and outline, the clothes keep their print), 'chest' (the
+ * clothes over the chest), else the whole person. */
+async function findPerson(canvas, grow = null, area = false) {
 	const body = new FormData();
 	body.append('image', await new Promise((res) => canvas.toBlob(res, 'image/png')), 'image.png');
 	if (grow !== null) body.append('grow', String(grow));
-	if (muscles) body.append('muscles', 'true');
+	if (area === true || area === 'muscles') body.append('muscles', 'true');
+	if (area === 'chest') body.append('area', 'chest');
 	let r;
 	try {
 		r = await fetch(backendUrl() + '/api/person', { method: 'POST', body });
@@ -806,7 +827,26 @@ async function toolRequest(tool) {
 		area = tool.area === 'hair' ? hairArea(found.person, found.faces[0]) : bodyArea(found.person, found.faces[0]);
 	}
 	if (!hasPaint(area)) throw new Error('Değişecek yeri bulamadım. “Değişecek yeri boya” ile o yeri boyayıp aynı isteği yeniden yaz.');
-	return aiRequest(tool.prompt, area, tool.strength, tool.area === 'body' || tool.area === 'muscles' ? 'photo' : false);
+	const result = await aiRequest(tool.prompt, area, tool.strength, tool.area === 'body' || tool.area === 'muscles' ? 'photo' : false);
+	return tool.chest ? chestRequest(result, CHEST_PROMPT, tool.chest) : result;
+}
+
+/** Said under the next result (a step that could not be done); set while it is made. */
+let resultNote = null;
+
+const CHEST_PROMPT = 'big defined pectoral muscles, muscular chest under a tight t-shirt, same t-shirt, photorealistic, sharp focus';
+
+/** The second step of a muscles change: the chest, drawn on the first step's result with the
+ * lines kept, the print on the shirt put back after. Without a face or a chest found, the first
+ * step's result is kept and the user is told. */
+async function chestRequest(picture, prompt, strength) {
+	const found = await findPerson(picture, null, 'chest');
+	const area = found.faces.length ? bodyArea(found.person, found.faces[0]) : null;
+	if (!area || !hasPaint(area)) {
+		resultNote = 'Göğsü bulamadım; sadece kollar ve omuzlar değişti.';
+		return picture;
+	}
+	return aiRequest(prompt, area, strength, 'photo', picture, true);
 }
 
 /** Paint below the chin, as wide as arms reach (the body), or just the face. */
@@ -848,7 +888,8 @@ async function lookRequest(look, text) {
 		}
 		const area = bodyArea(found.person, found.faces[0]);
 		if (!hasPaint(area)) throw new Error('Fotoğrafta vücut bulamadım. “Değişecek yeri boya” ile kolları ve gövdeyi boyayıp yeniden “' + look.name + '” yaz.');
-		return aiRequest(described, area, look.strength, 'photo');
+		const result = await aiRequest(described, area, look.strength, 'photo');
+		return look.chest ? chestRequest(result, more ? CHEST_PROMPT + ', ' + more : CHEST_PROMPT, look.chest) : result;
 	}
 	const faces = await findFaces(current);
 	if (!faces.length) {

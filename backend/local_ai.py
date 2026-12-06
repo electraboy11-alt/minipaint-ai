@@ -622,11 +622,13 @@ def generate(prompt: str, api_size: str) -> bytes:
         return _png(_checked(make))
 
 
-def edit(prompt: str, image: Image.Image, mask: Image.Image | None, strength: float | None = None, lines: bool | str = False) -> bytes:
+def edit(prompt: str, image: Image.Image, mask: Image.Image | None, strength: float | None = None, lines: bool | str = False,
+         keep_print: bool = False) -> bytes:
     """The edited picture, at the size it came in. strength (masked edits): how far the
     painted area may move from the photo; 1 ignores what was there, lower keeps the pose.
     lines (masked edits): follow the lines with the ControlNet, "person" or "photo" (see
-    LINE_MODES; True means "person")."""
+    LINE_MODES; True means "person"). keep_print (masked edits): the print and writing on the
+    clothes in the area are put back from the photo after (see printed)."""
     lines = "person" if lines is True else lines if lines in LINE_MODES else ""
     original_size = image.size
     rgb = image.convert("RGB")
@@ -639,7 +641,7 @@ def edit(prompt: str, image: Image.Image, mask: Image.Image | None, strength: fl
                       "(requests for nudity are refused)")
     if mask is not None:
         with _lock:
-            out, _ = _checked(lambda: _fill(prompt, rgb, mask, strength, lines), drawn=lambda r: r[1])
+            out, _ = _checked(lambda: _fill(prompt, rgb, mask, strength, lines, keep_print), drawn=lambda r: r[1])
         return _png(out)
 
     def make() -> Image.Image:
@@ -691,10 +693,10 @@ def crop_box(area: Image.Image, side: int = 512) -> tuple[int, int, int, int] | 
 
 
 def _fill(prompt: str, rgb: Image.Image, mask: Image.Image, strength: float | None = None,
-          lines: str = "") -> tuple[Image.Image, Image.Image]:
+          lines: str = "", keep_print: bool = False) -> tuple[Image.Image, Image.Image]:
     """Fills the painted area. Returns the whole picture (unchanged outside the area) and
     what the model drew."""
-    from PIL import ImageFilter
+    from PIL import ImageChops, ImageFilter
 
     area = repaint_area(mask, rgb.size)
     box = crop_box(area)
@@ -743,8 +745,42 @@ def _fill(prompt: str, rgb: Image.Image, mask: Image.Image, strength: float | No
     out = rgb.copy()
     # Soft edges: the painted area (slightly widened) blends into the photo around it.
     blend = crop_area.filter(ImageFilter.MaxFilter(9)).filter(ImageFilter.GaussianBlur(4))
+    if keep_print:
+        print_area = printed(crop, crop_area)
+        if print_area is not None:
+            _note("putting the print on the clothes back")
+            blend = ImageChops.subtract(blend, print_area)
     out.paste(Image.composite(filled, crop, blend), box[:2])
     return out, drawn
+
+
+def printed(crop: Image.Image, area: Image.Image) -> Image.Image | None:
+    """Where the photo has a print, writing or a logo inside `area` (white, soft edged), or
+    None: small sharp marks that stand out from the cloth around them. Folds and shading
+    change slowly and are left to the model; bare skin is never a print."""
+    import numpy as np
+    from PIL import ImageFilter
+
+    try:
+        import cv2
+    except ImportError:
+        return None
+    gray = np.asarray(crop.convert("L"))
+    k = max(5, round(max(crop.size) * 0.04)) | 1  # wider than a letter's stroke
+    cloth = cv2.medianBlur(gray, min(k, 255))
+    marks = (np.abs(gray.astype(np.int16) - cloth.astype(np.int16)) > 35).astype(np.uint8) * 255
+    inside = np.asarray(area.convert("L")) >= 128
+    marks[~inside | skin(crop)] = 0
+    marks = cv2.morphologyEx(marks, cv2.MORPH_CLOSE, cv2.getStructuringElement(cv2.MORPH_ELLIPSE, (5, 5)))
+    # Lone specks (fabric texture, noise) are not a print.
+    count, labels, stats, _ = cv2.connectedComponentsWithStats(marks, connectivity=8)
+    keep = np.zeros(count, dtype=bool)
+    keep[1:] = stats[1:, cv2.CC_STAT_AREA] >= max(6, gray.size // 20000)
+    marks = np.where(keep[labels], 255, 0).astype(np.uint8)
+    if not marks.any():
+        return None
+    marks = cv2.dilate(marks, cv2.getStructuringElement(cv2.MORPH_ELLIPSE, (5, 5)))
+    return Image.fromarray(marks).filter(ImageFilter.GaussianBlur(1.5))
 
 
 def _refine(pipe: Any, prompt: str, drawn: Image.Image, crop: Image.Image, crop_area: Image.Image, w: int, h: int,

@@ -1,5 +1,6 @@
 """local_ai's choices that need no model or graphics card: precision, model, black pictures."""
 
+import io
 import pytest
 from PIL import Image
 
@@ -485,3 +486,41 @@ def test_a_look_keeps_the_room_s_lines_and_a_character_does_not():
     assert new_room.crop((10, 290, 50, 330)).getextrema()[1] == 0
     for lines in (keep_room, new_room):
         assert lines.crop((90, 120, 112, 400)).getextrema()[1] == 0  # the outline is free in both
+
+
+def test_the_chest_area_is_the_middle_of_the_shirt_never_the_face_hand_sides_or_room(monkeypatch):
+    pytest.importorskip("cv2")
+    import faces
+
+    photo = Image.new("RGB", (600, 500), (240, 240, 240))
+    photo.paste((224, 172, 140), (260, 30, 340, 120))  # the face
+    photo.paste((20, 20, 20), (100, 120, 500, 500))  # the shirt
+    photo.paste((224, 172, 140), (320, 200, 360, 240))  # a hand in front of it
+    photo.paste((40, 40, 50), (420, 130, 470, 230))  # a phone held at the side
+    person = Image.new("L", photo.size, 0)
+    person.paste(255, (100, 30, 500, 500))
+    monkeypatch.setattr(faces, "person_mask", lambda img, grow=0: person.copy())
+    area = faces.chest_mask(photo, {"x": 260, "y": 30, "w": 80, "h": 90})
+    assert area.getpixel((250, 200)) == 255  # the chest
+    assert area.getpixel((300, 80)) == 0  # the face
+    assert area.getpixel((340, 220)) == 0  # the hand
+    assert area.getpixel((445, 180)) == 0  # the phone at the side
+    assert area.getpixel((300, 480)) == 0  # below the chest
+    assert area.getpixel((50, 200)) == 0  # the room
+
+
+def test_the_print_on_the_shirt_comes_back_while_the_chest_changes(card, monkeypatch):
+    pytest.importorskip("cv2")
+    card("NVIDIA GeForce GTX 1650", 4.0)
+    photo, _ = person_photo()
+    for x in range(172, 228, 8):  # letters, not one block
+        photo.paste((20, 20, 20), (x, 200, x + 3, 215))
+    monkeypatch.setattr(local_ai, "_inpaint", lambda: (FillPipe(), True))
+    monkeypatch.setenv("LOCAL_REFINE", "0")
+    mask = masked((400, 400), (100, 150, 300, 300))
+    out = Image.open(io.BytesIO(local_ai.edit("muscular chest", photo, mask, 0.55, keep_print=True)))
+    assert out.getpixel((140, 260)) != photo.getpixel((140, 260))  # the chest changed
+    for xy in ((174, 205), (180, 210), (198, 207), (224, 212)):  # the letters and the gaps between them
+        assert sum(abs(a - b) for a, b in zip(out.getpixel(xy), photo.getpixel(xy))) < 30
+    plain = Image.open(io.BytesIO(local_ai.edit("muscular chest", photo, mask, 0.55)))
+    assert plain.getpixel((198, 207)) != photo.getpixel((198, 207))  # without it the print is drawn over

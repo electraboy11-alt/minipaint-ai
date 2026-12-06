@@ -186,6 +186,6 @@ def sharpen(image: Image.Image) -> tuple[bytes, str]:
 
 
 def edit(prompt: str, image: Image.Image, mask: Image.Image | None, strength: float | None = None,
-         lines: bool | str = False) -> tuple[bytes, str]:
+         lines: bool | str = False, keep_print: bool = False) -> tuple[bytes, str]:
     return _ask({"op": "edit", "prompt": prompt, "image": _b64png(image), "mask": _b64png(mask), "strength": strength,
-                 "lines": lines})
+                 "lines": lines, "keep_print": keep_print})

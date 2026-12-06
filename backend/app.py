@@ -8,7 +8,7 @@ the browser only sends images, masks and prompts here and gets PNG images back.
 Endpoints
 - GET  /api/health    the provider, whether it is ready (key set / packages installed), model
 - POST /api/generate  JSON {"prompt", "size"?}            -> {"image": base64 PNG}
-- POST /api/edit      form: image (PNG), mask (PNG)?, prompt, size?, strength?, lines? person|photo (local)
+- POST /api/edit      form: image (PNG), mask (PNG)?, prompt, size?, strength?, lines? person|photo, keep_print? (local)
                       -> {"image": base64 PNG}
 - POST /api/sharpen   form: image (PNG) -> {"image": base64 PNG}, sharper (local only)
 - GET  /api/update    installed and newest version; POST /api/update installs it and restarts;
@@ -220,6 +220,7 @@ async def edit(
     strength: float | None = Form(None),
     keep_lines: bool = Form(False),
     lines: str = Form(""),
+    keep_print: bool = Form(False),
 ) -> dict[str, str]:
     prompt, size = check_prompt(prompt), check_size(size)
     image_bytes, image_size, image_img = await read_png(image, "image")
@@ -238,7 +239,7 @@ async def edit(
         line_mode: bool | str = lines if lines in local_ai.LINE_MODES else "person" if keep_lines else False
         if strength is not None and not 0.3 <= strength <= 1.0:
             raise HTTPException(422, "strength must be between 0.3 and 1.0")
-        return await run_in_threadpool(local_call, lambda: engine.edit(prompt, image_img, mask_img, strength, line_mode))
+        return await run_in_threadpool(local_call, lambda: engine.edit(prompt, image_img, mask_img, strength, line_mode, keep_print))
     kwargs["image"] = ("image.png", image_bytes, "image/png")
     client = app.state.client_factory()
     return first_image(call(lambda: client.images.edit(**kwargs)))
@@ -308,10 +309,13 @@ async def find_faces(image: UploadFile = File(...)) -> dict[str, Any]:
 
 
 @app.post("/api/person")
-async def find_person(image: UploadFile = File(...), grow: float = Form(0.45), muscles: bool = Form(False)) -> dict[str, Any]:
+async def find_person(image: UploadFile = File(...), grow: float = Form(0.45), muscles: bool = Form(False),
+                      area: str = Form("")) -> dict[str, Any]:
     """The faces and a mask of the people in the picture (red where a person is, transparent
     elsewhere; base64 PNG at the picture's size), widened by `grow` times the face's width.
-    With `muscles`, only the skin and the outline (see faces.muscle_mask): clothes keep their print."""
+    area "muscles" (or `muscles`, older pages): only the skin and the outline (see
+    faces.muscle_mask), clothes keep their print. area "chest": the clothes over the chest
+    (faces.chest_mask)."""
     _, _, img = await read_png(image, "image")
     if not 0 <= grow <= 1:
         raise HTTPException(422, "grow must be between 0 and 1")
@@ -321,12 +325,14 @@ async def find_person(image: UploadFile = File(...), grow: float = Form(0.45), m
     def work() -> dict[str, Any]:
         found = faces.find(img)
         pixels = round(found[0]["w"] * grow) if found else round(max(img.size) * 0.07 * grow)
-        if muscles and found:
-            area = faces.muscle_mask(img, pixels, keep=round(found[0]["w"] * 0.4))
+        if area == "chest" and found:
+            mask = faces.chest_mask(img, found[0])
+        elif (muscles or area == "muscles") and found:
+            mask = faces.muscle_mask(img, pixels, keep=round(found[0]["w"] * 0.4))
         else:
-            area = faces.person_mask(img, pixels)
+            mask = faces.person_mask(img, pixels)
         red = Image.new("RGBA", img.size, (255, 59, 48, 255))
-        red.putalpha(area)
+        red.putalpha(mask)
         buf = io.BytesIO()
         red.save(buf, format="PNG")
         return {"faces": found, "person": base64.b64encode(buf.getvalue()).decode("ascii")}
