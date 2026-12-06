@@ -6,3 +6,6 @@ openai>=1.60
 pillow>=10.0
 # Finding faces (faces.py) for character changes that keep the face.
 opencv-python-headless>=4.8
+# Face swap (faceswap.py); its models are downloaded on first use.
+onnxruntime>=1.17
+onnx>=1.15

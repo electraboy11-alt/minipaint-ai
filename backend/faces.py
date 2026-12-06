@@ -31,7 +31,8 @@ def available() -> bool:
 
 
 def find(img: Image.Image, min_score: float = 0.7) -> list[dict[str, Any]]:
-    """Faces as boxes in the picture's own pixels, the biggest first."""
+    """Faces as boxes in the picture's own pixels, the biggest first, each with five points
+    (kps: eyes, nose tip, mouth corners)."""
     import cv2
     import numpy as np
 
@@ -48,7 +49,11 @@ def find(img: Image.Image, min_score: float = 0.7) -> list[dict[str, Any]]:
         x0, y0 = max(0.0, x), max(0.0, y)
         x1, y1 = min(float(img.width), x + w), min(float(img.height), y + h)
         if x1 > x0 and y1 > y0:
-            faces.append({"x": round(x0), "y": round(y0), "w": round(x1 - x0), "h": round(y1 - y0), "score": round(float(row[-1]), 3)})
+            # Five points: the eyes, the nose tip, the mouth's corners (the picture's left one first).
+            face = {"x": round(x0), "y": round(y0), "w": round(x1 - x0), "h": round(y1 - y0), "score": round(float(row[-1]), 3)}
+            if len(row) >= 15:
+                face["kps"] = [[round(float(row[4 + 2 * i]) / scale, 1), round(float(row[5 + 2 * i]) / scale, 1)] for i in range(5)]
+            faces.append(face)
     faces.sort(key=lambda f: f["w"] * f["h"], reverse=True)
     return faces
 

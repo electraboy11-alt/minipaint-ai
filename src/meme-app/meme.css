@@ -93,6 +93,7 @@ main {
 	word-break: break-word;
 }
 .msg.user img { display: block; max-width: 180px; max-height: 180px; border-radius: 12px; margin-bottom: 8px; }
+.msg.user img.pair { display: inline-block; max-width: 120px; max-height: 120px; margin-right: 6px; vertical-align: top; }
 .msg.bot { align-self: flex-start; }
 .msg.bot img { display: block; max-width: 100%; border-radius: 16px; }
 .msg.bot .actions { display: flex; gap: 8px; margin-top: 8px; }

@@ -60,12 +60,15 @@ function addMessage(kind, build) {
 	return el;
 }
 
-function userMessage(text, canvas) {
+/** face: a second photo shown beside it (the face a face swap puts on). */
+function userMessage(text, canvas, face = null) {
 	addMessage('user', (el) => {
-		if (canvas) {
+		for (const [c, alt] of [[canvas, 'Gönderilen fotoğraf'], [face, 'Yüzü gelecek fotoğraf']]) {
+			if (!c) continue;
 			const img = document.createElement('img');
-			img.src = canvas.toDataURL('image/png');
-			img.alt = 'Gönderilen fotoğraf';
+			img.src = c.toDataURL('image/png');
+			img.alt = alt;
+			if (face) img.className = 'pair';
 			el.appendChild(img);
 		}
 		if (text) el.appendChild(document.createTextNode(text));
@@ -345,6 +348,18 @@ async function submit(chosen = null) {
 		showError(el, 'Önce + ile bir fotoğraf ekle ya da bir görsel oluştur.');
 		return;
 	}
+	// A face swap needs the photo of the face: asked for first, with a button (opening the file
+	// picker needs a click). The swap starts when it is chosen.
+	if (!chosen && !captionMode && current && !paintMask) {
+		const asked = route(text);
+		if (asked.tool === 'swap') {
+			userMessage(text, current);
+			prompt.value = '';
+			autoGrow();
+			askForFace(asked.everyone);
+			return;
+		}
+	}
 	busy = true;
 	send.disabled = true;
 	const mode = captionMode ? null : chosen || modeIn(text);
@@ -352,7 +367,7 @@ async function submit(chosen = null) {
 	const routed = !captionMode && !mode && current ? route(text) : null;
 	const tool = routed && (routed.tool === 'caption' || (!paintMask && routed.tool !== 'edit')) ? routed : null;
 	const shown = tool ? text + ' → ' + tool.label : mode && current && !paintMask ? text + (mode.area ? '' : ' (yüz aynı kalır)') : text;
-	userMessage(shown, captionMode ? null : current && paintMask ? withPaint(current, paintMask) : current);
+	userMessage(shown, captionMode ? null : current && paintMask ? withPaint(current, paintMask) : current, chosen && chosen.face);
 	if (!chosen) prompt.value = '';
 	autoGrow();
 	let note = null;
@@ -734,6 +749,7 @@ const LOOKS = [
 	{ name: 'Hafif fit', area: 'muscles', strength: 0.6, chest: 0.4, prompt: 'photo of a fit athletic toned body, defined arms, photorealistic, natural lighting, sharp focus' },
 	{ name: 'Doğal yap', area: 'muscles', strength: 0.35, prompt: 'high quality photo, natural skin texture, correct anatomy, natural proportions, photorealistic, natural lighting, sharp focus' },
 	{ name: 'Netleştir', area: 'sharpen', prompt: '' },
+	{ name: 'Yüz değiştir', area: 'swap', prompt: '' },
 	{ name: 'Yakışıklı', area: 'face', strength: 0.3, prompt: 'handsome face, sharp jawline, clear skin, photorealistic, natural lighting' },
 ];
 
@@ -831,6 +847,69 @@ async function toolRequest(tool) {
 	return tool.chest ? chestRequest(result, CHEST_PROMPT, tool.chest) : result;
 }
 
+/** The photo whose face a face swap puts on, picked from a file. */
+const faceFile = document.createElement('input');
+faceFile.type = 'file';
+faceFile.accept = 'image/*';
+faceFile.hidden = true;
+document.body.appendChild(faceFile);
+let faceForEveryone = false;
+
+function pickFace(everyone) {
+	if (busy) return;
+	faceForEveryone = everyone;
+	faceFile.click();
+}
+
+faceFile.addEventListener('change', async () => {
+	const f = faceFile.files[0];
+	faceFile.value = '';
+	if (!f) return;
+	if (!f.type.startsWith('image/')) {
+		showError(addMessage('bot', () => {}), 'Bu bir görsel dosyası değil.');
+		return;
+	}
+	const url = URL.createObjectURL(f);
+	try {
+		const img = await loadImage(url);
+		const look = LOOKS.find((l) => l.area === 'swap');
+		submit({ ...look, face: toCanvas(img, img.naturalWidth, img.naturalHeight), everyone: faceForEveryone });
+	} catch (e) {
+		showError(addMessage('bot', () => {}), e.message);
+	} finally {
+		URL.revokeObjectURL(url);
+	}
+});
+
+/** The bot asks for the face's photo, with a button that opens the file picker. */
+function askForFace(everyone) {
+	addMessage('bot', (el) => {
+		const p = document.createElement('p');
+		p.textContent = everyone
+			? 'Kimin yüzü gelsin? Fotoğrafını seç; bu fotoğraftaki bütün yüzlere konacak.'
+			: 'Kimin yüzü gelsin? Fotoğrafını seç; bu fotoğraftaki en büyük yüzün yerine konacak.';
+		const actions = document.createElement('div');
+		actions.className = 'actions';
+		const b = document.createElement('button');
+		b.type = 'button';
+		b.textContent = 'Yüz fotoğrafı seç';
+		b.addEventListener('click', () => pickFace(everyone));
+		actions.appendChild(b);
+		el.append(p, actions);
+		setTimeout(() => b.focus(), 0);
+	});
+}
+
+/** current with the face of the person in `face` on it (on every face with `everyone`). */
+async function swapRequest(face, everyone = false) {
+	if (!face) throw new Error('Önce yüzü gelecek fotoğrafı seç: “Yüz değiştir” düğmesine bas.');
+	const body = new FormData();
+	body.append('image', await new Promise((res) => current.toBlob(res, 'image/png')), 'image.png');
+	body.append('face', await new Promise((res) => face.toBlob(res, 'image/png')), 'face.png');
+	if (everyone) body.append('everyone', 'true');
+	return callBackend('/api/swap', { method: 'POST', body });
+}
+
 /** Said under the next result (a step that could not be done); set while it is made. */
 let resultNote = null;
 
@@ -880,6 +959,7 @@ async function lookRequest(look, text) {
 	const described = more ? look.prompt + ', ' + more : look.prompt;
 	if (!current) throw new Error('Önce + ile bir fotoğraf ekle.');
 	if (look.area === 'sharpen') return sharpenRequest();
+	if (look.area === 'swap') return swapRequest(look.face, look.everyone);
 	if (paintMask) return aiRequest(described, paintMask, look.strength);
 	if (look.area === 'body' || look.area === 'muscles') {
 		const found = await findPerson(current, null, look.area === 'muscles');
@@ -972,7 +1052,7 @@ function renderLooks() {
 		b.type = 'button';
 		b.className = 'chip-btn';
 		b.textContent = look.name;
-		b.addEventListener('click', () => submit(look));
+		b.addEventListener('click', () => (look.area === 'swap' ? pickFace(false) : submit(look)));
 		list.appendChild(b);
 	}
 }

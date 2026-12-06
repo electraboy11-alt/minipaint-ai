@@ -1,0 +1,97 @@
+"""Face swap without its models: fake sessions stand in for them."""
+
+import io
+from types import SimpleNamespace
+
+import pytest
+from PIL import Image
+
+import faceswap
+
+np = pytest.importorskip("numpy")
+pytest.importorskip("cv2")
+
+
+class Session:
+    def __init__(self, output):
+        self.output = output
+        self.inputs = []
+
+    def get_inputs(self):
+        return [SimpleNamespace(name="input")]
+
+    def run(self, _, feeds):
+        self.inputs.append(feeds)
+        return [self.output]
+
+
+def face_at(x, y, size):
+    """A face box with its five points where ArcFace's template puts them."""
+    k = size / 112
+    kps = [[x + px * k, y + py * k] for px, py in faceswap.TEMPLATE]
+    return {"x": x, "y": y, "w": size, "h": size, "score": 0.9, "kps": kps}
+
+
+@pytest.fixture
+def models(monkeypatch):
+    white = np.ones((1, 3, 128, 128), dtype=np.float32)  # the swapper draws a white face
+    swapper, reader = Session(white), Session(np.ones((1, 512), dtype=np.float32))
+    monkeypatch.setattr(faceswap, "_models", lambda: (swapper, reader, np.eye(512, dtype=np.float32)))
+    return swapper
+
+
+def test_only_the_face_changes(models, monkeypatch):
+    import faces
+
+    photo = Image.new("RGB", (600, 400), (30, 90, 40))
+    monkeypatch.setattr(faces, "find", lambda img: [face_at(250, 100, 112)] if img.size == photo.size else [face_at(10, 10, 60)])
+    out, area = faceswap.swap(photo, Image.new("RGB", (100, 100)))
+    assert sum(out.getpixel((306, 170))) > 600  # the middle of the face is the new one
+    for far in ((10, 10), (590, 390), (150, 156), (450, 156), (306, 350)):
+        assert out.getpixel(far) == (30, 90, 40)
+        assert area.getpixel(far) == 0
+    assert area.getpixel((306, 170)) == 255
+
+
+def test_a_big_face_is_drawn_bigger_and_every_face_with_everyone(models, monkeypatch):
+    import faces
+
+    photo = Image.new("RGB", (900, 400), (30, 90, 40))
+    found = [face_at(100, 50, 300), face_at(600, 100, 90)]
+    monkeypatch.setattr(faces, "find", lambda img: found if img.size == photo.size else [face_at(10, 10, 60)])
+    enlarged = []
+
+    def enlarge(img):
+        enlarged.append(img.size)
+        return img.resize((img.width * 4, img.height * 4))
+
+    out, _ = faceswap.swap(photo, Image.new("RGB", (100, 100)), enlarge)
+    assert enlarged == [(128, 128)]  # the big face only
+    assert out.getpixel((650, 150)) == (30, 90, 40)  # the other face is left
+    out, _ = faceswap.swap(photo, Image.new("RGB", (100, 100)), enlarge, everyone=True)
+    assert sum(out.getpixel((650, 150))) > 600 and len(models.inputs) == 3
+
+
+def test_no_face_is_said_plainly(models, monkeypatch):
+    import faces
+
+    monkeypatch.setattr(faces, "find", lambda img: [])
+    with pytest.raises(faceswap.SwapError, match="yüz bulamadım"):
+        faceswap.swap(Image.new("RGB", (50, 50)), Image.new("RGB", (50, 50)))
+
+
+def test_a_download_with_the_wrong_checksum_is_not_kept(tmp_path, monkeypatch):
+    monkeypatch.setattr(faceswap, "DIR", str(tmp_path))
+    monkeypatch.setattr(faceswap, "MODELS", {"swapper": ("s.onnx", "0" * 64, 3)})
+
+    class Answer(io.BytesIO):
+        def __enter__(self):
+            return self
+
+        def __exit__(self, *a):
+            return False
+
+    monkeypatch.setattr(faceswap.urllib.request, "urlopen", lambda req, timeout: Answer(b"bad"))
+    with pytest.raises(faceswap.SwapError, match="bozuk"):
+        faceswap.download()
+    assert list(tmp_path.iterdir()) == [] and faceswap.missing() == ["swapper"]

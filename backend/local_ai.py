@@ -840,6 +840,29 @@ def sharpen(image: Image.Image) -> bytes:
     return _png(keep_texture(out.resize(sharpen_size(rgb.size), Image.LANCZOS), rgb))
 
 
+def swap(image: Image.Image, face: Image.Image, everyone: bool = False) -> bytes:
+    """`image` with the face of the person in `face` (see faceswap). The new face is drawn at
+    128 px; a bigger face in the photo is enlarged by the super-resolution network, and gets
+    the photo's grain, so it is as sharp and as grainy as the rest."""
+    import faceswap
+    import upscale
+
+    if not faceswap.available():
+        raise RuntimeError("yüz değiştirme paketleri kurulu değil: uygulamayı kapatıp yeniden aç, eksik paket açılışta kurulur "
+                           "(onnxruntime missing)")
+    rgb = image.convert("RGB")
+    with _lock:
+        if faceswap.missing():
+            faceswap.download(lambda what: on_stage("load", what) if on_stage is not None else None)
+        enlarge = (lambda im: upscale.enlarge4(im, device())) if upscale.available() else None
+        _note(f"swapping a face into {rgb.size}{', everyone' if everyone else ''}")
+        try:
+            out, area = faceswap.swap(rgb, face, enlarge, everyone)
+        except faceswap.SwapError as e:
+            raise Blocked(str(e)) from e
+    return _png(match_grain(out, rgb, area.point(lambda v: 255 if v > 127 else 0)))
+
+
 def keep_texture(sharp: Image.Image, photo: Image.Image) -> Image.Image:
     """The network smooths skin and grain away (an airbrushed look): the photo's own fine
     texture is put back over its crisper edges; at a bigger size, grain like the photo's."""

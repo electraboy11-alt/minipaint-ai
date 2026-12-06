@@ -8,6 +8,7 @@
  *   hair        'sarı saç yap'             the hair above the face
  *   face        'güneş gözlüğü tak'        the face, a little (identity kept)
  *   body        'kaslı yap'                bare skin and outline below the face; clothes keep their print
+ *   swap        'yüzümü koy', 'face swap'  another photo's face put on the person (asks for that photo)
  *   sharpen     'netleştir', 'hd yap'      the whole photo redrawn sharper by a super-resolution network
  *   fix         'düzelt', 'rötuş yap'      the body, lightly: crooked or melted parts straightened
  *   edit        'kış yap', anything else   the whole picture, by the instruction editor
@@ -34,6 +35,9 @@ const FACE_LOOK = has(['yakisikli', 'guzel', 'cekici', 'genc', 'yasli', 'gulumse
 const BODY = has(['gogus', 'chest', 'kasl', 'kas\\b', 'fit\\b', 'zayif', 'sisman', 'gobek', 'karin', 'omuz', 'pazu', 'dovme', 'muscular', 'muscle', 'abs\\b', 'biceps', 'shoulder', 'tattoo', 'slim', 'fat\\b']);
 // A muscles change: the chest gets its own step after the arms (see meme.js chestRequest).
 const MUSCLES = has(['gogus', 'chest', 'pec', 'kasl', 'kas\\b', 'fit\\b', 'pazu', 'muscular', 'muscle', 'abs\\b', 'biceps']);
+const SWAP = has(['yuz ?degis', 'yuzleri ?degis', 'yuzunu ?degis', 'yuzumu', 'yuzunu koy', 'yuzunu yapistir', 'yuz ?takas', 'kafa ?degis', 'face ?swap', 'swap (the )?face']);
+// "herkesin" / "tüm yüzler": every face in the photo, not only the biggest.
+const EVERYONE = has(['herkes', 'hepsi', 'tum yuz', 'butun yuz', 'every', 'all faces']);
 const SHARPEN = has(['netlestir', 'keskinlestir', 'net yap', 'daha net', 'netlik', 'hd yap', 'hd\\b', 'kaliteli yap', 'kaliteyi artir', 'cozunurluk', 'upscale', 'sharpen', 'sharper', 'enhance']);
 const FIX = has(['duzelt', 'rotus', 'gercekci', 'dogal yap', 'fix', 'retouch']);
 const QUOTED = /["“”«»]([^"“”«»]+)["“”«»]/;
@@ -52,6 +56,9 @@ export function route(text) {
 	if (quoted && WRITE.test(t)) {
 		const words = quoted[1].trim();
 		return { tool: 'caption', caption: BOTTOM.test(t) ? ' | ' + words : words, label: 'Yazı ekleniyor' };
+	}
+	if (SWAP.test(t)) {
+		return { tool: 'swap', everyone: EVERYONE.test(t), label: 'Yüz değiştiriliyor' };
 	}
 	if (SHARPEN.test(t)) {
 		return { tool: 'sharpen', label: 'Netleştiriliyor: yapay zekâ eksik pikselleri çiziyor' };

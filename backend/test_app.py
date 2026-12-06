@@ -125,6 +125,12 @@ class FakeLocal:
         self.calls.append(("edit", prompt, image.size, mask is not None))
         return png(*image.size)
 
+    def swap(self, image, face, everyone=False):
+        self.calls.append(("swap", image.size, face.size, everyone))
+        if face.size == (1, 1):
+            raise RuntimeError("Blocked: yüz fotoğrafında yüz bulamadım")
+        return png(*image.size)
+
     def sharpen(self, image):
         self.calls.append(("sharpen", image.size))
         return png(image.width * 2, image.height * 2)
@@ -322,6 +328,16 @@ def test_sharpening_runs_on_this_computer_only(local, fake, monkeypatch):
     monkeypatch.setenv("AI_PROVIDER", "openai")
     r = client.post("/api/sharpen", files={"image": ("i.png", png(8, 6), "image/png")})
     assert r.status_code == 400 and not fake.calls
+
+
+def test_a_face_swap_runs_on_this_computer_and_says_plainly_when_there_is_no_face(local, fake, monkeypatch):
+    files = {"image": ("i.png", png(8, 6), "image/png"), "face": ("f.png", png(4, 4), "image/png")}
+    assert client.post("/api/swap", files=files, data={"everyone": "true"}).status_code == 200
+    assert local.calls == [("swap", (8, 6), (4, 4), True)]
+    r = client.post("/api/swap", files={"image": ("i.png", png(8, 6), "image/png"), "face": ("f.png", png(1, 1), "image/png")})
+    assert r.status_code == 422 and r.json()["detail"] == "yüz fotoğrafında yüz bulamadım"
+    monkeypatch.setenv("AI_PROVIDER", "openai")
+    assert client.post("/api/swap", files=files).status_code == 400 and not fake.calls
 
 
 def test_the_update_token_is_kept_and_never_sent_back(tmp_path, monkeypatch):

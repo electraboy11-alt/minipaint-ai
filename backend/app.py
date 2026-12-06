@@ -11,6 +11,7 @@ Endpoints
 - POST /api/edit      form: image (PNG), mask (PNG)?, prompt, size?, strength?, lines? person|photo, keep_print? (local)
                       -> {"image": base64 PNG}
 - POST /api/sharpen   form: image (PNG) -> {"image": base64 PNG}, sharper (local only)
+- POST /api/swap      form: image (PNG), face (PNG), everyone? -> {"image": base64 PNG}, the face put on (local only)
 - GET  /api/update    installed and newest version; POST /api/update installs it and restarts;
                       POST /api/update/token saves the GitHub token for that (backend/.env)
 - POST /api/local-setup  start setup_local_ai.py (in its own window on Windows)
@@ -128,6 +129,9 @@ def local_call(fn: Callable[[], Any]) -> dict[str, str]:
         raise
     except Exception as e:
         text = f"{type(e).__name__}: {e}"
+        # Refused for a reason the user can act on (from the worker: "Blocked: ..."): just that.
+        if isinstance(e, local_ai.Blocked) or str(e).startswith("Blocked: "):
+            raise HTTPException(422, str(e).removeprefix("Blocked: ")) from e
         if "out of memory" in text.lower():
             text = "ekran kartının belleği yetmedi; daha küçük bir resim dene ya da diğer programları kapat (" + text + ")"
         raise HTTPException(502, f"local model error: {text}") from e
@@ -254,6 +258,18 @@ async def sharpen(image: UploadFile = File(...)) -> dict[str, str]:
         raise HTTPException(400, "netleştirme sadece bilgisayarındaki yapay zekâyla çalışır (sharpening needs AI_PROVIDER=local)")
     engine = local_engine()
     return await run_in_threadpool(local_call, lambda: engine.sharpen(img))
+
+
+@app.post("/api/swap")
+async def swap(image: UploadFile = File(...), face: UploadFile = File(...), everyone: bool = Form(False)) -> dict[str, str]:
+    """image with the face of the person in `face` put on its biggest face (on every face with
+    `everyone`), on this computer (see faceswap). Local mode only."""
+    _, _, img = await read_png(image, "image")
+    _, _, face_img = await read_png(face, "face")
+    if provider() != "local":
+        raise HTTPException(400, "yüz değiştirme sadece bilgisayarındaki yapay zekâyla çalışır (face swap needs AI_PROVIDER=local)")
+    engine = local_engine()
+    return await run_in_threadpool(local_call, lambda: engine.swap(img, face_img, everyone))
 
 
 @app.get("/api/update")

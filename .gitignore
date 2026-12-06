@@ -28,3 +28,6 @@ backend/setup-local.log
 backend/.local-ai.json
 backend/local-ai-worker.log
 backend/.update.json
+backend/models/inswapper_128_fp16.onnx
+backend/models/arcface_w600k_r50.onnx
+backend/models/*.part
