@@ -1044,7 +1044,7 @@ updateModes();
 		retry.hidden = !(s && s.error && s.has_token);
 		go.hidden = !(s && s.available && !s.error);
 		if (!s) text.textContent = 'Güncelleme bilgisi alınamadı: uygulama kapalı olabilir.';
-		else if (fixThere) text.textContent = 'Anahtarın kaydedildi. Ama ' + s.error + '.';
+		else if (fixThere) text.textContent = 'Anahtar kayıtlı. GitHub cevabı: ' + s.error + '.';
 		else if (askToken) text.textContent = s.has_token ? 'GitHub anahtarı çalışmadı: ' + s.error + '.' : 'Güncellemeleri indirebilmem için bir GitHub anahtarı gerekiyor.';
 		else if (s.error) text.textContent = 'Güncelleme bilgisi alınamadı: ' + s.error;
 		else if (s.available) text.textContent = 'Yeni sürüm var: “' + s.latest.message + '” (' + when(s.latest.date) + '). İndirilip kurulur ve uygulama kendiliğinden yeniden açılır; ayarların ve modelin silinmez.';
@@ -1099,7 +1099,7 @@ updateModes();
 			else {
 				tokenInput.value = '';
 				render(j);
-				text.textContent = 'Anahtar kaydedildi. ' + text.textContent;
+				if (!/^Anahtar kayıtlı/.test(text.textContent)) text.textContent = 'Anahtar kaydedildi. ' + text.textContent;
 			}
 		} catch (e) {
 			text.textContent = 'Kaydedilemedi: uygulamaya ulaşılamadı.';
