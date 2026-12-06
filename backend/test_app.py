@@ -125,6 +125,10 @@ class FakeLocal:
         self.calls.append(("edit", prompt, image.size, mask is not None))
         return png(*image.size)
 
+    def sharpen(self, image):
+        self.calls.append(("sharpen", image.size))
+        return png(image.width * 2, image.height * 2)
+
 
 @pytest.fixture
 def local(monkeypatch, fake):
@@ -309,3 +313,12 @@ def test_packages_added_by_an_update_are_installed_once_on_start(tmp_path, monke
     launch.update_packages()
     launch.update_packages()
     assert len(calls) == 1 and calls[0][-2:] == ["-r", str(tmp_path / "requirements.txt")]
+
+
+def test_sharpening_runs_on_this_computer_only(local, fake, monkeypatch):
+    files = {"image": ("i.png", png(8, 6), "image/png")}
+    assert client.post("/api/sharpen", files=files).status_code == 200
+    assert local.calls == [("sharpen", (8, 6))]
+    monkeypatch.setenv("AI_PROVIDER", "openai")
+    r = client.post("/api/sharpen", files={"image": ("i.png", png(8, 6), "image/png")})
+    assert r.status_code == 400 and not fake.calls

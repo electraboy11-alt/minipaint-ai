@@ -10,6 +10,7 @@ Endpoints
 - POST /api/generate  JSON {"prompt", "size"?}            -> {"image": base64 PNG}
 - POST /api/edit      form: image (PNG), mask (PNG)?, prompt, size?, strength?, keep_lines? (local)
                       -> {"image": base64 PNG}
+- POST /api/sharpen   form: image (PNG) -> {"image": base64 PNG}, sharper (local only)
 - POST /api/local-setup  start setup_local_ai.py (in its own window on Windows)
 - GET  /api/local-setup  {"running", "returncode"} of that setup
 
@@ -234,6 +235,17 @@ async def edit(
     kwargs["image"] = ("image.png", image_bytes, "image/png")
     client = app.state.client_factory()
     return first_image(call(lambda: client.images.edit(**kwargs)))
+
+
+@app.post("/api/sharpen")
+async def sharpen(image: UploadFile = File(...)) -> dict[str, str]:
+    """The picture made sharper on this computer by a super-resolution network (twice as big
+    when it is small). Local mode only."""
+    _, _, img = await read_png(image, "image")
+    if provider() != "local":
+        raise HTTPException(400, "netleştirme sadece bilgisayarındaki yapay zekâyla çalışır (sharpening needs AI_PROVIDER=local)")
+    engine = local_engine()
+    return await run_in_threadpool(local_call, lambda: engine.sharpen(img))
 
 
 @app.get("/api/progress")

@@ -238,6 +238,14 @@ async function callBackend(path, options) {
 }
 
 /** text goes to the model; with a photo, mask (painted pixels = change) and strength may be given. */
+/** The photo redrawn sharper (and twice as big when small) by the super-resolution network. */
+async function sharpenRequest() {
+	if (!current) throw new Error('Önce + ile bir fotoğraf ekle.');
+	const body = new FormData();
+	body.append('image', await new Promise((res) => current.toBlob(res, 'image/png')), 'image.png');
+	return callBackend('/api/sharpen', { method: 'POST', body });
+}
+
 /** lines: keep the person's lines (pose, hands, a t-shirt's print) while the area is repainted. */
 async function aiRequest(text, mask = paintMask, strength = null, lines = false) {
 	if (current) {
@@ -702,6 +710,7 @@ const LOOKS = [
 	{ name: 'Kaslı yap', area: 'muscles', strength: 0.8, prompt: 'photo of a very muscular person, big muscular arms, huge biceps, broad shoulders, smooth clean skin, same t-shirt, photorealistic, natural lighting, sharp focus' },
 	{ name: 'Hafif fit', area: 'muscles', strength: 0.6, prompt: 'photo of a fit athletic toned body, defined arms, photorealistic, natural lighting, sharp focus' },
 	{ name: 'Doğal yap', area: 'muscles', strength: 0.35, prompt: 'high quality photo, natural skin texture, correct anatomy, natural proportions, photorealistic, natural lighting, sharp focus' },
+	{ name: 'Netleştir', area: 'sharpen', prompt: '' },
 	{ name: 'Yakışıklı', area: 'face', strength: 0.3, prompt: 'handsome face, sharp jawline, clear skin, photorealistic, natural lighting' },
 ];
 
@@ -773,6 +782,7 @@ export function backgroundArea(person) {
 /** A request the router chose a tool for: the area comes from the face and person finders. */
 async function toolRequest(tool) {
 	const noFace = 'Fotoğrafta yüz bulamadım. “Değişecek yeri boya” ile değişecek yeri boyayıp aynı isteği yeniden yaz.';
+	if (tool.tool === 'sharpen') return sharpenRequest();
 	let area;
 	if (tool.area === 'background') {
 		const found = await findPerson(current, 0);
@@ -820,6 +830,7 @@ async function lookRequest(look, text) {
 	const more = extra(text, look);
 	const described = more ? look.prompt + ', ' + more : look.prompt;
 	if (!current) throw new Error('Önce + ile bir fotoğraf ekle.');
+	if (look.area === 'sharpen') return sharpenRequest();
 	if (paintMask) return aiRequest(described, paintMask, look.strength);
 	if (look.area === 'body' || look.area === 'muscles') {
 		const found = await findPerson(current, null, look.area === 'muscles');

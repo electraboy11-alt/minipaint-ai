@@ -730,7 +730,7 @@ def _fill(prompt: str, rgb: Image.Image, mask: Image.Image, strength: float | No
     # Light and sharpness are matched only for changes that keep what was there (looks, hair,
     # the last touch); a new costume or background is meant to differ from the photo.
     keeps = strength is not None and strength <= 0.85
-    filled = settle(drawn.resize(crop.size, Image.LANCZOS), crop, crop_area, keeps)
+    filled = settle(_enlarge(drawn, crop.size), crop, crop_area, keeps)
     out = rgb.copy()
     # Soft edges: the painted area (slightly widened) blends into the photo around it.
     blend = crop_area.filter(ImageFilter.MaxFilter(9)).filter(ImageFilter.GaussianBlur(4))
@@ -752,6 +752,63 @@ def _refine(pipe: Any, prompt: str, drawn: Image.Image, crop: Image.Image, crop_
         _note("the safety checker hid the last touch; the first result is kept")
         return drawn
     return result.images[0]
+
+
+def _enlarge(img: Image.Image, size: tuple[int, int]) -> Image.Image:
+    """img at `size`; enlarged by the super-resolution network when it can be, so the drawn
+    part gets detail like the photo around it instead of being stretched."""
+    try:
+        import upscale
+
+        if upscale.available():
+            return upscale.resize(img, size, device())
+    except Exception as e:  # out of memory or a broken file: plain resizing
+        _note(f"super-resolution failed, resized instead: {type(e).__name__}: {e}")
+    return img.resize(size, Image.LANCZOS)
+
+
+# Sharpen: smaller pictures come back bigger, up to twice and up to this long side (the size
+# the page works at); bigger ones at their own size.
+SHARPEN_MAX = 1536
+
+
+def sharpen_size(size: tuple[int, int]) -> tuple[int, int]:
+    w, h = size
+    k = min(2.0, SHARPEN_MAX / max(w, h))
+    if k <= 1:
+        return w, h
+    return round(w * k), round(h * k)
+
+
+def sharpen(image: Image.Image) -> bytes:
+    """The picture sharper: redrawn by the super-resolution network, bigger when small (see
+    sharpen_size), else at its own size (drawn 4x and brought back down, which cleans blur
+    and compression blocks)."""
+    import upscale
+
+    if not upscale.available():
+        raise RuntimeError("netleştirme modeli bulunamadı; uygulamayı yeniden kur (super-resolution model missing)")
+    rgb = image.convert("RGB")
+    with _lock:
+        _note(f"sharpening {rgb.size} to {sharpen_size(rgb.size)}")
+        out = upscale.enlarge4(rgb, device())
+    return _png(keep_texture(out.resize(sharpen_size(rgb.size), Image.LANCZOS), rgb))
+
+
+def keep_texture(sharp: Image.Image, photo: Image.Image) -> Image.Image:
+    """The network smooths skin and grain away (an airbrushed look): the photo's own fine
+    texture is put back over its crisper edges; at a bigger size, grain like the photo's."""
+    import numpy as np
+    from PIL import ImageFilter
+
+    a = np.asarray(sharp.convert("RGB"), dtype=np.float32)
+    gray = np.asarray(photo.convert("L"), dtype=np.float32)
+    texture = gray - np.asarray(photo.convert("L").filter(ImageFilter.GaussianBlur(1.5)), dtype=np.float32)
+    if sharp.size == photo.size:
+        a += 0.7 * texture[:, :, None]
+    else:
+        a += np.random.default_rng(0).normal(0.0, 0.6 * float(texture.std()), a.shape[:2]).astype(np.float32)[:, :, None]
+    return Image.fromarray(np.clip(a, 0, 255).astype(np.uint8))
 
 
 def settle(filled: Image.Image, photo: Image.Image, area: Image.Image, keeps: bool = True) -> Image.Image:

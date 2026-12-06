@@ -155,7 +155,7 @@ def _ask(request: dict[str, Any]) -> tuple[bytes, str]:
     answer = json.loads(line)
     if not answer.get("ok"):
         raise RuntimeError(answer.get("error") or "unknown error")
-    return base64.b64decode(answer["image"]), str(answer.get("prompt") or request["prompt"])
+    return base64.b64decode(answer["image"]), str(answer.get("prompt") or request.get("prompt", ""))
 
 
 def _b64png(img: Image.Image | None) -> str | None:
@@ -169,6 +169,11 @@ def _b64png(img: Image.Image | None) -> str | None:
 def generate(prompt: str, api_size: str) -> tuple[bytes, str]:
     """The PNG and the (English) prompt the model was given."""
     return _ask({"op": "generate", "prompt": prompt, "size": api_size})
+
+
+def sharpen(image: Image.Image) -> tuple[bytes, str]:
+    """The picture redrawn sharper by the super-resolution network (bigger when small)."""
+    return _ask({"op": "sharpen", "image": _b64png(image)})
 
 
 def edit(prompt: str, image: Image.Image, mask: Image.Image | None, strength: float | None = None,

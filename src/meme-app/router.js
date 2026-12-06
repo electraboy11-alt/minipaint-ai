@@ -8,6 +8,7 @@
  *   hair        'sarı saç yap'             the hair above the face
  *   face        'güneş gözlüğü tak'        the face, a little (identity kept)
  *   body        'kaslı yap'                bare skin and outline below the face; clothes keep their print
+ *   sharpen     'netleştir', 'hd yap'      the whole photo redrawn sharper by a super-resolution network
  *   fix         'düzelt', 'rötuş yap'      the body, lightly: crooked or melted parts straightened
  *   edit        'kış yap', anything else   the whole picture, by the instruction editor
  *
@@ -31,7 +32,8 @@ const HAIR = has(['sac', 'kel\\b', 'percem', 'hair', 'bald', 'kafasina sapka', '
 const FACE_THING = has(['gozlu', 'sakal', 'biyi', 'makyaj', 'kupe', 'glasses', 'sunglasses', 'beard', 'mustache', 'makeup']);
 const FACE_LOOK = has(['yakisikli', 'guzel', 'cekici', 'genc', 'yasli', 'gulumse', 'gulen', 'handsome', 'beautiful', 'younger', 'older', 'smile', 'jawline', 'cene']);
 const BODY = has(['kasl', 'kas\\b', 'fit\\b', 'zayif', 'sisman', 'gobek', 'karin', 'omuz', 'pazu', 'dovme', 'muscular', 'muscle', 'abs\\b', 'biceps', 'shoulder', 'tattoo', 'slim', 'fat\\b']);
-const FIX = has(['duzelt', 'rotus', 'gercekci', 'dogal yap', 'fix', 'enhance', 'retouch']);
+const SHARPEN = has(['netlestir', 'keskinlestir', 'net yap', 'daha net', 'netlik', 'hd yap', 'hd\\b', 'kaliteli yap', 'kaliteyi artir', 'cozunurluk', 'upscale', 'sharpen', 'sharper', 'enhance']);
+const FIX = has(['duzelt', 'rotus', 'gercekci', 'dogal yap', 'fix', 'retouch']);
 const QUOTED = /["“”«»]([^"“”«»]+)["“”«»]/;
 const WRITE = has(['yaz', 'ekle', 'write', 'caption']);
 const BOTTOM = has(['alt', 'alta', 'altina', 'asagi', 'bottom']);
@@ -48,6 +50,9 @@ export function route(text) {
 	if (quoted && WRITE.test(t)) {
 		const words = quoted[1].trim();
 		return { tool: 'caption', caption: BOTTOM.test(t) ? ' | ' + words : words, label: 'Yazı ekleniyor' };
+	}
+	if (SHARPEN.test(t)) {
+		return { tool: 'sharpen', label: 'Netleştiriliyor: yapay zekâ eksik pikselleri çiziyor' };
 	}
 	if (BACKGROUND.test(t)) {
 		return { tool: 'background', area: 'background', strength: 1.0, prompt: text + ', background scenery' + PHOTO, label: 'Arka plan değişiyor, kişi aynı kalır' };

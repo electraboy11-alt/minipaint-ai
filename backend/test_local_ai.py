@@ -400,3 +400,73 @@ def test_a_drawn_part_softer_than_the_photo_is_sharpened():
         return float(np.asarray(img.convert("L"), dtype=np.float32)[60:140, 60:140].std())
 
     assert contrast(local_ai.match_sharpness(soft, photo, area)) > contrast(soft)
+
+
+def fake_network(monkeypatch):
+    import upscale
+
+    calls = []
+
+    def enlarge4(img, device):
+        calls.append(img.size)
+        return img.resize((img.width * 4, img.height * 4))
+
+    monkeypatch.setattr(upscale, "enlarge4", enlarge4)
+    monkeypatch.setattr(upscale, "available", lambda: True)
+    return calls
+
+
+def test_a_small_photo_comes_back_bigger_and_a_big_one_at_its_size(monkeypatch):
+    pytest.importorskip("torch")
+    fake_network(monkeypatch)
+    small = Image.open(__import__("io").BytesIO(local_ai.sharpen(Image.new("RGB", (400, 300)))))
+    big = Image.open(__import__("io").BytesIO(local_ai.sharpen(Image.new("RGB", (2000, 1500)))))
+    assert small.width > 400 and small.height > 300 and small.width / small.height == 400 / 300
+    assert big.size == (2000, 1500)
+
+
+def test_the_network_draws_only_real_enlargements(monkeypatch):
+    import upscale
+
+    calls = fake_network(monkeypatch)
+    assert upscale.resize(Image.new("RGB", (100, 100)), (110, 110), "cpu").size == (110, 110)
+    assert not calls  # barely bigger: plain resizing
+    assert upscale.resize(Image.new("RGB", (100, 100)), (300, 300), "cpu").size == (300, 300)
+    assert calls == [(100, 100)]
+
+
+def test_the_network_is_built_from_the_weights_and_tiles_meet():
+    torch = pytest.importorskip("torch")
+    import numpy as np
+    import upscale
+
+    net = upscale._network(_tiny_weights(torch))
+    img = Image.fromarray(np.random.default_rng(0).integers(0, 255, (40, 300, 3), dtype=np.uint8))
+    whole = net(torch.from_numpy(np.asarray(img, dtype=np.float32) / 255).permute(2, 0, 1)[None])
+    whole = (whole[0].clamp(0, 1).permute(1, 2, 0).detach().numpy() * 255).round()
+    upscale._model = net
+    try:
+        tiled = np.asarray(upscale.enlarge4(img, "cpu"), dtype=np.float32)  # 300 px wide: two tiles
+    finally:
+        upscale._model = None
+    assert tiled.shape == whole.shape and np.abs(tiled - whole).max() <= 1
+
+
+def _tiny_weights(torch):
+    g = torch.Generator().manual_seed(0)
+    return {
+        "body.0.weight": torch.randn(8, 3, 3, 3, generator=g) * 0.1, "body.0.bias": torch.zeros(8),
+        "body.1.weight": torch.full((8,), 0.2),
+        "body.2.weight": torch.randn(48, 8, 3, 3, generator=g) * 0.1, "body.2.bias": torch.zeros(48),
+    }
+
+
+def test_sharpening_keeps_the_photo_texture():
+    import numpy as np
+
+    rng = np.random.default_rng(2)
+    photo = Image.fromarray(np.clip(128 + rng.normal(0, 10, (100, 100, 3)), 0, 255).astype(np.uint8))
+    smooth = Image.new("RGB", (100, 100), (128, 128, 128))  # what an airbrushing network gives back
+    for size in ((100, 100), (200, 200)):
+        out = np.asarray(local_ai.keep_texture(smooth.resize(size), photo), dtype=np.float32)
+        assert out.std() > 3

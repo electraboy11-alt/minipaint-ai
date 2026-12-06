@@ -7,6 +7,7 @@ per line on stdout, both JSON:
     {"op": "generate", "prompt": "...", "size": "1024x1024"}
     {"op": "edit", "prompt": "...", "image": "<base64 PNG>", "mask": "<base64 PNG>" | null,
      "strength": 0.8 | null, "lines": true | false}
+    {"op": "sharpen", "image": "<base64 PNG>"}
     -> {"stage": "load", "what": "<model>"} and {"progress": 3, "steps": 20} lines, then
        {"ok": true, "image": "<base64 PNG>", "prompt": "<the English prompt used>"}
      | {"ok": false, "error": "..."}
@@ -53,9 +54,11 @@ def main() -> int:
             continue
         try:
             req = json.loads(line)
-            prompt = local_ai.english(req["prompt"])
+            prompt = local_ai.english(req.get("prompt", ""))
             if req.get("op") == "generate":
                 png = local_ai.generate(prompt, req.get("size", "auto"))
+            elif req.get("op") == "sharpen":
+                png = local_ai.sharpen(picture(req["image"]))
             elif req.get("op") == "edit":
                 png = local_ai.edit(prompt, picture(req["image"]), picture(req.get("mask")), req.get("strength"), bool(req.get("lines")))
             else:
