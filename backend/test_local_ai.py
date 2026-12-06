@@ -524,3 +524,28 @@ def test_the_print_on_the_shirt_comes_back_while_the_chest_changes(card, monkeyp
         assert sum(abs(a - b) for a, b in zip(out.getpixel(xy), photo.getpixel(xy))) < 30
     plain = Image.open(io.BytesIO(local_ai.edit("muscular chest", photo, mask, 0.55)))
     assert plain.getpixel((198, 207)) != photo.getpixel((198, 207))  # without it the print is drawn over
+
+
+def test_a_new_face_is_drawn_over_lightly_close_up_and_only_there(card, monkeypatch):
+    pytest.importorskip("cv2")
+    import faceswap
+
+    card("NVIDIA GeForce GTX 1650", 4.0)
+    photo = Image.new("RGB", (800, 600), (10, 120, 40))
+    swapped = photo.copy()
+    swapped.paste((200, 150, 120), (350, 200, 450, 320))
+    area = Image.new("L", photo.size, 0)
+    area.paste(255, (350, 200, 450, 320))
+    monkeypatch.setattr(faceswap, "available", lambda: True)
+    monkeypatch.setattr(faceswap, "missing", lambda: [])
+    monkeypatch.setattr(faceswap, "swap", lambda *a, **k: (swapped.copy(), area.copy()))
+    pipe = FillPipe()
+    monkeypatch.setattr(local_ai, "_inpaint", lambda: (pipe, True))
+    out = Image.open(io.BytesIO(local_ai.swap(photo, Image.new("RGB", (50, 50)))))
+    assert pipe.strengths == [local_ai.SWAP_BLEND]
+    assert out.getpixel((400, 260)) != swapped.getpixel((400, 260))  # drawn over
+    for far in ((10, 10), (790, 590), (200, 260), (600, 260)):
+        assert out.getpixel(far) == photo.getpixel(far)
+    monkeypatch.setenv("LOCAL_SWAP_BLEND", "0")
+    out = Image.open(io.BytesIO(local_ai.swap(photo, Image.new("RGB", (50, 50)))))
+    assert len(pipe.strengths) == 1 and out.getpixel((400, 260)) == swapped.getpixel((400, 260))

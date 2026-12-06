@@ -11,7 +11,8 @@ Endpoints
 - POST /api/edit      form: image (PNG), mask (PNG)?, prompt, size?, strength?, lines? person|photo, keep_print? (local)
                       -> {"image": base64 PNG}
 - POST /api/sharpen   form: image (PNG) -> {"image": base64 PNG}, sharper (local only)
-- POST /api/swap      form: image (PNG), face (PNG), everyone? -> {"image": base64 PNG}, the face put on (local only)
+- POST /api/swap      form: image (PNG), face (PNG), everyone?, mode? swap|paste -> {"image": base64 PNG},
+                      the face put on (local only)
 - GET  /api/update    installed and newest version; POST /api/update installs it and restarts;
                       POST /api/update/token saves the GitHub token for that (backend/.env)
 - POST /api/local-setup  start setup_local_ai.py (in its own window on Windows)
@@ -261,15 +262,19 @@ async def sharpen(image: UploadFile = File(...)) -> dict[str, str]:
 
 
 @app.post("/api/swap")
-async def swap(image: UploadFile = File(...), face: UploadFile = File(...), everyone: bool = Form(False)) -> dict[str, str]:
+async def swap(image: UploadFile = File(...), face: UploadFile = File(...), everyone: bool = Form(False),
+               mode: str = Form("swap")) -> dict[str, str]:
     """image with the face of the person in `face` put on its biggest face (on every face with
-    `everyone`), on this computer (see faceswap). Local mode only."""
+    `everyone`), on this computer (see local_ai.swap). mode "swap": their identity drawn into
+    this face; "paste": their face itself. Local mode only."""
+    if mode not in local_ai.SWAP_MODES:
+        raise HTTPException(422, "mode must be swap or paste")
     _, _, img = await read_png(image, "image")
     _, _, face_img = await read_png(face, "face")
     if provider() != "local":
         raise HTTPException(400, "yüz değiştirme sadece bilgisayarındaki yapay zekâyla çalışır (face swap needs AI_PROVIDER=local)")
     engine = local_engine()
-    return await run_in_threadpool(local_call, lambda: engine.swap(img, face_img, everyone))
+    return await run_in_threadpool(local_call, lambda: engine.swap(img, face_img, everyone, mode))
 
 
 @app.get("/api/update")

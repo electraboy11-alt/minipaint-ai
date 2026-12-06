@@ -125,8 +125,8 @@ class FakeLocal:
         self.calls.append(("edit", prompt, image.size, mask is not None))
         return png(*image.size)
 
-    def swap(self, image, face, everyone=False):
-        self.calls.append(("swap", image.size, face.size, everyone))
+    def swap(self, image, face, everyone=False, mode="swap"):
+        self.calls.append(("swap", image.size, face.size, everyone, mode))
         if face.size == (1, 1):
             raise RuntimeError("Blocked: yüz fotoğrafında yüz bulamadım")
         return png(*image.size)
@@ -332,8 +332,9 @@ def test_sharpening_runs_on_this_computer_only(local, fake, monkeypatch):
 
 def test_a_face_swap_runs_on_this_computer_and_says_plainly_when_there_is_no_face(local, fake, monkeypatch):
     files = {"image": ("i.png", png(8, 6), "image/png"), "face": ("f.png", png(4, 4), "image/png")}
-    assert client.post("/api/swap", files=files, data={"everyone": "true"}).status_code == 200
-    assert local.calls == [("swap", (8, 6), (4, 4), True)]
+    assert client.post("/api/swap", files=files, data={"everyone": "true", "mode": "paste"}).status_code == 200
+    assert local.calls == [("swap", (8, 6), (4, 4), True, "paste")]
+    assert client.post("/api/swap", files=files, data={"mode": "melt"}).status_code == 422
     r = client.post("/api/swap", files={"image": ("i.png", png(8, 6), "image/png"), "face": ("f.png", png(1, 1), "image/png")})
     assert r.status_code == 422 and r.json()["detail"] == "yüz fotoğrafında yüz bulamadım"
     monkeypatch.setenv("AI_PROVIDER", "openai")

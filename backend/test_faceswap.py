@@ -95,3 +95,28 @@ def test_a_download_with_the_wrong_checksum_is_not_kept(tmp_path, monkeypatch):
     with pytest.raises(faceswap.SwapError, match="bozuk"):
         faceswap.download()
     assert list(tmp_path.iterdir()) == [] and faceswap.missing() == ["swapper"]
+
+
+def test_a_face_put_on_as_it_is_changes_only_the_face(monkeypatch):
+    import faces
+
+    photo = Image.new("RGB", (600, 400), (30, 90, 40))
+    other = Image.new("RGB", (300, 300), (40, 40, 40))  # dark hair and background...
+    other.paste((225, 170, 140), (60, 40, 240, 290))  # ...round a face's skin
+    other.paste((60, 40, 30), (100, 110, 140, 125))  # brows
+    other.paste((60, 40, 30), (160, 110, 200, 125))
+    targets = {photo.size: [face_at(250, 100, 112)], other.size: [face_at(94, 60, 112)]}
+    monkeypatch.setattr(faces, "find", lambda img: targets[img.size])
+    out, area = faceswap.paste(photo, other)
+    # The other face's brows come along (its colour takes the photo's: green here).
+    assert sum(out.getpixel((290, 157))) < sum((30, 90, 40)) - 30
+    for far in ((10, 10), (590, 390), (150, 156), (450, 156), (306, 350)):
+        assert out.getpixel(far) == (30, 90, 40) and area.getpixel(far) == 0
+
+
+def test_a_face_turned_the_other_way_is_mirrored():
+    kps = face_at(0, 0, 112)["kps"]
+    kps[2][0] -= 20  # the nose to the picture's left: turned left
+    mirrored = faceswap._mirror(kps, 112)
+    assert faceswap.turn(kps) < 0 < faceswap.turn(mirrored)
+    assert mirrored[0][0] < mirrored[1][0] and mirrored[3][0] < mirrored[4][0]  # still left eye, left mouth corner first

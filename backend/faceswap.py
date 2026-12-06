@@ -146,27 +146,57 @@ def _draw(rgb: Any, kps: Any, latent: Any) -> tuple[Any, Any]:
     return (np.clip(out.transpose(1, 2, 0), 0, 1) * 255).round().astype(np.uint8), m
 
 
+def _shape(size: int, grow: float = 1.0) -> Any:
+    """The face's own shape in the upright face of `size` pixels (brows to chin, cheek to
+    cheek, an oval): what is put on, so no square edge shows in the hair or the background."""
+    import cv2
+    import numpy as np
+
+    k = size / SIZE
+    mask = np.zeros((size, size), dtype=np.uint8)
+    cv2.ellipse(mask, (round(64 * k), round(70 * k)), (round(40 * grow * k), round(50 * grow * k)), 0, 0, 360, 255, -1)
+    return mask
+
+
+def _soft(mask: Any) -> Any:
+    """mask (0-255), its edge faded inwards by about a tenth of its size; 0-1 floats."""
+    import cv2
+    import numpy as np
+
+    ys, xs = np.nonzero(mask > 127)
+    if not len(ys):
+        return np.zeros(mask.shape, dtype=np.float32)
+    reach = int(np.sqrt(max(1, (ys.max() - ys.min()) * (xs.max() - xs.min()))))
+    mask = cv2.erode(mask, cv2.getStructuringElement(cv2.MORPH_ELLIPSE, (max(reach // 12, 3),) * 2))
+    blur = max(reach // 14, 2)
+    return cv2.GaussianBlur(mask, (2 * blur + 1, 2 * blur + 1), 0).astype(np.float32) / 255.0
+
+
+def _faces(target: Image.Image, source: Image.Image) -> tuple[dict[str, Any], list[dict[str, Any]]]:
+    import faces
+
+    found = faces.find(source.convert("RGB"))
+    if not found:
+        raise SwapError("yüz fotoğrafında yüz bulamadım; yüzün önden ve net göründüğü bir fotoğraf seç")
+    targets = faces.find(target)
+    if not targets:
+        raise SwapError("düzenlenen fotoğrafta yüz bulamadım")
+    return found[0], targets
+
+
 def swap(target: Image.Image, source: Image.Image, enlarge: Callable[[Image.Image], Image.Image] | None = None,
          everyone: bool = False) -> tuple[Image.Image, Image.Image]:
-    """`target` with the face of the person in `source` (its biggest face) on its biggest face,
-    or on every face with `everyone`. Returns the picture and where it changed (white).
+    """`target` with the identity of the person in `source` (its biggest face) drawn on its
+    biggest face, or on every face with `everyone`: the target's pose, expression and light
+    stay. Returns the picture and where it changed (white).
     enlarge: draws a 128 px face 4x bigger (super-resolution), used when the face in the photo
     is bigger than the swapper draws it."""
     import cv2
     import numpy as np
 
-    import faces
-
-    src = source.convert("RGB")
-    found = faces.find(src)
-    if not found:
-        raise SwapError("yüz fotoğrafında yüz bulamadım; yüzün önden ve net göründüğü bir fotoğraf seç")
-    latent = identity(np.asarray(src), found[0].get("kps"))
-
+    src_face, targets = _faces(target, source)
+    latent = identity(np.asarray(source.convert("RGB")), src_face.get("kps"))
     rgb = np.asarray(target.convert("RGB"))
-    targets = faces.find(target)
-    if not targets:
-        raise SwapError("düzenlenen fotoğrafta yüz bulamadım")
     h, w = rgb.shape[:2]
     out = rgb.astype(np.float32)
     changed = np.zeros((h, w), dtype=np.float32)
@@ -179,19 +209,104 @@ def swap(target: Image.Image, source: Image.Image, enlarge: Callable[[Image.Imag
             size = drawn.shape[0]
         back = cv2.invertAffineTransform(m)
         placed = cv2.warpAffine(drawn, back, (w, h), flags=cv2.INTER_LANCZOS4, borderValue=0.0)
-        # The square's edges (hair, background) blend away: only the middle of the face counts.
-        inner = np.zeros((size, size), dtype=np.uint8)
-        k = max(1, size // 16)
-        inner[k:size - k, k:size - k] = 255
-        mask = cv2.warpAffine(inner, back, (w, h), borderValue=0)
-        ys, xs = np.nonzero(mask > 20)
-        if not len(ys):
-            continue
-        reach = int(np.sqrt((ys.max() - ys.min()) * (xs.max() - xs.min())))
-        mask = cv2.erode(mask, np.ones((max(reach // 10, 5),) * 2, np.uint8))
-        blur = max(reach // 20, 3)
-        mask = cv2.GaussianBlur(mask, (2 * blur + 1, 2 * blur + 1), 0).astype(np.float32) / 255.0
+        mask = _soft(cv2.warpAffine(_shape(size), back, (w, h), borderValue=0))
         out = out * (1 - mask[..., None]) + placed.astype(np.float32) * mask[..., None]
         changed = np.maximum(changed, mask)
     picture = Image.fromarray(np.clip(out, 0, 255).round().astype(np.uint8))
     return picture, Image.fromarray((changed * 255).astype(np.uint8))
+
+
+def _match_colour(face: Any, photo: Any, face_mask: Any, photo_mask: Any, amount: float = 0.8) -> Any:
+    """face (RGB) with the colour and brightness of the skin in photo (Lab mean and spread,
+    inside each mask), most of the way: the face takes the light of the photo it goes into."""
+    import cv2
+    import numpy as np
+
+    a = cv2.cvtColor(face, cv2.COLOR_RGB2LAB).astype(np.float32)
+    b = cv2.cvtColor(photo, cv2.COLOR_RGB2LAB).astype(np.float32)
+    fa, fb = a[face_mask > 127], b[photo_mask > 127]
+    if len(fa) < 16 or len(fb) < 16:
+        return face
+    scale = np.clip(fb.std(0) / np.maximum(fa.std(0), 1.0), 0.6, 1.6)
+    moved = (a - fa.mean(0)) * scale + fb.mean(0)
+    out = a + amount * (moved - a)
+    return cv2.cvtColor(np.clip(out, 0, 255).astype(np.uint8), cv2.COLOR_LAB2RGB)
+
+
+def turn(kps: Any) -> float:
+    """How far the face is turned: the nose tip's distance from the middle of the eyes, in
+    eye distances; negative is to the picture's left."""
+    (lx, _), (rx, _), (nx, _) = kps[0], kps[1], kps[2]
+    return (nx - (lx + rx) / 2) / max(1.0, abs(rx - lx))
+
+
+def _mirror(kps: Any, width: int) -> list[list[float]]:
+    """The five points of the mirrored picture, in the order the template wants (the picture's
+    left eye first, ...)."""
+    m = [[width - 1 - x, y] for x, y in kps]
+    return [m[1], m[0], m[2], m[4], m[3]]
+
+
+def _skin_outline(face: Any, oval: Any) -> Any:
+    """The part of `oval` that is the face itself: the outline around its skin (eyes, brows and
+    mouth inside), so hair or background beside a turned face is not taken along. The oval
+    when too little looks like skin (unusual light or skin colour)."""
+    import cv2
+    import numpy as np
+
+    ycrcb = cv2.cvtColor(face, cv2.COLOR_RGB2YCrCb)
+    # Skin colour, and not much darker than the face's middle (brown hair has a skin colour).
+    middle = cv2.erode(oval, cv2.getStructuringElement(cv2.MORPH_ELLIPSE, (15, 15)), iterations=3)
+    bright = float(np.median(ycrcb[..., 0][middle > 0])) if middle.any() else 0.0
+    skin = cv2.inRange(ycrcb, (max(30, round(bright * 0.6)), 133, 70), (255, 185, 140)) & oval
+    skin = cv2.morphologyEx(skin, cv2.MORPH_OPEN, cv2.getStructuringElement(cv2.MORPH_ELLIPSE, (5, 5)))
+    count, labels, stats, _ = cv2.connectedComponentsWithStats(skin)
+    if count < 2:
+        return oval
+    biggest = 1 + int(np.argmax(stats[1:, cv2.CC_STAT_AREA]))
+    if stats[biggest, cv2.CC_STAT_AREA] < 0.4 * np.count_nonzero(oval):
+        return oval
+    hull = cv2.convexHull(np.column_stack(np.nonzero(labels == biggest))[:, ::-1].astype(np.int32))
+    outline = np.zeros_like(oval)
+    cv2.fillConvexPoly(outline, hull, 255)
+    return outline & oval
+
+
+def paste(target: Image.Image, source: Image.Image, everyone: bool = False) -> tuple[Image.Image, Image.Image]:
+    """`target` with the face of the person in `source` itself (its pixels: their expression,
+    skin and look) put on its biggest face, or every face with `everyone`: turned, scaled and
+    moved to sit where that face is, coloured like it, its edge blended in (Poisson blending).
+    Returns the picture and where the face was put (white)."""
+    import cv2
+    import numpy as np
+
+    src_face, targets = _faces(target, source)
+    src = np.asarray(source.convert("RGB"))
+    kps = src_face.get("kps")
+    mirrored = np.ascontiguousarray(src[:, ::-1])
+    out = np.asarray(target.convert("RGB")).copy()
+    h, w = out.shape[:2]
+    changed = np.zeros((h, w), dtype=np.uint8)
+    for face in targets if everyone else targets[:1]:
+        back = cv2.invertAffineTransform(_matrix(face.get("kps"), SIZE))
+        # A face turned the other way is mirrored, so it looks the way the head is turned.
+        if kps is not None and face.get("kps") is not None and turn(kps) * turn(face["kps"]) < -0.01:
+            image, m_src = mirrored, _matrix(_mirror(kps, src.shape[1]), SIZE)
+        else:
+            image, m_src = src, _matrix(kps, SIZE)
+        # source -> upright face -> this face
+        whole = np.vstack([back, [0, 0, 1]]) @ np.vstack([m_src, [0, 0, 1]])
+        placed = cv2.warpAffine(image, whole[:2], (w, h), flags=cv2.INTER_LANCZOS4, borderMode=cv2.BORDER_REFLECT)
+        mask = _skin_outline(placed, cv2.warpAffine(_shape(SIZE), back, (w, h), borderValue=0))
+        inner = cv2.warpAffine(_shape(SIZE, 0.8), back, (w, h), borderValue=0)
+        placed = _match_colour(placed, out, inner, inner, 1.0)
+        ys, xs = np.nonzero(mask > 127)
+        if not len(ys):
+            continue
+        mask = (mask > 127).astype(np.uint8) * 255
+        mask[[0, -1], :] = 0
+        mask[:, [0, -1]] = 0
+        x0, x1, y0, y1 = xs.min(), xs.max(), ys.min(), ys.max()
+        out = cv2.seamlessClone(placed, out, mask, (int((x0 + x1 + 1) // 2), int((y0 + y1 + 1) // 2)), cv2.NORMAL_CLONE)
+        changed = np.maximum(changed, mask)
+    return Image.fromarray(out), Image.fromarray(changed)

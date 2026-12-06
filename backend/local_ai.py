@@ -693,13 +693,13 @@ def crop_box(area: Image.Image, side: int = 512) -> tuple[int, int, int, int] | 
 
 
 def _fill(prompt: str, rgb: Image.Image, mask: Image.Image, strength: float | None = None,
-          lines: str = "", keep_print: bool = False) -> tuple[Image.Image, Image.Image]:
+          lines: str = "", keep_print: bool = False, side: int = 512) -> tuple[Image.Image, Image.Image]:
     """Fills the painted area. Returns the whole picture (unchanged outside the area) and
     what the model drew."""
     from PIL import ImageChops, ImageFilter
 
     area = repaint_area(mask, rgb.size)
-    box = crop_box(area)
+    box = crop_box(area, side)
     if box is None:
         raise RuntimeError("değişecek yer boyanmamış (the mask is empty)")
     crop, crop_area = rgb.crop(box), area.crop(box)
@@ -840,10 +840,19 @@ def sharpen(image: Image.Image) -> bytes:
     return _png(keep_texture(out.resize(sharpen_size(rgb.size), Image.LANCZOS), rgb))
 
 
-def swap(image: Image.Image, face: Image.Image, everyone: bool = False) -> bytes:
-    """`image` with the face of the person in `face` (see faceswap). The new face is drawn at
-    128 px; a bigger face in the photo is enlarged by the super-resolution network, and gets
-    the photo's grain, so it is as sharp and as grainy as the rest."""
+# The last touch over a new face: redrawn lightly by the inpainting model at the photo's own
+# size, with the lines kept, so it takes the photo's light, skin and sharpness (the swapper
+# draws 128 px; a face from another photo has other light). Low enough to keep who it is.
+SWAP_BLEND = 0.3
+SWAP_PROMPT = "photo of a face, natural skin texture, realistic skin pores, natural lighting, detailed eyes, sharp focus"
+SWAP_MODES = ("swap", "paste")
+
+
+def swap(image: Image.Image, face: Image.Image, everyone: bool = False, mode: str = "swap") -> bytes:
+    """`image` with the face of the person in `face`. mode "swap": their identity drawn into
+    this face (its pose, expression and light stay; see faceswap.swap). "paste": their face
+    itself, turned and coloured to sit on this head (faceswap.paste). Then the face is drawn
+    over lightly (SWAP_BLEND), unless LOCAL_SWAP_BLEND=0."""
     import faceswap
     import upscale
 
@@ -854,13 +863,37 @@ def swap(image: Image.Image, face: Image.Image, everyone: bool = False) -> bytes
     with _lock:
         if faceswap.missing():
             faceswap.download(lambda what: on_stage("load", what) if on_stage is not None else None)
-        enlarge = (lambda im: upscale.enlarge4(im, device())) if upscale.available() else None
-        _note(f"swapping a face into {rgb.size}{', everyone' if everyone else ''}")
+        _note(f"{'pasting' if mode == 'paste' else 'swapping'} a face into {rgb.size}{', everyone' if everyone else ''}")
         try:
-            out, area = faceswap.swap(rgb, face, enlarge, everyone)
+            if mode == "paste":
+                out, area = faceswap.paste(rgb, face, everyone)
+            else:
+                enlarge = (lambda im: upscale.enlarge4(im, device())) if upscale.available() else None
+                out, area = faceswap.swap(rgb, face, enlarge, everyone)
         except faceswap.SwapError as e:
             raise Blocked(str(e)) from e
+        faceswap.unload()  # the graphics card's memory goes to the inpainting model
+        if os.environ.get("LOCAL_SWAP_BLEND", "1") != "0":
+            out = _blend_face(out, area)
     return _png(match_grain(out, rgb, area.point(lambda v: 255 if v > 127 else 0)))
+
+
+def _blend_face(picture: Image.Image, area: Image.Image) -> Image.Image:
+    """The last touch over the new face(s) (see SWAP_BLEND); a little wider than the face, so
+    the seam is drawn over too. Each face is worked on close up, so it gets the detail of the
+    photo around it."""
+    from PIL import ImageFilter
+
+    box = area.point(lambda v: 255 if v > 30 else 0).getbbox()
+    if box is None:
+        return picture
+    size = max(box[2] - box[0], box[3] - box[1])
+    wide = area.point(lambda v: 255 if v > 30 else 0).filter(ImageFilter.MaxFilter(max(3, (size // 16) | 1)))
+    mask = Image.new("RGBA", picture.size, (0, 0, 0, 255))
+    mask.putalpha(wide.point(lambda v: 0 if v else 255))  # transparent = drawn over
+    out, _ = _checked(lambda: _fill(SWAP_PROMPT, picture, mask, SWAP_BLEND, "person", side=max(256, round(size * 2.2))),
+                      drawn=lambda r: r[1])
+    return out
 
 
 def keep_texture(sharp: Image.Image, photo: Image.Image) -> Image.Image:

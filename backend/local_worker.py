@@ -8,7 +8,8 @@ per line on stdout, both JSON:
     {"op": "edit", "prompt": "...", "image": "<base64 PNG>", "mask": "<base64 PNG>" | null,
      "strength": 0.8 | null, "lines": "person" | "photo" | false, "keep_print": bool}
     {"op": "sharpen", "image": "<base64 PNG>"}
-    {"op": "swap", "image": "<base64 PNG>", "face": "<base64 PNG>", "everyone": bool}
+    {"op": "swap", "image": "<base64 PNG>", "face": "<base64 PNG>", "everyone": bool,
+     "mode": "swap" | "paste"}
     -> {"stage": "load", "what": "<model>"} and {"progress": 3, "steps": 20} lines, then
        {"ok": true, "image": "<base64 PNG>", "prompt": "<the English prompt used>"}
      | {"ok": false, "error": "..."}
@@ -59,7 +60,8 @@ def main() -> int:
             if req.get("op") == "generate":
                 png = local_ai.generate(prompt, req.get("size", "auto"))
             elif req.get("op") == "swap":
-                png = local_ai.swap(picture(req["image"]), picture(req["face"]), bool(req.get("everyone")))
+                png = local_ai.swap(picture(req["image"]), picture(req["face"]), bool(req.get("everyone")),
+                                     req.get("mode") or "swap")
             elif req.get("op") == "sharpen":
                 png = local_ai.sharpen(picture(req["image"]))
             elif req.get("op") == "edit":
