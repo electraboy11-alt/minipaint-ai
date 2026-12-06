@@ -158,6 +158,18 @@ def _shape(size: int, grow: float = 1.0) -> Any:
     return mask
 
 
+def _core(size: int) -> Any:
+    """The middle of the face in the upright face of `size` pixels: brows to chin, the eyes'
+    outer corners to each other's."""
+    import cv2
+    import numpy as np
+
+    k = size / SIZE
+    mask = np.zeros((size, size), dtype=np.uint8)
+    cv2.ellipse(mask, (round(64 * k), round(80 * k)), (round(36 * k), round(44 * k)), 0, 0, 360, 255, -1)
+    return mask
+
+
 def _soft(mask: Any) -> Any:
     """mask (0-255), its edge faded inwards by about a tenth of its size; 0-1 floats."""
     import cv2
@@ -305,11 +317,90 @@ def _match_sharpness(face: Any, photo: Any, mask: Any) -> Any:
     return out
 
 
+def _bend(image: Any, whole: Any, src_kps: Any, dst_kps: Any, back: Any, size: tuple[int, int]) -> Any:
+    """image (the source photo) moved onto the target by `whole` (turned, scaled, moved), and
+    bent so the five points land where the target's are: the eyes on its eyes, the mouth's
+    corners on its mouth's. A thin-plate spline through those points and a ring round the face
+    that follows `whole`, so only the face bends and its outline stays smooth. A point that
+    would move far (a very different face) moves only part of the way, so nothing tears."""
+    import cv2
+    import numpy as np
+
+    w, h = size
+    placed = cv2.warpAffine(image, whole[:2], (w, h), flags=cv2.INTER_LANCZOS4, borderMode=cv2.BORDER_REFLECT)
+    if src_kps is None or dst_kps is None:
+        return placed
+    to_target = lambda pts: np.asarray(pts, np.float64) @ whole[:2, :2].T + whole[:2, 2]
+    moved = to_target(src_kps)  # where the source's points land without bending
+    dst = np.asarray(dst_kps, np.float64)
+    eyes = max(1.0, float(np.linalg.norm(dst[1] - dst[0])))
+    shift = dst - moved
+    far = np.linalg.norm(shift, axis=1, keepdims=True)
+    dst = moved + shift * np.minimum(1.0, 0.3 * eyes / np.maximum(far, 1e-6))
+    angles = np.linspace(0, 2 * np.pi, 20, endpoint=False)
+    ring = np.column_stack([64 + 64 * np.cos(angles), 70 + 76 * np.sin(angles)]) @ back[:, :2].T + back[:, 2]
+    # Target points -> source points: what is drawn at each target pixel.
+    inverse = np.linalg.inv(whole)
+    from_target = lambda pts: np.asarray(pts, np.float64) @ inverse[:2, :2].T + inverse[:2, 2]
+    ctrl = np.vstack([dst, ring])
+    goal = np.vstack([np.asarray(src_kps, np.float64), from_target(ring)])
+    n = len(ctrl)
+
+    def u(d2: Any) -> Any:
+        return np.where(d2 > 0, d2 * np.log(np.maximum(d2, 1e-12)), 0.0)
+
+    k = u(((ctrl[:, None, :] - ctrl[None, :, :]) ** 2).sum(-1)) + np.eye(n) * 1e-3 * eyes * eyes
+    pmat = np.hstack([np.ones((n, 1)), ctrl])
+    system = np.zeros((n + 3, n + 3))
+    system[:n, :n], system[:n, n:], system[n:, :n] = k, pmat, pmat.T
+    rhs = np.zeros((n + 3, 2))
+    rhs[:n] = goal
+    coef = np.linalg.solve(system, rhs)
+    x0, y0 = np.maximum(0, np.floor(ring.min(0)).astype(int))
+    x1, y1 = np.minimum([w, h], np.ceil(ring.max(0)).astype(int) + 1)
+    if x1 <= x0 or y1 <= y0:
+        return placed
+    ys, xs = np.mgrid[y0:y1, x0:x1]
+    pts = np.column_stack([xs.ravel(), ys.ravel()]).astype(np.float64)
+    maps = np.zeros((len(pts), 2))
+    for i in range(0, len(pts), 65536):  # in parts: a big face would need a lot of memory at once
+        part = pts[i:i + 65536]
+        d2 = ((part[:, None, :] - ctrl[None, :, :]) ** 2).sum(-1)
+        maps[i:i + 65536] = u(d2) @ coef[:n] + coef[n] + part @ coef[n + 1:]
+    map_x = maps[:, 0].reshape(xs.shape).astype(np.float32)
+    map_y = maps[:, 1].reshape(xs.shape).astype(np.float32)
+    placed[y0:y1, x0:x1] = cv2.remap(image, map_x, map_y, cv2.INTER_LANCZOS4, borderMode=cv2.BORDER_REFLECT)
+    return placed
+
+
+def _relight(face: Any, photo: Any, mask: Any, reach: float) -> Any:
+    """face with the light and shadow of the face in photo: its broad brightness (which side is
+    lit, where the shadows fall) is taken from photo, its fine detail (skin, eyes, lines) kept.
+    No new detail is drawn."""
+    import cv2
+    import numpy as np
+
+    sigma = max(2.0, reach / 5)
+    a = cv2.cvtColor(face, cv2.COLOR_RGB2LAB).astype(np.float32)
+    b = cv2.cvtColor(photo, cv2.COLOR_RGB2LAB).astype(np.float32)
+    weight = cv2.GaussianBlur((mask > 127).astype(np.float32), (0, 0), sigma)
+    if weight.max() <= 0:
+        return face
+
+    def broad(channel: Any) -> Any:  # a blur that only averages inside the face
+        return cv2.GaussianBlur(channel * (mask > 127), (0, 0), sigma) / np.maximum(weight, 1e-3)
+
+    change = np.clip(broad(b[..., 0]) - broad(a[..., 0]), -40, 40)
+    a[..., 0] = np.clip(a[..., 0] + change * (mask > 127), 0, 255)
+    return cv2.cvtColor(a.astype(np.uint8), cv2.COLOR_LAB2RGB)
+
+
 def paste(target: Image.Image, source: Image.Image, everyone: bool = False) -> tuple[Image.Image, Image.Image]:
     """`target` with the face of the person in `source` itself (its pixels: their expression,
-    skin and look) put on its biggest face, or every face with `everyone`: turned, scaled and
-    moved to sit where that face is, coloured like it, its edge blended in (Poisson blending).
-    Returns the picture and where the face was put (white)."""
+    skin and look; nothing is drawn by a model) put on its biggest face, or every face with
+    `everyone`: turned, scaled and moved to sit where that face is, bent so its eyes, nose and
+    mouth land on that face's, given that face's colour, light and shadow and sharpness, its
+    edge blended in (Poisson blending). Returns the picture and where the face was put."""
     import cv2
     import numpy as np
 
@@ -327,12 +418,17 @@ def paste(target: Image.Image, source: Image.Image, everyone: bool = False) -> t
             image, m_src = mirrored, _matrix(_mirror(kps, src.shape[1]), SIZE)
         else:
             image, m_src = src, _matrix(kps, SIZE)
-        # source -> upright face -> this face
+        # source -> upright face -> this face, then bent to fit this face's points
         whole = np.vstack([back, [0, 0, 1]]) @ np.vstack([m_src, [0, 0, 1]])
-        placed = cv2.warpAffine(image, whole[:2], (w, h), flags=cv2.INTER_LANCZOS4, borderMode=cv2.BORDER_REFLECT)
-        mask = _skin_outline(placed, cv2.warpAffine(_shape(SIZE), back, (w, h), borderValue=0))
+        src_kps = _mirror(kps, src.shape[1]) if image is mirrored else kps
+        placed = _bend(image, whole, src_kps, face.get("kps"), back, (w, h))
+        # The face's skin up to the hairline, and always its middle, brows to chin: what the
+        # target had there (glasses, its eyes) must not show through.
+        core = cv2.warpAffine(_core(SIZE), back, (w, h), borderValue=0)
+        mask = _skin_outline(placed, cv2.warpAffine(_shape(SIZE), back, (w, h), borderValue=0)) | core
         inner = cv2.warpAffine(_shape(SIZE, 0.8), back, (w, h), borderValue=0)
         placed = _match_colour(placed, out, inner, inner, 1.0)
+        placed = _relight(placed, out, mask, float(np.sqrt(np.count_nonzero(mask > 127))))
         placed = _match_sharpness(placed, out, inner)
         ys, xs = np.nonzero(mask > 127)
         if not len(ys):

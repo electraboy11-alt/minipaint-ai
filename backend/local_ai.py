@@ -851,8 +851,8 @@ SWAP_MODES = ("swap", "paste")
 def swap(image: Image.Image, face: Image.Image, everyone: bool = False, mode: str = "swap") -> bytes:
     """`image` with the face of the person in `face`. mode "swap": their identity drawn into
     this face (its pose, expression and light stay; see faceswap.swap). "paste": their face
-    itself, turned and coloured to sit on this head (faceswap.paste). Then the face is drawn
-    over lightly (SWAP_BLEND), unless LOCAL_SWAP_BLEND=0."""
+    itself, bent, lit and coloured to sit on this head, no pixel drawn by a model
+    (faceswap.paste). "swap" is then drawn over lightly (SWAP_BLEND), unless LOCAL_SWAP_BLEND=0."""
     import faceswap
     import upscale
 
@@ -873,7 +873,8 @@ def swap(image: Image.Image, face: Image.Image, everyone: bool = False, mode: st
         except faceswap.SwapError as e:
             raise Blocked(str(e)) from e
         faceswap.unload()  # the graphics card's memory goes to the inpainting model
-        if os.environ.get("LOCAL_SWAP_BLEND", "1") != "0":
+        # "paste" draws nothing: the face is the photo's own pixels, fitted (see faceswap.paste).
+        if mode != "paste" and os.environ.get("LOCAL_SWAP_BLEND", "1") != "0":
             out = _blend_face(out, area)
     return _png(match_grain(out, rgb, area.point(lambda v: 255 if v > 127 else 0)))
 

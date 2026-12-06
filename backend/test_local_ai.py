@@ -546,6 +546,10 @@ def test_a_new_face_is_drawn_over_lightly_close_up_and_only_there(card, monkeypa
     assert out.getpixel((400, 260)) != swapped.getpixel((400, 260))  # drawn over
     for far in ((10, 10), (790, 590), (200, 260), (600, 260)):
         assert out.getpixel(far) == photo.getpixel(far)
+    # A face put on as it is: nothing drawn by a model.
+    monkeypatch.setattr(faceswap, "paste", lambda *a, **k: (swapped.copy(), area.copy()))
+    out = Image.open(io.BytesIO(local_ai.swap(photo, Image.new("RGB", (50, 50)), mode="paste")))
+    assert len(pipe.strengths) == 1 and out.getpixel((400, 260)) == swapped.getpixel((400, 260))
     monkeypatch.setenv("LOCAL_SWAP_BLEND", "0")
     out = Image.open(io.BytesIO(local_ai.swap(photo, Image.new("RGB", (50, 50)))))
     assert len(pipe.strengths) == 1 and out.getpixel((400, 260)) == swapped.getpixel((400, 260))

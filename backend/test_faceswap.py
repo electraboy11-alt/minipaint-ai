@@ -133,3 +133,33 @@ def test_a_sharp_face_on_a_blurry_photo_is_softened_and_on_a_sharp_one_kept():
     softened = faceswap._match_sharpness(sharp, blurry, mask)
     assert cv2.Laplacian(softened, cv2.CV_32F).var() < cv2.Laplacian(sharp, cv2.CV_32F).var() / 4
     assert faceswap._match_sharpness(sharp, sharp, mask) is sharp
+
+
+def test_a_face_is_bent_so_its_eyes_land_on_the_other_face_s_eyes():
+    import cv2
+
+    # The source: a white dot on each eye point; the target's eyes are wider apart.
+    src = np.zeros((300, 300, 3), dtype=np.uint8)
+    src_kps = face_at(90, 90, 112)["kps"]
+    for x, y in src_kps[:2]:
+        cv2.circle(src, (round(x), round(y)), 3, (255, 255, 255), -1)
+    dst_kps = [list(p) for p in src_kps]
+    dst_kps[0][0] -= 8
+    dst_kps[1][0] += 8
+    back = cv2.invertAffineTransform(faceswap._matrix(dst_kps, faceswap.SIZE))
+    whole = np.vstack([back, [0, 0, 1]]) @ np.vstack([faceswap._matrix(src_kps, faceswap.SIZE), [0, 0, 1]])
+    plain = cv2.warpAffine(src, whole[:2], (300, 300))
+    bent = faceswap._bend(src, whole, src_kps, dst_kps, back, (300, 300))
+    for x, y in dst_kps[:2]:
+        assert bent[round(y), round(x)].sum() > plain[round(y), round(x)].sum()  # nearer the eye than without bending
+
+
+def test_the_face_takes_the_photo_s_light_and_shadow_but_keeps_its_detail():
+    face = np.full((100, 100, 3), 170, dtype=np.uint8)
+    face[45:55, 20:80] = 60  # a detail: a dark line
+    photo = np.full((100, 100, 3), 170, dtype=np.uint8)
+    photo[:, :50] = 90  # the photo's face is in shadow on the left
+    mask = np.full((100, 100), 255, dtype=np.uint8)
+    lit = faceswap._relight(face, photo, mask, 100).astype(int)
+    assert lit[20, 10].sum() < lit[20, 90].sum() - 60  # the shadow came along
+    assert lit[50, 30].sum() < lit[20, 30].sum() - 60 and lit[50, 70].sum() < lit[20, 70].sum() - 60  # the line stayed
