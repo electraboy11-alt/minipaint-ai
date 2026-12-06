@@ -74,3 +74,19 @@ def test_saving_a_token_replaces_the_old_one_and_keeps_the_rest(tmp_path, monkey
     with pytest.raises(updater.UpdateError):
         updater.save_token("not a token", str(env))
     monkeypatch.delenv("UPDATE_TOKEN", raising=False)
+
+
+def test_a_key_that_cannot_see_the_repository_is_fixed_on_github_not_replaced(monkeypatch):
+    monkeypatch.setenv("UPDATE_TOKEN", "github_pat_" + "a" * 30)
+
+    def refused(code):
+        def get(url, **_):
+            raise updater.UpdateError(updater._refusal(code, False))
+        return get
+
+    monkeypatch.setattr(updater, "_get", refused(404))
+    s = updater.status(fresh=True)
+    assert s["fix_on_github"] and not s["needs_token"] and "minipaint-ai" in s["error"]
+    monkeypatch.setattr(updater, "_get", refused(401))
+    s = updater.status(fresh=True)
+    assert not s["fix_on_github"] and "yeni bir anahtar" in s["error"]

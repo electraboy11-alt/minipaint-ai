@@ -60,17 +60,42 @@ def _get(url: str, accept: str = "application/vnd.github+json", limit: int = 4 *
         with urllib.request.urlopen(urllib.request.Request(url, headers=headers), timeout=60) as r:
             data = r.read(limit + 1)
     except urllib.error.HTTPError as e:
-        if e.code in (401, 403, 404):
-            raise UpdateError(
-                "GitHub erişimi reddetti: güncelleme anahtarı eksik, yanlış ya da süresi dolmuş "
-                f"(HTTP {e.code})"
-            ) from e
-        raise UpdateError(f"GitHub'a ulaşılamadı (HTTP {e.code})") from e
+        raise UpdateError(_refusal(e.code, e.headers.get("X-RateLimit-Remaining") == "0")) from e
     except (urllib.error.URLError, OSError) as e:
         raise UpdateError(f"GitHub'a ulaşılamadı; internet bağlantını kontrol et ({e})") from e
     if len(data) > limit:
         raise UpdateError("indirilen dosya beklenenden büyük")
     return data
+
+
+def _refusal(code: int, rate_limited: bool) -> str:
+    """What to do about GitHub refusing a request, in words the user can act on. Every
+    answer that needs a (new or changed) key says "anahtar", so the page offers the key box."""
+    if rate_limited:
+        return "GitHub kısa süreliğine sınır koydu; birkaç dakika sonra yeniden dene (HTTP 403)"
+    if not token():
+        return "güncellemeleri indirmek için GitHub anahtarı gerekiyor (HTTP %d)" % code
+    if code == 401:
+        return "anahtar geçersiz ya da süresi dolmuş: yeni bir anahtar oluşturup gir (HTTP 401)"
+    if code == 404:
+        return (
+            "anahtar çalışıyor ama minipaint-ai deposunu göremiyor: GitHub'da anahtarın ayarlarını aç "
+            "(Settings → Developer settings → Fine-grained tokens → anahtarın adı → Edit), "
+            "Repository access → Only select repositories → minipaint-ai seç, Save; "
+            "sonra burada yeniden dene. Yeni anahtar girmen gerekmez (HTTP 404)"
+        )
+    return (
+        "anahtarın bu depoyu okuma izni yok: anahtarın ayarlarında Repository permissions → Contents → "
+        "Read-only seç, Save; sonra burada yeniden dene (HTTP %d)" % code
+    )
+
+
+def _log(line: str) -> None:
+    try:
+        with open(os.path.join(HERE, "launch.log"), "a", encoding="utf-8") as f:
+            f.write(time.strftime("%Y-%m-%d %H:%M:%S ") + "update: " + line + "\n")
+    except OSError:
+        pass
 
 
 def current() -> str | None:
@@ -118,7 +143,10 @@ def status(fresh: bool = False) -> dict[str, Any]:
         answer["available"] = newest["sha"] != have
     except UpdateError as e:
         answer["error"] = str(e)
+        _log(f"{repo()} {branch()}: {e}")
     answer["needs_token"] = answer["error"] is not None and not token()
+    # A key that works but can't see the repository is changed on GitHub, not replaced here.
+    answer["fix_on_github"] = bool(answer["error"]) and "Yeni anahtar girmen gerekmez" in answer["error"]
     _cache = (time.time(), answer)
     return answer
 

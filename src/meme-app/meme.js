@@ -1029,6 +1029,7 @@ updateModes();
 	const tokenInput = $('update-token');
 	const save = $('update-save');
 	const go = $('update-go');
+	const retry = $('update-retry');
 	let state = null;
 
 	const when = (iso) => { try { return new Date(iso).toLocaleString('tr-TR'); } catch (e) { return iso; } };
@@ -1036,12 +1037,15 @@ updateModes();
 	function render(s) {
 		state = s;
 		$('update-dot').hidden = !(s && s.available && !s.error);
-		const askToken = !!(s && s.error && (s.needs_token || /anahtar/.test(s.error)));
+		const fixThere = !!(s && s.fix_on_github);
+		const askToken = !!(s && s.error && !fixThere && (s.needs_token || /anahtar/.test(s.error)));
 		tokenBox.hidden = !askToken;
 		save.hidden = !askToken;
+		retry.hidden = !(s && s.error && s.has_token);
 		go.hidden = !(s && s.available && !s.error);
 		if (!s) text.textContent = 'Güncelleme bilgisi alınamadı: uygulama kapalı olabilir.';
-		else if (askToken) text.textContent = s.has_token ? 'GitHub anahtarı çalışmadı (' + s.error + '). Yeni bir anahtar gir.' : 'Güncellemeleri indirebilmem için bir GitHub anahtarı gerekiyor.';
+		else if (fixThere) text.textContent = 'Anahtarın kaydedildi. Ama ' + s.error + '.';
+		else if (askToken) text.textContent = s.has_token ? 'GitHub anahtarı çalışmadı: ' + s.error + '.' : 'Güncellemeleri indirebilmem için bir GitHub anahtarı gerekiyor.';
 		else if (s.error) text.textContent = 'Güncelleme bilgisi alınamadı: ' + s.error;
 		else if (s.available) text.textContent = 'Yeni sürüm var: “' + s.latest.message + '” (' + when(s.latest.date) + '). İndirilip kurulur ve uygulama kendiliğinden yeniden açılır; ayarların ve modelin silinmez.';
 		else text.textContent = 'En yeni sürüm kurulu.';
@@ -1071,6 +1075,10 @@ updateModes();
 		render(await check(true));
 	});
 	$('update-cancel').addEventListener('click', () => { dialog.close(); button.focus(); });
+	retry.addEventListener('click', async () => {
+		text.textContent = 'Bakılıyor…';
+		render(await check(true));
+	});
 
 	save.addEventListener('click', async () => {
 		const body = new FormData();
