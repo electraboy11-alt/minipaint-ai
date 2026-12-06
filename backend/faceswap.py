@@ -209,6 +209,12 @@ def swap(target: Image.Image, source: Image.Image, enlarge: Callable[[Image.Imag
             size = drawn.shape[0]
         back = cv2.invertAffineTransform(m)
         placed = cv2.warpAffine(drawn, back, (w, h), flags=cv2.INTER_LANCZOS4, borderValue=0.0)
+        inner = cv2.warpAffine(_shape(size, 0.8), back, (w, h), borderValue=0)
+        # The face as light as the skin around it (neck, ears), and as sharp as the photo.
+        ring = cv2.warpAffine(_shape(size, 1.35), back, (w, h), borderValue=0) & ~cv2.warpAffine(_shape(size, 1.05), back, (w, h), borderValue=0)
+        skin = cv2.inRange(cv2.cvtColor(rgb, cv2.COLOR_RGB2YCrCb), (30, 133, 70), (255, 185, 140)) & ring
+        placed = _match_colour(placed, rgb, inner, skin if np.count_nonzero(skin) > 64 else inner, 0.5)
+        placed = _match_sharpness(placed, rgb, inner)
         mask = _soft(cv2.warpAffine(_shape(size), back, (w, h), borderValue=0))
         out = out * (1 - mask[..., None]) + placed.astype(np.float32) * mask[..., None]
         changed = np.maximum(changed, mask)
@@ -266,10 +272,37 @@ def _skin_outline(face: Any, oval: Any) -> Any:
     biggest = 1 + int(np.argmax(stats[1:, cv2.CC_STAT_AREA]))
     if stats[biggest, cv2.CC_STAT_AREA] < 0.4 * np.count_nonzero(oval):
         return oval
-    hull = cv2.convexHull(np.column_stack(np.nonzero(labels == biggest))[:, ::-1].astype(np.int32))
-    outline = np.zeros_like(oval)
-    cv2.fillConvexPoly(outline, hull, 255)
-    return outline & oval
+    # The eyes, brows and mouth are holes in the skin: filled. Hair over the forehead is not
+    # surrounded by skin, so the outline stops at the hairline.
+    face = (labels == biggest).astype(np.uint8) * 255
+    k = max(3, int(np.sqrt(np.count_nonzero(oval)) / 8) | 1)
+    face = cv2.morphologyEx(face, cv2.MORPH_CLOSE, cv2.getStructuringElement(cv2.MORPH_ELLIPSE, (k, k)))
+    outside = np.pad(face, 1)
+    flood = np.zeros((outside.shape[0] + 2, outside.shape[1] + 2), np.uint8)
+    cv2.floodFill(outside, flood, (0, 0), 255)
+    holes = cv2.bitwise_not(outside[1:-1, 1:-1])
+    return (face | holes) & oval
+
+
+def _match_sharpness(face: Any, photo: Any, mask: Any) -> Any:
+    """face blurred until it is no sharper than the photo inside mask: a sharp face on a
+    blurry photo (a meme, a screenshot) looks cut out."""
+    import cv2
+    import numpy as np
+
+    inside = mask > 127
+    if np.count_nonzero(inside) < 64:
+        return face
+
+    def detail(img: Any) -> float:
+        return float(cv2.Laplacian(cv2.cvtColor(img, cv2.COLOR_RGB2GRAY), cv2.CV_32F)[inside].var())
+
+    want = detail(photo)
+    for sigma in (0.0, 0.6, 1.0, 1.5, 2.2, 3.0, 4.0):
+        out = face if sigma == 0 else cv2.GaussianBlur(face, (0, 0), sigma)
+        if detail(out) <= want * 1.15:
+            return out
+    return out
 
 
 def paste(target: Image.Image, source: Image.Image, everyone: bool = False) -> tuple[Image.Image, Image.Image]:
@@ -300,6 +333,7 @@ def paste(target: Image.Image, source: Image.Image, everyone: bool = False) -> t
         mask = _skin_outline(placed, cv2.warpAffine(_shape(SIZE), back, (w, h), borderValue=0))
         inner = cv2.warpAffine(_shape(SIZE, 0.8), back, (w, h), borderValue=0)
         placed = _match_colour(placed, out, inner, inner, 1.0)
+        placed = _match_sharpness(placed, out, inner)
         ys, xs = np.nonzero(mask > 127)
         if not len(ys):
             continue

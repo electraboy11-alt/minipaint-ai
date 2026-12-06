@@ -46,7 +46,8 @@ def test_only_the_face_changes(models, monkeypatch):
     photo = Image.new("RGB", (600, 400), (30, 90, 40))
     monkeypatch.setattr(faces, "find", lambda img: [face_at(250, 100, 112)] if img.size == photo.size else [face_at(10, 10, 60)])
     out, area = faceswap.swap(photo, Image.new("RGB", (100, 100)))
-    assert sum(out.getpixel((306, 170))) > 600  # the middle of the face is the new one
+    # The middle of the face is the new (white) one, toned towards the photo's light.
+    assert sum(out.getpixel((306, 170))) > sum(photo.getpixel((306, 170))) + 200
     for far in ((10, 10), (590, 390), (150, 156), (450, 156), (306, 350)):
         assert out.getpixel(far) == (30, 90, 40)
         assert area.getpixel(far) == 0
@@ -69,7 +70,7 @@ def test_a_big_face_is_drawn_bigger_and_every_face_with_everyone(models, monkeyp
     assert enlarged == [(128, 128)]  # the big face only
     assert out.getpixel((650, 150)) == (30, 90, 40)  # the other face is left
     out, _ = faceswap.swap(photo, Image.new("RGB", (100, 100)), enlarge, everyone=True)
-    assert sum(out.getpixel((650, 150))) > 600 and len(models.inputs) == 3
+    assert sum(out.getpixel((650, 150))) > sum(photo.getpixel((650, 150))) + 200 and len(models.inputs) == 3
 
 
 def test_no_face_is_said_plainly(models, monkeypatch):
@@ -108,8 +109,8 @@ def test_a_face_put_on_as_it_is_changes_only_the_face(monkeypatch):
     targets = {photo.size: [face_at(250, 100, 112)], other.size: [face_at(94, 60, 112)]}
     monkeypatch.setattr(faces, "find", lambda img: targets[img.size])
     out, area = faceswap.paste(photo, other)
-    # The other face's brows come along (its colour takes the photo's: green here).
-    assert sum(out.getpixel((290, 157))) < sum((30, 90, 40)) - 30
+    # The other face's brows come along (its colour and sharpness take the photo's: green, smooth).
+    assert sum(out.getpixel((290, 157))) < sum((30, 90, 40)) - 15
     for far in ((10, 10), (590, 390), (150, 156), (450, 156), (306, 350)):
         assert out.getpixel(far) == (30, 90, 40) and area.getpixel(far) == 0
 
@@ -120,3 +121,15 @@ def test_a_face_turned_the_other_way_is_mirrored():
     mirrored = faceswap._mirror(kps, 112)
     assert faceswap.turn(kps) < 0 < faceswap.turn(mirrored)
     assert mirrored[0][0] < mirrored[1][0] and mirrored[3][0] < mirrored[4][0]  # still left eye, left mouth corner first
+
+
+def test_a_sharp_face_on_a_blurry_photo_is_softened_and_on_a_sharp_one_kept():
+    import cv2
+
+    rng = np.random.default_rng(1)
+    sharp = rng.integers(0, 255, (80, 80, 3), dtype=np.uint8)
+    blurry = cv2.GaussianBlur(sharp, (0, 0), 3)
+    mask = np.full((80, 80), 255, dtype=np.uint8)
+    softened = faceswap._match_sharpness(sharp, blurry, mask)
+    assert cv2.Laplacian(softened, cv2.CV_32F).var() < cv2.Laplacian(sharp, cv2.CV_32F).var() / 4
+    assert faceswap._match_sharpness(sharp, sharp, mask) is sharp
