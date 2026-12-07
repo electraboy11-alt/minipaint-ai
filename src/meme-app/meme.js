@@ -1476,7 +1476,7 @@ async function findPerson(canvas, grow = null, area = false) {
 	try { j = await r.json(); } catch (e) { j = null; }
 	if (r.status === 404) throw new Error('Bu sürümde kişi bulma yok: uygulamayı kapatıp yeni sürümü kur.');
 	if (!r.ok) throw new Error('Kişi bulunamadı: ' + (j && j.detail ? j.detail : 'HTTP ' + r.status));
-	return { faces: j.faces || [], person: await loadImage('data:image/png;base64,' + j.person) };
+	return { faces: j.faces || [], person: await loadImage('data:image/png;base64,' + j.person), sleeves: !!j.sleeves };
 }
 
 /** The hair: the person above the middle of the face, but not the face. */
@@ -1546,6 +1546,7 @@ async function toolRequest(tool) {
 	if (tool.tool === 'sharpen') return sharpenRequest();
 	if (tool.tool === 'expression') return expressionRequest(tool);
 	let area;
+	let found = null;
 	if (tool.area === 'background') {
 		// The person with a margin around them: the person finder's outline is rough, and a
 		// background change must not take a hand, the phone or hair with it.
@@ -1556,14 +1557,15 @@ async function toolRequest(tool) {
 		if (!faces.length) throw new Error(noFace);
 		area = lookArea(current.width, current.height, placed(faces, tool.who), 'face');
 	} else {
-		const found = await findPerson(current, null, tool.area === 'muscles');
+		found = await findPerson(current, null, tool.area === 'muscles');
 		if (!found.faces.length) throw new Error(noFace);
 		const face = placed(found.faces, tool.who);
 		area = tool.area === 'hair' ? hairArea(found.person, face) : bodyArea(found.person, face);
 		if (tool.who) area = onlyNear(area, found.faces, face);
 	}
 	if (!hasPaint(area)) throw new Error('Değişecek yeri bulamadım. “Değişecek yeri boya” ile o yeri boyayıp aynı isteği yeniden yaz.');
-	const result = await aiRequest(tool.prompt, area, tool.strength, tool.area === 'body' || tool.area === 'muscles' ? 'photo' : false);
+	const asked = found && found.sleeves ? sleevedPrompt(tool.prompt) : tool.prompt;
+	const result = await aiRequest(asked, area, tool.strength, tool.area === 'body' || tool.area === 'muscles' ? 'photo' : false);
 	return tool.chest ? chestRequest(result, CHEST_PROMPT, tool.chest, tool.who) : result;
 }
 
@@ -1857,6 +1859,12 @@ $('fit-done').addEventListener('click', async () => {
 
 const CHEST_PROMPT = 'big defined pectoral muscles, muscular chest under a tight t-shirt, same t-shirt, photorealistic, sharp focus';
 
+/** A muscles prompt for arms in sleeves (a jacket, long sleeves): the muscles under the cloth,
+ * the same clothes, instead of bare arms and a t-shirt the person is not wearing. */
+export function sleevedPrompt(prompt) {
+	return prompt.replace(/, smooth clean skin/, '').replace(/same t-shirt/, 'muscular arms filling the same long sleeves, same jacket, same clothes, fully clothed');
+}
+
 /** The second step of a muscles change: the chest, drawn on the first step's result with the
  * lines kept, the print on the shirt put back after. Without a face or a chest found, the first
  * step's result is kept and the user is told. */
@@ -1916,7 +1924,7 @@ async function lookRequest(look, text) {
 		}
 		const area = bodyArea(found.person, found.faces[0]);
 		if (!hasPaint(area)) throw new Error('Fotoğrafta vücut bulamadım. “Değişecek yeri boya” ile kolları ve gövdeyi boyayıp yeniden “' + look.name + '” yaz.');
-		const result = await aiRequest(described, area, look.strength, 'photo');
+		const result = await aiRequest(found.sleeves ? sleevedPrompt(described) : described, area, look.strength, 'photo');
 		return look.chest ? chestRequest(result, more ? CHEST_PROMPT + ', ' + more : CHEST_PROMPT, look.chest) : result;
 	}
 	const faces = await findFaces(current);
@@ -1984,7 +1992,7 @@ async function modeRequest(mode, text) {
 	if (!faces.length) {
 		throw new Error('Fotoğrafta yüz bulamadım. “Değişecek yeri boya” ile yüz dışındaki yerleri boyayıp yeniden “' + mode.name + '” yaz.');
 	}
-	return aiRequest(described, everythingButFaces(current.width, current.height, faces), CHARACTER_STRENGTH, 'person');
+	return aiRequest(described, everythingButFaces(current.width, current.height, faces), CHARACTER_STRENGTH, 'figure');
 }
 
 function updateModes() {

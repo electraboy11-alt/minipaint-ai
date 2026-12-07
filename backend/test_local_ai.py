@@ -270,6 +270,38 @@ def test_muscles_keep_the_middle_of_the_shirt_and_what_is_below_the_person(monke
     assert area.getpixel((200, 310)) == 0  # below the person
 
 
+def test_in_a_whole_body_photo_muscles_stop_above_the_hands_and_legs_and_sleeves_are_seen(monkeypatch):
+    pytest.importorskip("cv2")
+    import faces
+
+    # A person standing far off: a small face, a black jacket with long sleeves, legs and feet.
+    photo = Image.new("RGB", (300, 600), (240, 240, 240))
+    photo.paste((224, 172, 140), (135, 40, 165, 75))  # the face
+    photo.paste((20, 20, 20), (90, 80, 210, 300))  # the jacket, sleeves down to the hands
+    photo.paste((224, 172, 140), (80, 290, 100, 310))  # a hand
+    photo.paste((30, 40, 90), (110, 300, 190, 560))  # the legs
+    person = Image.new("L", photo.size, 0)
+    for box in ((135, 40, 165, 75), (80, 80, 220, 310), (110, 300, 190, 560)):
+        person.paste(255, box)
+    monkeypatch.setattr(faces, "person_mask", lambda img, grow=0: person.copy())
+    face = {"x": 135, "y": 40, "w": 30, "h": 35}
+    area = faces.muscle_mask(photo, grow=12, keep=12, face=face)
+    assert area.crop((80, 80, 220, 200)).getextrema()[1] == 255  # the shoulders and arms
+    assert area.crop((0, 260, 300, 600)).getextrema()[1] == 0  # not the hands, legs or feet
+    assert faces.arms_covered(photo, face)
+    photo.paste((224, 172, 140), (90, 80, 110, 300))  # bare arms
+    photo.paste((224, 172, 140), (190, 80, 210, 300))
+    assert not faces.arms_covered(photo, face)
+
+
+def test_a_character_follows_the_person_s_outline_so_the_figure_keeps_its_size():
+    pytest.importorskip("cv2")
+    photo, person = person_photo()
+    figure = local_ai.lines_image(photo, person, 400, 400, "figure").convert("L")
+    assert figure.crop((85, 120, 115, 400)).getextrema()[1] == 255  # the outline is held
+    assert figure.crop((0, 0, 70, 400)).getextrema()[1] == 0  # the room is still free
+
+
 def person_photo():
     """A dark shirt with a white print in a white room; the person is the shirt."""
     photo = Image.new("RGB", (400, 400), (240, 240, 240))
@@ -763,6 +795,7 @@ def test_a_new_expression_is_drawn_in_the_face_only_with_its_own_identity_and_it
     monkeypatch.setattr(faceswap, "likeness", lambda img, w, a: alike[0])
     pipe = FaceIdPipe()
     monkeypatch.setattr(local_ai, "_inpaint", lambda: (pipe, True))
+    monkeypatch.setattr(local_ai, "EXPRESSION_POSE_MIN", 150)  # this face counts as big
     out = Image.open(io.BytesIO(local_ai.express(photo, "surprised", "right")))
     # Drawn with the face's own identity, the expression in words, held by its outline only
     # (not its eyes and mouth, which make the old expression).
@@ -778,6 +811,11 @@ def test_a_new_expression_is_drawn_in_the_face_only_with_its_own_identity_and_it
     alike[0], swaps[:] = 0.7, []
     local_ai.express(photo, "surprised", "right")
     assert swaps == []
+    # A small face (a whole-body photo): drawn without the outline, whose dots it would show.
+    monkeypatch.setattr(local_ai, "EXPRESSION_POSE_MIN", 1000)
+    drawn_with[:] = []
+    local_ai.express(photo, "surprised", "right")
+    assert drawn_with == []
     with pytest.raises(local_ai.Blocked):
         local_ai.express(photo, "evil")
 

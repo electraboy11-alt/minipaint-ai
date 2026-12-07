@@ -79,11 +79,16 @@ def person_mask(img: Image.Image, grow: int = 0) -> Image.Image:
     return Image.fromarray(mask).resize(img.size, Image.BILINEAR).point(lambda v: 255 if v >= 128 else 0)
 
 
-def muscle_mask(img: Image.Image, grow: int, keep: int) -> Image.Image:
+MUSCLE_DEPTH = 2.5  # face heights below the chin that "Kaslı yap" reaches: shoulders, upper arms, chest
+
+
+def muscle_mask(img: Image.Image, grow: int, keep: int, face: dict[str, Any] | None = None) -> Image.Image:
     """Where "Kaslı yap" may draw: the bare skin of the person (arms, neck), widened by `grow`
     pixels into the room only, and a band along the person's outline (so shoulders and arms can
     get wider). The clothes, `keep` pixels in from the outline, are left out, so a t-shirt keeps
-    its print and nothing (tattoos, other clothes) is invented on it."""
+    its print and nothing (tattoos, other clothes) is invented on it. With `face`, only down to
+    MUSCLE_DEPTH face heights below it: in a whole-body photo the hands, legs and feet stay as
+    they are (no new shoes, no other pose)."""
     import cv2
     import numpy as np
 
@@ -105,7 +110,31 @@ def muscle_mask(img: Image.Image, grow: int, keep: int) -> Image.Image:
     rows = np.flatnonzero(person.any(axis=1))
     if len(rows):  # bigger arms grow sideways and up, never onto what is below the person
         area[rows[-1] + 1:] = 0
+    if face is not None:
+        area[max(0, round((face["y"] + face["h"] * (1 + MUSCLE_DEPTH)) * scale)):] = 0
     return Image.fromarray(area).resize(img.size, Image.BILINEAR).point(lambda v: 255 if v >= 128 else 0)
+
+
+def arms_covered(img: Image.Image, face: dict[str, Any]) -> bool:
+    """Whether the person's arms are in sleeves (a jacket, a long-sleeved top): little bare
+    skin beside the torso, from the chin down to MUSCLE_DEPTH face heights. Then "Kaslı yap"
+    asks for muscles under the sleeves, not bare arms."""
+    import cv2
+    import numpy as np
+
+    scale = min(1.0, 512 / max(img.size))
+    work = (max(1, round(img.width * scale)), max(1, round(img.height * scale)))
+    person = np.asarray(person_mask(img).resize(work, Image.NEAREST)) > 0
+    ycrcb = cv2.cvtColor(np.asarray(img.convert("RGB").resize(work, Image.BILINEAR)), cv2.COLOR_RGB2YCrCb)
+    skin = cv2.inRange(ycrcb, (40, 135, 77), (255, 180, 135)) > 0
+    arms = person.copy()
+    top = round((face["y"] + face["h"]) * scale)
+    bottom = round((face["y"] + face["h"] * (1 + MUSCLE_DEPTH)) * scale)
+    middle = face["x"] + face["w"] / 2
+    arms[:top] = False
+    arms[bottom:] = False
+    arms[:, max(0, round((middle - face["w"] * 1.35) * scale)):max(0, round((middle + face["w"] * 1.35) * scale))] = False
+    return bool(arms.sum() > 50 and (skin & arms).sum() < 0.15 * arms.sum())
 
 
 def chest_mask(img: Image.Image, face: dict[str, Any]) -> Image.Image:

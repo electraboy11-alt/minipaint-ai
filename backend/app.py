@@ -8,7 +8,7 @@ the browser only sends images, masks and prompts here and gets PNG images back.
 Endpoints
 - GET  /api/health    the provider, whether it is ready (key set / packages installed), model
 - POST /api/generate  JSON {"prompt", "size"?}            -> {"image": base64 PNG}
-- POST /api/edit      form: image (PNG), mask (PNG)?, prompt, size?, strength?, lines? person|photo, keep_print? (local)
+- POST /api/edit      form: image (PNG), mask (PNG)?, prompt, size?, strength?, lines? person|photo|figure, keep_print? (local)
                       -> {"image": base64 PNG}
 - POST /api/sharpen   form: image (PNG) -> {"image": base64 PNG}, sharper (local only)
 - POST /api/swap      form: image (PNG), face (PNG), everyone?, mode? swap|paste|head, more_faces?, hair?
@@ -557,14 +557,17 @@ async def find_person(image: UploadFile = File(...), grow: float = Form(0.45), m
         if area == "chest" and found:
             mask = faces.chest_mask(img, found[0])
         elif (muscles or area == "muscles") and found:
-            mask = faces.muscle_mask(img, pixels, keep=round(found[0]["w"] * 0.4))
+            mask = faces.muscle_mask(img, pixels, keep=round(found[0]["w"] * 0.4), face=found[0])
         else:
             mask = faces.person_mask(img, pixels)
         red = Image.new("RGBA", img.size, (255, 59, 48, 255))
         red.putalpha(mask)
         buf = io.BytesIO()
         red.save(buf, format="PNG")
-        return {"faces": found, "person": base64.b64encode(buf.getvalue()).decode("ascii")}
+        out = {"faces": found, "person": base64.b64encode(buf.getvalue()).decode("ascii")}
+        if (muscles or area == "muscles") and found:
+            out["sleeves"] = faces.arms_covered(img, found[0])  # muscles under the sleeves, not bare arms
+        return out
 
     return await run_in_threadpool(work)
 

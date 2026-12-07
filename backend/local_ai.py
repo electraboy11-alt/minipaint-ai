@@ -467,7 +467,12 @@ def _with_control(pipe: Any, model: str) -> Any | None:
 
 # What the ControlNet follows (see lines_image): "person" for a new costume or scene (the room
 # may change), "photo" for a look (the room's lines are kept too, so nothing is invented in it).
-LINE_MODES = ("person", "photo")
+# "figure" for a character: the person's outline is followed as well (see FIGURE_SCALE).
+LINE_MODES = ("person", "photo", "figure")
+FIGURE_SCALE = 0.9  # the outline followed firmly: a whole new costume and scene around it
+FIGURE_END = 0.85
+FIGURE_SMALL_FACE = 0.12  # a face lower than this part of the picture: a whole-body photo
+FIGURE_WORDS = ", full body shot, the whole person standing in view, same pose"
 
 
 def lines_image(crop: Image.Image, person: Image.Image | None, w: int, h: int, mode: str = "person") -> Image.Image | None:
@@ -489,6 +494,12 @@ def lines_image(crop: Image.Image, person: Image.Image | None, w: int, h: int, m
     gray = np.asarray(crop.convert("L").resize((w, h), Image.LANCZOS))
     edges = cv2.Canny(cv2.GaussianBlur(gray, (3, 3), 0), 80, 160)
     edges[~keep] = 0
+    if mode == "figure":
+        # The person's outline too, a little outside it (a costume may be a little wider):
+        # it holds the figure's size, place and pose, so the model does not draw a new,
+        # bigger person around the kept face.
+        grown = cv2.dilate(whole, cv2.getStructuringElement(cv2.MORPH_ELLIPSE, (r + 1, r + 1)))
+        edges |= cv2.morphologyEx(grown * 255, cv2.MORPH_GRADIENT, np.ones((3, 3), np.uint8))
     return Image.fromarray(edges).convert("RGB")
 
 
@@ -747,7 +758,7 @@ def crop_box(area: Image.Image, side: int = 512) -> tuple[int, int, int, int] | 
 def _fill(prompt: str, rgb: Image.Image, mask: Image.Image, strength: float | None = None,
           lines: str = "", keep_print: bool = False, side: int = 512,
           identity: Any = None, points: Any = None, refine: bool = True, avoid: str = "",
-          pose_scale: float | None = None) -> tuple[Image.Image, Image.Image]:
+          pose_scale: float | None = None, pose_end: float = 1.0) -> tuple[Image.Image, Image.Image]:
     """Fills the painted area. Returns the whole picture (unchanged outside the area) and
     what the model drew. identity: a face's identity (faceswap.face_id) the drawn face takes,
     when the face-identity adapter is loaded (see _face_id_on). points: a face's 68 points
@@ -780,14 +791,18 @@ def _fill(prompt: str, rgb: Image.Image, mask: Image.Image, strength: float | No
             control = None
         else:
             pipe = with_lines
-    scale, end = LINES_SCALE, LINES_END
+    scale, end = (FIGURE_SCALE, FIGURE_END) if lines == "figure" else (LINES_SCALE, LINES_END)
+    if lines == "figure" and control is not None:
+        found = _faces_in(crop)
+        if found and max(f["h"] for f in found) < crop.size[1] * FIGURE_SMALL_FACE:
+            prompt += FIGURE_WORDS  # far away: the model's habit is a close portrait
     if points is not None and dedicated and control is None:
         import faceswap
 
         with_pose = _with_pose(pipe)
         if with_pose is not None:
             pipe, control, scale, end = (with_pose, faceswap.pose_image(points, box, (w, h)),
-                                         POSE_SCALE if pose_scale is None else pose_scale, 1.0)
+                                         POSE_SCALE if pose_scale is None else pose_scale, pose_end)
     _note(f"filling {box} at {w}x{h} with {'the inpainting model' if dedicated else gen_model()}"
           f"{', keeping the lines' if control is not None else ''}")
     # The safety checker often mistakes bare arms and big muscles for nudity. A flagged result
@@ -1192,6 +1207,15 @@ EXPRESSION_STRENGTH = {"less": 0.7, "": 0.85, "more": 0.95}
 EXPRESSION_ALIKE = 0.5  # a drawn face this alike (ArcFace) is kept; less, the identity swapped back
 EXPRESSION_FADE = 0.06  # of the face's size: how far its edge fades into the photo
 EXPRESSION_POSE_SCALE = 0.8  # the outline held gently: an open mouth drops the chin a little
+# The outline is held only on a face this wide (px) or more: on a smaller one the pose
+# ControlNet draws its dots into the picture (white beaded lines round the face).
+EXPRESSION_POSE_MIN = 300
+# The model draws a rough rim along the edge of its area: its area reaches this much (of the
+# face's size) past the face, so the rim is outside what is put back (see EXPRESSION_FADE).
+EXPRESSION_REACH = 0.07
+# A small face drawn on its own: the model's habit is to add glasses and a beaded chain along
+# the edge of what it draws (seen as a dotted line round the face).
+EXPRESSION_AVOID = ", lipstick, makeup, red lips, flash photography, overexposed face, glowing skin, necklace, chain, beads, jewelry"
 
 
 def express(image: Image.Image, expression: str, person: str | None = None, level: str = "") -> bytes:
@@ -1221,10 +1245,18 @@ def express(image: Image.Image, expression: str, person: str | None = None, leve
         if not _inpaint()[1] or not _face_id_on(_inpaint()[0]):
             raise Blocked("ifade değiştirmek için yüz modeli gerekiyor; internete bağlıyken bir kez dene, kendiliğinden iner")
         _face_id_off(_inpaint()[0])
+        box = head.area.getbbox()
         mask = Image.new("RGBA", rgb.size, (0, 0, 0, 255))
-        mask.putalpha(head.area.convert("L").point(lambda v: 0 if v > 127 else 255))  # transparent = drawn
-        outline = None if head.points is None else [head.points[i] for i in faceswap.OUTLINE]
+        reach = _grown(head.area.convert("L"), round(max(box[2] - box[0], box[3] - box[1]) * EXPRESSION_REACH)) if box else head.area
+        mask.putalpha(reach.point(lambda v: 0 if v > 127 else 255))  # transparent = drawn
+        wide = box is not None and box[2] - box[0] >= EXPRESSION_POSE_MIN
+        outline = None if head.points is None or not wide else [head.points[i] for i in faceswap.OUTLINE]
         strength = EXPRESSION_STRENGTH.get(level, EXPRESSION_STRENGTH[""])
+        try:  # glasses the person wears are kept; none drawn on a face without
+            wears = faceswap.glasses(rgb, person) is not None
+        except Exception as e:  # the face-parts model is not here
+            _note(f"glasses not checked: {e}")
+            wears = False
 
         def draw() -> tuple[Image.Image, Image.Image]:
             pipe = _inpaint()[0]
@@ -1232,7 +1264,8 @@ def express(image: Image.Image, expression: str, person: str | None = None, leve
                 raise RuntimeError("yüz modeli yüklenemedi (the face identity adapter could not be loaded)")
             try:
                 return _fill(EXPRESSION_PROMPT + EXPRESSIONS[expression], rgb, mask, strength, side=256,
-                             identity=head.who, points=outline, refine=False, pose_scale=EXPRESSION_POSE_SCALE)
+                             identity=head.who, points=outline, refine=False, pose_scale=EXPRESSION_POSE_SCALE,
+                             avoid=EXPRESSION_AVOID + ("" if wears else NO_GLASSES))
             finally:
                 _face_id_off(pipe)
 
@@ -1257,6 +1290,7 @@ def express(image: Image.Image, expression: str, person: str | None = None, leve
         # Faded far into the photo: the edge runs across skin, not round a head (as in a
         # swap), so a short fade (or the seam drawn over) shows as a line round the face.
         area = feathered(head.area.convert("L"), EXPRESSION_FADE)
+        out = match_tone(out, rgb, head.area.convert("L"))
         out = Image.composite(out, rgb, area)
         front = faceswap.occluders(rgb, area)
     out = match_grain(out, rgb, area.point(lambda v: 255 if v > 127 else 0))
@@ -1264,6 +1298,13 @@ def express(image: Image.Image, expression: str, person: str | None = None, leve
     if front is not None:
         out = Image.composite(rgb, out, front)
     return _png(out)
+
+
+def _grown(area: Image.Image, r: int) -> Image.Image:
+    import cv2
+    import numpy as np
+
+    return Image.fromarray(cv2.dilate(np.asarray(area.convert("L")), _disc(max(1, r))))
 
 
 def feathered(area: Image.Image, fade: float) -> Image.Image:
@@ -1370,6 +1411,27 @@ def match_light(filled: Image.Image, photo: Image.Image, area: Image.Image) -> I
     return Image.fromarray(out)
 
 
+def match_tone(drawn: Image.Image, photo: Image.Image, area: Image.Image) -> Image.Image:
+    """The drawn face given the photo face's light and colour: its brightness and colour (Lab
+    mean) and contrast (spread) inside `area` brought to the photo's, within limits. A face
+    drawn as if under a flash, or with red lips, is put back in the photo's light; the new
+    expression (an open mouth, wide eyes) stays."""
+    import cv2
+    import numpy as np
+
+    inside = np.asarray(area.convert("L")) > 127
+    if inside.sum() < 200:
+        return drawn
+    lab_d = cv2.cvtColor(np.asarray(drawn.convert("RGB")), cv2.COLOR_RGB2LAB).astype(np.float32)
+    lab_p = cv2.cvtColor(np.asarray(photo.convert("RGB")), cv2.COLOR_RGB2LAB).astype(np.float32)
+    d, p = lab_d[inside], lab_p[inside]
+    md, mp = d.mean(axis=0), p.mean(axis=0)
+    ratio = np.clip((p.std(axis=0) + 1) / (d.std(axis=0) + 1), 0.6, 1.2)
+    shift = np.clip(mp - md, [-30, -12, -12], [30, 12, 12])
+    lab_d[inside] = (d - md) * ratio + md + shift
+    return Image.fromarray(cv2.cvtColor(np.clip(lab_d, 0, 255).astype(np.uint8), cv2.COLOR_LAB2RGB))
+
+
 def match_sharpness(filled: Image.Image, photo: Image.Image, area: Image.Image) -> Image.Image:
     """Sharpens the drawn part (unsharp mask) when it is softer than the photo was there."""
     import cv2
@@ -1395,20 +1457,28 @@ def match_sharpness(filled: Image.Image, photo: Image.Image, area: Image.Image) 
 
 def match_grain(filled: Image.Image, photo: Image.Image, area: Image.Image) -> Image.Image:
     """`filled` with the photo's grain added where it was drawn: what the model draws is
-    smoother than a phone photo, which makes it look pasted on (plastic skin)."""
+    smoother than a phone photo, which makes it look pasted on (plastic skin). The grain is
+    measured just around the area (not hair, clothes and edges far off), and robustly (the
+    median), so lines and edges are not taken for grain."""
+    import cv2
     import numpy as np
     from PIL import ImageFilter
 
     inside = np.asarray(area) > 127
-    outside = ~np.asarray(area.filter(ImageFilter.MaxFilter(9))).astype(bool)
-    if inside.sum() < 64 or outside.sum() < 64:
+    box = area.getbbox()
+    if box is None or inside.sum() < 64:
+        return filled
+    near = cv2.dilate(inside.astype(np.uint8), _disc(max(9, round(0.3 * max(box[2] - box[0], box[3] - box[1]))))) > 0
+    outside = near & ~(cv2.dilate(inside.astype(np.uint8), _disc(5)) > 0)
+    if outside.sum() < 64:
         return filled
 
-    def grain(img: Image.Image) -> Any:
+    def grain(img: Image.Image, where: Any) -> float:
         a = np.asarray(img.convert("L"), dtype=np.float32)
-        return a - np.asarray(img.convert("L").filter(ImageFilter.GaussianBlur(1.5)), dtype=np.float32)
+        fine = a - np.asarray(img.convert("L").filter(ImageFilter.GaussianBlur(1.5)), dtype=np.float32)
+        return float(np.median(np.abs(fine[where])) * 1.4826)  # the spread of the grain, edges aside
 
-    want, have = float(grain(photo)[outside].std()), float(grain(filled)[inside].std())
+    want, have = grain(photo, outside), grain(filled, inside)
     if want <= have + 0.5:
         return filled
     add = np.random.default_rng(0).normal(0.0, (want * want - have * have) ** 0.5, inside.shape).astype(np.float32)
@@ -1527,6 +1597,16 @@ def skin(img: Image.Image) -> Any:
     ycc = np.asarray(img.convert("YCbCr"), dtype=np.int16)
     y, cb, cr = ycc[..., 0], ycc[..., 1], ycc[..., 2]
     return (y >= 40) & (cr >= 135) & (cr <= 180) & (cb >= 77) & (cb <= 135)
+
+
+def _faces_in(rgb: Image.Image) -> list[dict[str, Any]]:
+    try:
+        import faces
+
+        return faces.find(rgb) if faces.available() else []
+    except Exception as e:
+        _note(f"no face found: {e}")
+        return []
 
 
 def _face_px(rgb: Image.Image) -> float | None:
