@@ -114,20 +114,25 @@ def glitch(img: Image.Image, s: int) -> Image.Image:
 
 
 def newspaper(img: Image.Image, s: int) -> Image.Image:
-    """An old newspaper print: grey dots of ink (halftone) on yellowed paper."""
+    """An old newspaper print: grey dots of ink (halftone) on yellowed paper.
+
+    The dots follow the short side (about 100 across at strength 6, fewer when stronger), so
+    a small or tall photo keeps its face; a little of the photo's own detail is printed
+    under the dots, as a real print's fine lines would be."""
     np = _np()
-    gray = np.asarray(ImageEnhance.Contrast(img.convert("L")).enhance(1 + 0.08 * s), dtype=np.float32) / 255
+    gray = np.asarray(ImageEnhance.Contrast(img.convert("L")).enhance(1 + 0.06 * s), dtype=np.float32) / 255
     h, w = gray.shape
-    cell = max(3, round((2 + 0.6 * s) * _scale(img)))
+    cell = max(3, round(min(w, h) / (150 - 8 * s)))
     small = np.asarray(Image.fromarray((gray * 255).astype(np.uint8)).resize((max(1, w // cell), max(1, h // cell)), Image.BOX),
                        dtype=np.float32) / 255
     ink = 1 - small.repeat(cell, 0).repeat(cell, 1)
     ink = np.pad(ink, ((0, max(0, h - ink.shape[0])), (0, max(0, w - ink.shape[1]))), mode="edge")[:h, :w]
     y, x = np.mgrid[0:h, 0:w]
     centre = ((y % cell - cell / 2 + 0.5) ** 2 + (x % cell - cell / 2 + 0.5) ** 2) ** 0.5 / (cell / 2)
-    dots = (centre < np.sqrt(ink) * 1.15).astype(np.float32)  # a dot as big as the darkness there
+    dots = np.clip((np.sqrt(ink) * 1.15 - centre) * cell / 2 + 0.5, 0, 1)  # a dot as big as the darkness there, soft-edged
+    detail = 0.35 - 0.02 * s
     paper = np.array([238, 228, 200], dtype=np.float32)
-    a = paper * (1 - dots[..., None] * 0.85)
+    a = paper * (1 - ((1 - detail) * dots + detail * (1 - gray))[..., None] * 0.85)
     return _out(_grain(a, 4.0, _rng(img)))
 
 
@@ -164,7 +169,11 @@ def noir(img: Image.Image, s: int) -> Image.Image:
 
 
 def comic(img: Image.Image, s: int) -> Image.Image:
-    """A comic book drawing: flat colours and black outlines."""
+    """A comic book drawing: flat colours and black outlines.
+
+    The colours are flattened in brightness only (Lab L in a few steps, the hue smoothed but
+    kept), so skin stays skin-coloured instead of turning grey or green as it would with each
+    of red, green and blue cut into steps."""
     import cv2
 
     np = _np()
@@ -172,9 +181,14 @@ def comic(img: Image.Image, s: int) -> Image.Image:
     smooth = a
     for _ in range(1 + s // 4):
         smooth = cv2.bilateralFilter(smooth, 9, 60, 60)
-    levels = max(3, 9 - s // 2)
-    step = 256 // levels
-    flat = (smooth // step) * step + step // 2
+    lab = cv2.cvtColor(smooth, cv2.COLOR_RGB2LAB).astype(np.float32)
+    levels = max(4, 10 - s // 2)
+    step = 256 / levels
+    lab[..., 0] = np.clip((np.floor(lab[..., 0] / step) + 0.6) * step, 0, 255)
+    sigma = 1 + 0.3 * s * _scale(img)
+    lab[..., 1:] = cv2.GaussianBlur(lab[..., 1:], (0, 0), sigma)
+    lab[..., 1:] = 128 + (lab[..., 1:] - 128) * (1.25 + 0.04 * s)  # comic colours are bolder
+    flat = cv2.cvtColor(np.clip(lab, 0, 255).astype(np.uint8), cv2.COLOR_LAB2RGB)
     gray = cv2.medianBlur(cv2.cvtColor(smooth, cv2.COLOR_RGB2GRAY), 7)
     block = max(3, round(11 * _scale(img))) | 1
     edges = cv2.adaptiveThreshold(gray, 255, cv2.ADAPTIVE_THRESH_MEAN_C, cv2.THRESH_BINARY, block, 4 + (10 - s) // 2)
@@ -183,8 +197,7 @@ def comic(img: Image.Image, s: int) -> Image.Image:
     small = stats[:, cv2.CC_STAT_AREA] < max(6, round(14 * _scale(img) ** 2))
     small[0] = False
     edges[small[parts]] = 255
-    out = Image.fromarray(np.where(edges[..., None] > 0, flat, 0).astype(np.uint8))
-    return ImageEnhance.Color(out).enhance(1.2 + 0.05 * s)
+    return Image.fromarray(np.where(edges[..., None] > 0, flat, 0).astype(np.uint8))
 
 
 def mirror(img: Image.Image, s: int) -> Image.Image:
