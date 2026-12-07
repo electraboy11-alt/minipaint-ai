@@ -12,6 +12,9 @@ The model plans with function calling: each call is a step, checked here against
 (an invalid one goes back to the model with what is wrong, so it can fix it), at most
 MAX_STEPS calls. ask_user ends the plan with a question and choices for the user; request_feature
 ends it with a request for the developer, for what the tools cannot do (the brain writes no code).
+web_search (at most MAX_SEARCHES a plan) asks Gemini again with Google Search on and gives the model a
+short summary and its sources (shown to the user). make_tool saves a new tool in the drawing language
+of drawops.py (checked ops, never code; its errors go back to the model) and use_tool runs one as a step.
 
 Settings, in backend/.env: GEMINI_API_KEY, BRAIN_MODEL (default DEFAULT_MODEL, a Google alias
 that follows its newest Flash-Lite model), BRAIN=off to turn it off with a key set. Requests
@@ -26,9 +29,16 @@ import os
 import re
 from typing import Any, Callable
 
+import drawops
+
 API = "https://generativelanguage.googleapis.com/v1beta/models/{model}:generateContent"
 DEFAULT_MODEL = "gemini-flash-lite-latest"
 MAX_STEPS = 8
+MAX_SEARCHES = 2
+MAX_FOUND = 1500
+MAX_MADE = 3
+MAX_MAKE_TRIES = 4
+MAX_ROUNDS = 16
 MAX_HISTORY = 10
 MAX_MESSAGE = 1000
 TIMEOUT = 30.0
@@ -61,13 +71,20 @@ Görevin: isteği anlamak ve uygulamanın araçlarını doğru sırayla çağır
 - Yüz değiştirmek (swap) için bir yüz fotoğrafı gerekir; yoksa ve aynı fotoğraftaki kişiler değil de başka biri isteniyorsa önce bunu söyle, uygulama yüz fotoğrafını kullanıcıdan ister.
 - Kayıtlı tarifler (adı verilen adım listeleri) sana söylenir; istek birine uyuyorsa recipe ile çalıştır.
 - "Önce/sonra", "beklenti/gerçek" gibi iki hâli gösteren memelerde önce değişikliği yap, sonra combine ile ilk fotoğrafla (with=start) yan yana koy ve etiketle.
-- Bir istek araçlarla yapılamıyorsa: önce araçları birleştirerek yapmayı dene. Olmuyorsa asla kod yazma ve yapmış gibi davranma: request_feature ile geliştiriciye kısa bir talep yaz ve kullanıcıya, talebi kopyalayıp Claude'a iletebileceğini söyle. Uygulamanın henüz yapamadıkları arasında düşünce balonu, konuşma balonu, hazır meme şablonları (Drake vb.), internette arama ve video var.
+- Yüz ve beden güzelleştirme istekleri (kaslı, fit, zayıf, yakışıklı, güzel, bakımlı, genç göster) için body, face, hair ve fix araçlarını kullan; birkaçını sırayla birleştirebilirsin (ör. body muscular, sonra face "well-groomed, clear skin").
+- Güncel bir şey, bir meme'in ne olduğu, bir trend, bir sözün aslı ya da bilmediğin bir bilgi gerekiyorsa web_search ile ara (kısa, net bir sorgu; en fazla 2 arama). Bulduğunu kendi cümlelerinle kullan, bilmediğin şeyi uydurma.
+- Bir istek araçlarla yapılamıyorsa sırayla: 1) araçları birleştirerek yap; 2) olmuyorsa ve iş fotoğrafın üstüne çizmek, yazmak ya da görünümünü değiştirmekse make_tool ile kendine yeni bir araç yap (konuşma balonu, düşünce balonu, çerçeveli etiket, ok, sansür bandı, sticker gibi), sonra use_tool ile kullan. Kayıtlı araçlar sana söylenir; uyan varsa yenisini yapmadan use_tool ile kullan. make_tool hata verirse hatayı düzeltip tekrar dene.
+- make_tool kod değildir, bir çizim tarifidir; asla kod yazma. Araç bunu da yapamıyorsa (video, gerçek zamanlı şeyler, internetten görsel indirmek) yapmış gibi davranma: request_feature ile geliştiriciye kısa bir talep yaz ve kullanıcıya, talebi kopyalayıp Claude'a iletebileceğini söyle.
 - Adımlar bitince kullanıcıya ne yapılacağını tek cümleyle söyle.
 İçerik kuralları:
 - Gerçek kişilerin yüzleriyle çıplak veya cinsel içerik üretme; göğüs büyütme gibi cinsel vücut değişiklikleri yapma.
 - Gerçek bir kişiyi engelliliği, ırkı, dini, cinsel yönelimi gibi özellikleri üzerinden aşağılayan içerik üretme.
 - Gerçek kişileri gerçekmiş gibi suç işlerken veya sahte açıklama yaparken gösteren içerik üretme.
 Bunlar istenirse kibarca reddet, hiçbir araç çağırma ve başka bir meme fikri öner."""
+
+# The tool language, as drawops describes it (from "The brain cannot see the photo" on).
+MAKE_TOOL_HELP = " ".join((drawops.__doc__ or "").split("The brain cannot see the photo;", 1)[-1].split())
+
 
 WHO = {"type": "string", "enum": ["left", "middle", "right", "1", "2", "3", "4", "5", "6", "7", "8", "9", "10"],
        "description": "the person in the photo, from the left; omit for the biggest face"}
@@ -130,6 +147,20 @@ TOOLS = [
           "off, the space round it is filled with a blurred copy.", {"ratio": {"type": "string", "enum": ["1:1", "4:5", "9:16", "16:9"]}},
           ["ratio"]),
     _tool("recipe", "Run one of the user's saved recipes (named steps) by its name.", {"name": _text("the recipe's name")}, ["name"]),
+    _tool("web_search", "Search the web (Google) for facts, news, trends, what a meme is or means, a quote's source. "
+          "Returns a short summary and its sources. Not a step: nothing changes on the photo.",
+          {"query": _text("the search, short; in Turkish or English")}, ["query"]),
+    _tool("make_tool", "Make a new tool for yourself when no tool can do it (speech or thought balloon, sticker, label, "
+          "arrow, censor bar, a frame or look): a list of drawing ops, saved by name for later. Not a step: then call "
+          "use_tool. No code: only these ops. " + MAKE_TOOL_HELP,
+          {"name": _text("a short Turkish name, e.g. Konuşma balonu"), "description": _text("what it does, in Turkish"),
+           "params": {"type": "array", "items": {"type": "string"},
+                      "description": "texts the user fills in, as name=default (lowercase name), e.g. text=Merhaba; used as {text} in text ops"},
+           "ops": _text('the ops as a JSON list, e.g. [{"op": "shape", "kind": "ellipse", "anchor": "face", "box": [1.1, -0.9, 2.6, 0.1], "fill": "white", "outline": "black"}]')},
+          ["name", "ops"]),
+    _tool("use_tool", "Run a saved tool (one made with make_tool) on the photo, by its name.",
+          {"name": _text("the tool's name"), "args": _text('its params as a JSON object, e.g. {"text": "Selam"}'), "who": WHO},
+          ["name"]),
     _tool("request_feature", "When the app's tools can't do what is asked, even combined: write a short request for the "
           "app's developer (Claude Code) to build it. Ends the plan. Never write code yourself.",
           {"title": _text("a short name for the missing tool, in Turkish"), "wanted": _text("what it should do, in Turkish"),
@@ -158,7 +189,7 @@ def check(name: str, args: Any) -> tuple[dict[str, Any] | None, str]:
         if kind == "string":
             if not isinstance(value, (str, int)) or isinstance(value, bool):
                 return None, f"{key} must be a string"
-            value = str(value).strip()[:300]
+            value = str(value).strip()[:12000 if key == "ops" else 300]
             if "enum" in rule and value not in rule["enum"]:
                 return None, f"{key} must be one of {rule['enum']}"
         elif kind == "boolean":
@@ -167,7 +198,7 @@ def check(name: str, args: Any) -> tuple[dict[str, Any] | None, str]:
         elif kind == "array":
             if not isinstance(value, list):
                 return None, f"{key} must be a list"
-            value = [str(v).strip()[:80] for v in value if str(v).strip()][:4]
+            value = [str(v).strip()[:80] for v in value if str(v).strip()][:drawops.MAX_PARAMS if key == "params" else 4]
         step[key] = value
     for key in spec["required"]:
         if not step.get(key):
@@ -176,7 +207,54 @@ def check(name: str, args: Any) -> tuple[dict[str, Any] | None, str]:
         step["level"] = ""
     if name == "caption" and not (step.get("top") or step.get("bottom")):
         return None, "give top or bottom text"
+    if name == "use_tool":
+        given = args.get("args") or {}
+        if isinstance(given, str):
+            try:
+                given = json.loads(given) if given.strip() else {}
+            except ValueError:
+                return None, 'args must be a JSON object, e.g. {"text": "Selam"}'
+        if not isinstance(given, dict):
+            return None, 'args must be a JSON object, e.g. {"text": "Selam"}'
+        step["args"] = {str(k)[:20]: str(v)[:drawops.MAX_TEXT] for k, v in list(given.items())[:drawops.MAX_PARAMS]}
     return step, ""
+
+
+def tool_from(step: dict[str, Any]) -> dict[str, Any]:
+    """A make_tool call's arguments as a drawops tool (drawops.checked checks it)."""
+    try:
+        ops = json.loads(step.get("ops") or "")
+    except ValueError as e:
+        raise drawops.ToolError(f"ops is not valid JSON ({e.msg} at character {e.pos})") from None
+    params = []
+    for p in step.get("params") or []:
+        name, _, default = str(p).partition("=")
+        params.append({"name": name.strip().lower(), "default": default.strip()})
+    return {"name": step["name"], "description": step.get("description", ""), "params": params, "ops": ops}
+
+
+def search(query: str, url: str, headers: dict[str, str], post: Callable[..., tuple[int, Any]]) -> dict[str, Any]:
+    """`query` answered by Gemini with Google Search: {"summary", "sources": [{"title", "uri"}]}.
+    Raises BrainError."""
+    body = {"contents": [{"role": "user", "parts": [{"text": "Search the web and answer briefly, with the key facts: " + query}]}],
+            "tools": [{"google_search": {}}], "generationConfig": {"temperature": 0.2}}
+    status, answer = post(url, headers, body)
+    if status != 200:
+        raise _error(status, answer)
+    try:
+        candidate = answer["candidates"][0]
+        parts = (candidate.get("content") or {}).get("parts") or []
+    except (KeyError, IndexError, TypeError):
+        raise BrainError("answer", "arama sonucu okunamadı") from None
+    summary = " ".join(p["text"].strip() for p in parts if isinstance(p.get("text"), str) and not p.get("thought")).strip()
+    sources, seen = [], set()
+    for chunk in (candidate.get("groundingMetadata") or {}).get("groundingChunks") or []:
+        web = chunk.get("web") if isinstance(chunk, dict) else None
+        uri = str((web or {}).get("uri", ""))
+        if uri.startswith("https://") and uri not in seen and len(sources) < 5:
+            seen.add(uri)
+            sources.append({"title": str(web.get("title") or uri)[:100], "uri": uri[:500]})
+    return {"summary": summary[:MAX_FOUND] or "nothing found", "sources": sources}
 
 
 def _read(path: str) -> str:
@@ -327,6 +405,8 @@ def _facts(context: dict[str, Any]) -> str:
     parts.append("Yüz fotoğrafı eklendi." if context.get("face_photo") else "Yüz fotoğrafı eklenmedi.")
     names = [str(n)[:60] for n in (context.get("recipes") or []) if str(n).strip()][:50]
     parts.append("Kayıtlı tarifler: " + ", ".join(names) + "." if names else "Kayıtlı tarif yok.")
+    tools = [str(n)[:120] for n in (context.get("tools") or [])][:drawops.MAX_TOOLS]
+    parts.append("Kayıtlı araçlar (use_tool): " + "; ".join(tools) + "." if tools else "Kayıtlı araç yok.")
     return " ".join(parts)
 
 
@@ -367,13 +447,20 @@ def plan(message: str, context: dict[str, Any] | None = None, history: list[dict
     model = (env.get("BRAIN_MODEL") or "").strip() or DEFAULT_MODEL
     url = API.format(model=model)
     headers = {"x-goog-api-key": key, "Content-Type": "application/json"}
-    contents = _contents(message.strip(), history or [], context or {})
+    saved = drawops.all_tools(env_path) if env_path else []
+    context = {**(context or {}), "tools": [_tool_fact(t) for t in saved]}
+    contents = _contents(message.strip(), history or [], context)
+    searches: list[dict[str, Any]] = []
+    made: list[dict[str, Any]] = []
+    tries = 0
+    rounds = 0
     steps: list[dict[str, Any]] = []
     question = None
     request = None
     reply = ""
     calls = 0
-    while True:
+    while rounds < MAX_ROUNDS:
+        rounds += 1
         body = {"systemInstruction": {"parts": [{"text": SYSTEM}]}, "contents": contents,
                 "tools": [{"functionDeclarations": TOOLS}], "generationConfig": {"temperature": 0.7}}
         status, answer = post(url, headers, body)
@@ -386,7 +473,8 @@ def plan(message: str, context: dict[str, Any] | None = None, history: list[dict
             parts = content.get("parts") or []
         except (KeyError, IndexError, TypeError):
             if isinstance(answer, dict) and (answer.get("promptFeedback") or {}).get("blockReason"):
-                return {"reply": "Bu isteği yapamıyorum. Başka bir meme fikri dener misin?", "steps": [], "question": None, "request": None}
+                return {"reply": "Bu isteği yapamıyorum. Başka bir meme fikri dener misin?", "steps": [], "question": None, "request": None,
+                        "searches": [], "made": []}
             raise BrainError("answer", "Gemini'nin cevabı okunamadı") from None
         said = " ".join(p["text"].strip() for p in parts if isinstance(p.get("text"), str) and not p.get("thought")).strip()
         if said:
@@ -402,12 +490,25 @@ def plan(message: str, context: dict[str, Any] | None = None, history: list[dict
         stop = False
         for call in wanted:
             name = str(call.get("name", ""))
+            if name == "web_search":
+                answers.append({"functionResponse": {"name": name, "response": _searched(call.get("args"), searches, url, headers, post, env_path)}})
+                continue
+            if name == "make_tool":
+                tries += 1
+                answers.append({"functionResponse": {"name": name, "response": _made(call.get("args"), made, tries, env_path)}})
+                continue
             calls += 1
             if calls > MAX_STEPS:
                 stop = True
                 answers.append({"functionResponse": {"name": name, "response": {"error": "too many steps; stop"}}})
                 continue
             step, wrong = check(name, call.get("args"))
+            if step is not None and name == "use_tool":
+                found = drawops.find(env_path, step["name"]) if env_path else None
+                if found is None:
+                    step, wrong = None, f"no saved tool named {step['name']!r}; saved: {[t['name'] for t in saved + made] or 'none'}; make it with make_tool first"
+                else:
+                    step["name"] = found["name"]
             if step is None:
                 answers.append({"functionResponse": {"name": name, "response": {"error": wrong}}})
             elif name == "ask_user":
@@ -427,4 +528,43 @@ def plan(message: str, context: dict[str, Any] | None = None, history: list[dict
                 reply = reply or f"İstek çok adımlı; ilk {MAX_STEPS} adımı yapıyorum."
             break
         contents.append({"role": "user", "parts": answers})
-    return {"reply": reply, "steps": steps, "question": question, "request": request}
+    return {"reply": reply, "steps": steps, "question": question, "request": request, "searches": searches,
+            "made": [{"id": t["id"], "name": t["name"]} for t in made]}
+
+
+def _tool_fact(tool: dict[str, Any]) -> str:
+    params = ", ".join(p["name"] for p in tool["params"])
+    return f"{tool['name']}" + (f" ({params})" if params else "") + (f": {tool['description'][:80]}" if tool["description"] else "")
+
+
+def _searched(args: Any, searches: list[dict[str, Any]], url: str, headers: dict[str, str], post: Callable[..., tuple[int, Any]],
+              env_path: str) -> dict[str, Any]:
+    query = " ".join(str((args or {}).get("query", "") if isinstance(args, dict) else "").split())[:200]
+    if not query:
+        return {"error": "query is required"}
+    if len(searches) >= MAX_SEARCHES:
+        return {"error": f"at most {MAX_SEARCHES} searches; go on with what you found"}
+    try:
+        found = search(query, url, headers, post)
+    except BrainError as e:
+        return {"error": f"search failed: {e}"}
+    finally:
+        _count(env_path)
+    searches.append({"query": query, "sources": found["sources"]})
+    return {"summary": found["summary"], "sources": [s["title"] for s in found["sources"]]}
+
+
+def _made(args: Any, made: list[dict[str, Any]], tries: int, env_path: str) -> dict[str, Any]:
+    if not env_path:
+        return {"error": "tools cannot be saved here"}
+    if tries > MAX_MAKE_TRIES or len(made) >= MAX_MADE:
+        return {"error": "no more tools in this request; use what you have or request_feature"}
+    step, wrong = check("make_tool", args)
+    if step is None:
+        return {"error": wrong}
+    try:
+        tool = drawops.save(env_path, tool_from(step))
+    except drawops.ToolError as e:
+        return {"error": f"{e}; fix it and call make_tool again"}
+    made.append(tool)
+    return {"ok": True, "name": tool["name"], "note": "saved; now call use_tool with this name to put it on the photo"}

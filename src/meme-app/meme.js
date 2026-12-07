@@ -585,6 +585,8 @@ async function submit(chosen = null, planned = null) {
 let brainOn = false;
 /** The recipes (backend /api/recipes): the app's and the user's own. */
 let recipeList = [];
+/** The tools the brain made (backend /api/tools: drawing steps, never code). */
+let toolList = [];
 /** The conversation with the brain so far (text only), for "yazıyı değiştir" and the like. */
 const brainHistory = [];
 /** Set to run a message with the word rules after the brain could not answer it. */
@@ -630,6 +632,7 @@ async function askBrain(text) {
 		answer.request ? '[talep: ' + answer.request.title + ']' : '',
 		answer.question ? '[soru: ' + answer.question.text + ' ' + (answer.question.options || []).join(' / ') + ']' : ''].filter(Boolean).join(' ') });
 	while (brainHistory.length > 20) brainHistory.shift();
+	if ((answer.made || []).length) await loadTools();
 	showPlan(el, answer, steps, text);
 	const ok = await runPlan(steps);
 	// Several steps that worked: kept as a recipe if the user wants (never on its own).
@@ -781,6 +784,67 @@ function renderRecipes() {
 	updateModes();
 }
 
+/** The brain's tools from the backend, and their buttons (+ menu, Araçlar). */
+async function loadTools() {
+	try {
+		const r = await fetch(backendUrl() + '/api/tools');
+		if (!r.ok) return;
+		toolList = (await r.json()).tools || [];
+	} catch (e) {
+		return;
+	}
+	renderTools();
+}
+
+function renderTools() {
+	const list = $('tool-list');
+	list.textContent = '';
+	for (const t of toolList) {
+		const b = document.createElement('button');
+		b.type = 'button';
+		b.className = 'chip-btn';
+		b.textContent = t.name;
+		if (t.description) b.title = t.description;
+		b.addEventListener('click', () => {
+			if (busy) return;
+			const args = {};
+			for (const p of t.params || []) {
+				const v = window.prompt((p.description || p.name) + ' (' + t.name + ')', p.default || '');
+				if (v === null) return;
+				args[p.name] = v;
+			}
+			const tool = fromBrain({ tool: 'use_tool', name: t.id, args });
+			submit(null, { ...tool, label: 'Araç: ' + t.name, text: 'Araç: ' + t.name });
+		});
+		list.appendChild(b);
+		const x = document.createElement('button');
+		x.type = 'button';
+		x.className = 'chip-x';
+		x.textContent = '×';
+		x.setAttribute('aria-label', 'Aracı sil: ' + t.name);
+		x.addEventListener('click', async () => {
+			if (!window.confirm('“' + t.name + '” aracı silinsin mi?')) return;
+			const r = await fetch(backendUrl() + '/api/tools/' + encodeURIComponent(t.id), { method: 'DELETE' }).catch(() => null);
+			if (!r || !r.ok) { say('Araç silinemedi.'); return; }
+			await loadTools();
+			$('tool-list').querySelector('button')?.focus();
+		});
+		list.appendChild(x);
+	}
+	updateModes();
+}
+
+/** A tool the brain made, run on the photo (backend /api/tool, no AI). */
+async function useToolRequest(tool) {
+	if (!current) throw new Error('Önce + ile bir fotoğraf ekle.');
+	const body = new FormData();
+	body.append('image', await new Promise((res) => current.toBlob(res, 'image/png')), 'image.png');
+	body.append('name', tool.name);
+	body.append('args', JSON.stringify(tool.args || {}));
+	if (tool.who) body.append('who', tool.who);
+	return callBackend('/api/tool', { method: 'POST', body });
+}
+
 function renderEffects() {
 	const list = $('effect-list');
 	list.textContent = '';
@@ -840,6 +904,27 @@ function showPlan(el, answer, steps, asked = '') {
 		}
 		el.appendChild(actions);
 		if (actions.firstChild) setTimeout(() => actions.firstChild.focus(), 0);
+	}
+	for (const found of answer.searches || []) {
+		const p = document.createElement('p');
+		p.className = 'note searched';
+		p.textContent = 'Web\'de arandı: “' + found.query + '”' + ((found.sources || []).length ? ' · Kaynaklar: ' : '');
+		(found.sources || []).forEach((source, i) => {
+			const a = document.createElement('a');
+			a.href = source.uri;
+			a.target = '_blank';
+			a.rel = 'noopener noreferrer';
+			a.textContent = source.title;
+			if (i) p.append(', ');
+			p.appendChild(a);
+		});
+		el.appendChild(p);
+	}
+	for (const t of answer.made || []) {
+		const p = document.createElement('p');
+		p.className = 'note';
+		p.textContent = 'Kendine yeni bir araç yaptı: “' + t.name + '” (+ menüsünde, Araçlar).';
+		el.appendChild(p);
 	}
 	if (answer.request) showRequest(el, answer.request, asked);
 	if (!el.childNodes.length) el.textContent = 'Bunu anlayamadım; başka türlü yazar mısın?';
@@ -1543,6 +1628,7 @@ async function effectRequest(tool) {
 async function toolRequest(tool) {
 	if (['effect', 'combine', 'border', 'ratio'].includes(tool.tool)) return effectRequest(tool);
 	const noFace = 'Fotoğrafta yüz bulamadım. “Değişecek yeri boya” ile değişecek yeri boyayıp aynı isteği yeniden yaz.';
+	if (tool.tool === 'use_tool') return useToolRequest(tool);
 	if (tool.tool === 'sharpen') return sharpenRequest();
 	if (tool.tool === 'expression') return expressionRequest(tool);
 	let area;
@@ -2001,6 +2087,7 @@ function updateModes() {
 	$('looks').hidden = !current || captionMode;
 	$('effects').hidden = !current || captionMode;
 	$('recipes').hidden = !current || captionMode || !recipeList.length;
+	$('tools').hidden = !current || captionMode || !toolList.length;
 }
 
 function renderLooks() {
@@ -2100,6 +2187,7 @@ renderEffects();
 renderModes();
 updateModes();
 loadRecipes();
+loadTools();
 
 {
 	const select = $('caption-font');

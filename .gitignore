@@ -36,3 +36,4 @@ backend/models/bisenet_resnet_34.onnx
 backend/models/*.part
 backend/brain-usage.json
 backend/recipes.json
+backend/tools.json

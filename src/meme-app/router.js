@@ -355,6 +355,12 @@ function planned(step) {
 			return ['1:1', '4:5', '9:16', '16:9'].includes(step.ratio) && { tool: 'ratio', ratio: step.ratio, label: 'Boyut: ' + step.ratio + ', hiçbir yer kesilmez' };
 		case 'recipe':
 			return step.name && { tool: 'recipe', name: String(step.name), label: 'Tarif: ' + step.name };
+		case 'use_tool': {
+			if (!step.name) return null;
+			const args = step.args && typeof step.args === 'object' ? Object.fromEntries(Object.entries(step.args).slice(0, 5).map(([k, v]) => [String(k), String(v)])) : {};
+			const words = Object.values(args).filter(Boolean).join(' | ');
+			return { tool: 'use_tool', name: String(step.name), args, who: step.who || null, label: 'Araç: ' + step.name + (words ? ' “' + words + '”' : '') };
+		}
 		case 'undo':
 			return { tool: 'undo', label: 'Geri alındı' };
 		default:

@@ -20,6 +20,10 @@ Endpoints
                       labels? (JSON list), colour?, ratio? -> {"image": base64 PNG}; no AI model, any provider
 - GET  /api/recipes   the recipes (the app's and the user's own); POST /api/recipes JSON {"name",
                       "steps", "aliases"?} saves one; DELETE /api/recipes/{id} deletes one of the user's
+- GET  /api/tools     the tools the brain made (drawops.py: drawing ops, never code); POST /api/tools
+                      JSON {"name", "description"?, "params"?, "ops"} saves one; DELETE /api/tools/{id}
+- POST /api/tool      form: image (PNG), name, args? (JSON object of the tool's params), who?
+                      -> {"image": base64 PNG}: a saved tool run on the image; no AI model
 - GET  /api/update    installed and newest version; POST /api/update installs it and restarts;
                       POST /api/update/token saves the GitHub token for that (backend/.env)
 - POST /api/brain     JSON {"message", "context"?, "history"?} -> {"reply", "steps", "question"}: the
@@ -62,6 +66,7 @@ from PIL import Image, UnidentifiedImageError
 from pydantic import BaseModel, Field
 
 import brain
+import drawops
 import effects
 import faces
 import faceswap
@@ -463,6 +468,85 @@ async def effect(image: UploadFile = File(...), effect: str = Form(...), strengt
     else:
         made = partial(effects.look, img, effect, strength)
     out = await run_in_threadpool(made)
+    buf = io.BytesIO()
+    out.save(buf, "PNG")
+    return {"image": base64.b64encode(buf.getvalue()).decode("ascii")}
+
+
+class ToolRequest(BaseModel):
+    name: str = Field(min_length=2, max_length=40)
+    description: str = Field("", max_length=300)
+    params: list[dict[str, Any]] = Field(default_factory=list, max_length=drawops.MAX_PARAMS)
+    ops: list[Any] = Field(max_length=drawops.MAX_OPS)
+
+
+@app.get("/api/tools")
+def tool_list() -> dict[str, Any]:
+    return {"tools": drawops.all_tools(env_file())}
+
+
+@app.post("/api/tools")
+def tool_save(request: Request, body: ToolRequest) -> dict[str, Any]:
+    """Saves a tool (from the app's own page only); checked op by op."""
+    check_own_origin(request)
+    try:
+        return {"tool": drawops.save(env_file(), body.model_dump())}
+    except drawops.ToolError as e:
+        raise HTTPException(422, str(e)) from e
+    except OSError as e:
+        raise HTTPException(500, f"araç kaydedilemedi: {e}") from e
+
+
+@app.delete("/api/tools/{rid}")
+def tool_delete(request: Request, rid: str) -> dict[str, Any]:
+    check_own_origin(request)
+    if not drawops.delete(env_file(), rid):
+        raise HTTPException(404, "böyle bir araç yok")
+    return {"deleted": rid}
+
+
+def pick_face(found: list[dict[str, Any]], who: str) -> dict[str, Any] | None:
+    """The face `who` names (left, middle, right or 1-10 from the left), else the biggest."""
+    if not found:
+        return None
+    by_x = sorted(found, key=lambda f: f["x"] + f["w"] / 2)
+    if who == "left":
+        return by_x[0]
+    if who == "right":
+        return by_x[-1]
+    if who == "middle":
+        return by_x[len(by_x) // 2]
+    if who.isdigit() and 1 <= int(who) <= len(by_x):
+        return by_x[int(who) - 1]
+    return found[0]
+
+
+@app.post("/api/tool")
+async def tool_run(image: UploadFile = File(...), name: str = Form(...), args: str = Form(""),
+                   who: str = Form("")) -> dict[str, Any]:
+    """A saved tool run on `image`, on this computer's processor (no model)."""
+    tool = drawops.find(env_file(), name)
+    if tool is None:
+        raise HTTPException(404, f"{name!r} adında kayıtlı bir araç yok")
+    try:
+        values = json.loads(args) if args.strip() else {}
+    except ValueError:
+        raise HTTPException(422, "args must be a JSON object") from None
+    if not isinstance(values, dict):
+        raise HTTPException(422, "args must be a JSON object")
+    _, _, img = await read_png(image, "image")
+    img = img.convert("RGB")
+
+    def made() -> Image.Image:
+        face = None
+        if drawops.uses_face(tool) and faces.available():
+            face = pick_face(faces.find(img), who.strip().lower())
+        return drawops.run(img, tool, values, face)
+
+    try:
+        out = await run_in_threadpool(made)
+    except drawops.ToolError as e:
+        raise HTTPException(422, str(e)) from e
     buf = io.BytesIO()
     out.save(buf, "PNG")
     return {"image": base64.b64encode(buf.getvalue()).decode("ascii")}

@@ -12,8 +12,8 @@ import brain
 KEY = "AIzaSyTESTtestTESTtestTESTtestTESTtes12"
 
 
-def call(name, **args):
-    return {"functionCall": {"name": name, "args": args}}
+def call(_name, **args):
+    return {"functionCall": {"name": _name, "args": args}}
 
 
 def turn(*parts, finish="STOP"):
@@ -244,3 +244,63 @@ def test_an_unexpected_failure_says_its_words_to_the_page_without_the_key(env, s
     r = own.post("/api/brain/settings", data={"key": "AIzaSyOTHERotherOTHERotherOTHERothe99"})
     assert r.status_code == 500 and "RuntimeError: something broke" in r.json()["detail"]
     assert KEY not in r.text
+
+
+def grounded(text, *sources):
+    chunks = [{"web": {"uri": uri, "title": title}} for title, uri in sources]
+    return 200, {"candidates": [{"content": {"role": "model", "parts": [{"text": text}]}, "finishReason": "STOP",
+                                 "groundingMetadata": {"groundingChunks": chunks}}]}
+
+
+def test_a_web_search_asks_google_search_and_its_findings_go_back_to_the_model_and_the_user(env):
+    gemini = Gemini(turn(call("web_search", query="bu hafta trend meme")),
+                    grounded("Bu hafta 'mutlu kedi' memesi çok paylaşılıyor.", ("example.com", "https://example.com/kedi")),
+                    turn(call("web_search", query="a"), call("web_search", query="b"), call("caption", top="MUTLU KEDİ BEN")),
+                    grounded("b", ("x", "https://x.example")), turn({"text": "Trend memeye göre yazdım."}))
+    out = plan(env, gemini, "bu haftanın trend memesine göre yaz", photos=1)
+    assert out["steps"] == [{"tool": "caption", "top": "MUTLU KEDİ BEN"}]
+    assert out["searches"][0] == {"query": "bu hafta trend meme", "sources": [{"title": "example.com", "uri": "https://example.com/kedi"}]}
+    # The search is its own request: Google Search on, no app tools, the query as text only.
+    url, headers, body = gemini.sent[1]
+    assert body["tools"] == [{"google_search": {}}] and "systemInstruction" not in body and headers["x-goog-api-key"] == KEY
+    found = gemini.sent[2][2]["contents"][-1]["parts"][0]["functionResponse"]["response"]
+    assert "mutlu kedi" in found["summary"]
+    # Past the limit a search is refused, and the plan goes on.
+    answers = [p["functionResponse"]["response"] for p in gemini.sent[4][2]["contents"][-1]["parts"]]
+    assert "summary" in answers[0] and "error" in answers[1] and answers[2]["ok"]
+    assert len(out["searches"]) == brain.MAX_SEARCHES
+
+
+def test_a_failed_search_is_told_to_the_model_not_the_end_of_the_plan(env):
+    gemini = Gemini(turn(call("web_search", query="x")), brain.BrainError("offline", "yok"), turn(call("caption", top="YİNE DE")))
+    out = plan(env, gemini, "ara ve yaz", photos=1)
+    assert out["steps"] == [{"tool": "caption", "top": "YİNE DE"}] and out["searches"] == []
+    assert "error" in gemini.sent[2][2]["contents"][-1]["parts"][0]["functionResponse"]["response"]
+
+
+BALLOON = json.dumps([{"op": "shape", "kind": "ellipse", "anchor": "face", "box": [1.1, -0.9, 2.6, 0.1], "fill": "white", "outline": "black"},
+                      {"op": "text", "anchor": "face", "box": [1.2, -0.8, 2.5, 0], "text": "{text}", "colour": "black"}])
+
+
+def test_the_brain_makes_a_tool_fixes_its_mistake_and_uses_it_as_a_step(env):
+    wrong = json.dumps([{"op": "python", "code": "import os"}])
+    gemini = Gemini(turn(call("make_tool", name="Konuşma balonu", ops=wrong, params=["text=Selam"])),
+                    turn(call("make_tool", name="Konuşma balonu", description="Yüzün yanında balon", ops=BALLOON, params=["text=Selam"])),
+                    turn(call("use_tool", name="konuşma balonu", args='{"text": "Naber"}', who="left")),
+                    turn({"text": "Balonu ekliyorum."}))
+    out = plan(env, gemini, "ağzından naber diye balon çıksın", photos=1)
+    refused = gemini.sent[1][2]["contents"][-1]["parts"][0]["functionResponse"]["response"]
+    assert "op must be one of" in refused["error"]
+    assert out["steps"] == [{"tool": "use_tool", "name": "Konuşma balonu", "args": {"text": "Naber"}, "who": "left"}]
+    assert out["made"] == [{"id": "konusma-balonu", "name": "Konuşma balonu"}]
+    # Next time the brain is told the tool is there.
+    again = Gemini(turn({"text": "Tamam."}))
+    plan(env, again, "yine balon", photos=1)
+    assert "Konuşma balonu (text)" in again.sent[0][2]["contents"][-1]["parts"][0]["text"]
+
+
+def test_a_tool_that_is_not_saved_cannot_be_used(env):
+    gemini = Gemini(turn(call("use_tool", name="hayalet")), turn({"text": "Tamam."}))
+    out = plan(env, gemini, "hayalet aracı", photos=1)
+    assert out["steps"] == []
+    assert "make_tool" in gemini.sent[1][2]["contents"][-1]["parts"][0]["functionResponse"]["response"]["error"]
