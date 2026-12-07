@@ -6,6 +6,7 @@
  *   background  'arka planı uzay yap'      everything but the person is repainted
  *   clothes     'takım elbise giydir'      the body below the face is repainted, strongly
  *   hair        'sarı saç yap'             the hair above the face
+ *   expression  'uykulu yap', 'şaşkın yap'  the face's expression (the person kept; see EXPRESSIONS)
  *   face        'güneş gözlüğü tak'        the face, a little (identity kept)
  *   body        'kaslı yap'                bare skin and outline below the face; clothes keep their print
  *   swap        'yüzümü koy', 'face swap'  another photo's face put on the person (asks for that photo)
@@ -31,7 +32,25 @@ const BACKGROUND = has(['arka ?plan', 'arkada', 'arkasi', 'arkasina', 'arkaya', 
 const CLOTHES = has(['tisort', 't-shirt', 'tshirt', 'gomlek', 'ceket', 'kazak', 'elbise', 'takim', 'kiyafet', 'giydir', 'giysi', 'hoodie', 'forma', 'mont', 'palto', 'kostum', 'shirt', 'suit', 'jacket', 'dress', 'outfit', 'wearing']);
 const HAIR = has(['sac', 'kel\\b', 'percem', 'hair', 'bald', 'kafasina sapka', 'sapka']);
 const FACE_THING = has(['gozlu', 'sakal', 'biyi', 'makyaj', 'kupe', 'glasses', 'sunglasses', 'beard', 'mustache', 'makeup']);
-const FACE_LOOK = has(['yakisikli', 'guzel', 'cekici', 'genc', 'yasli', 'gulumse', 'gulen', 'handsome', 'beautiful', 'younger', 'older', 'smile', 'jawline', 'cene']);
+const FACE_LOOK = has(['yakisikli', 'guzel', 'cekici', 'genc', 'yasli', 'handsome', 'beautiful', 'younger', 'older', 'jawline', 'cene']);
+// A new expression of the same face (backend local_ai.EXPRESSIONS), the first match wins:
+// "kahkaha" before "gülen", "şok" before "şaşkın", "ağlayan" before "üzgün".
+export const EXPRESSIONS = [
+	['laughing', 'kahkaha atan', has(['kahkaha', 'gulmekten', 'katila katila', 'laugh'])],
+	['happy', 'gülen', has(['gulen', 'gulumse', 'guldur', 'gulsun', 'mutlu', 'sevincli', 'smil', 'happy'])],
+	['shocked', 'şok olmuş', has(['sok ol', 'soke', 'dumur', 'agzi acik', 'shock'])],
+	['surprised', 'şaşkın', has(['saskin', 'sasir', 'hayret', 'surpris'])],
+	['crying', 'ağlayan', has(['aglayan', 'aglat', 'agliyor', 'aglasin', 'gozyas', 'cry'])],
+	['sad', 'üzgün', has(['uzgun', 'mutsuz', 'huzunlu', 'surat as', 'sad\\b'])],
+	['sleepy', 'uykulu', has(['uykulu', 'uykusu', 'uyukl', 'esni', 'mahmur', 'yorgun', 'sleepy', 'tired'])],
+	['angry', 'sinirli', has(['sinirli', 'sinirlen', 'kizgin', 'kizmis', 'ofkeli', 'hirsli', 'angry', 'mad\\b'])],
+	['scared', 'korkmuş', has(['korkmus', 'korkan', 'korkut', 'korkak', 'dehset', 'scared', 'afraid', 'terrified'])],
+	['disgusted', 'iğrenmiş', has(['igren', 'tiksin', 'disgust'])],
+	['bored', 'sıkılmış', has(['sikilmis', 'sikkin', 'bikkin', 'bored'])],
+	['winking', 'göz kırpan', has(['goz kirp', 'wink'])],
+	['smug', 'kendini beğenmiş', has(['kendini begenmis', 'sirit', 'smug', 'smirk'])],
+	['confused', 'kafası karışmış', has(['kafasi karis', 'anlamamis', 'anlamaz', 'confused', 'puzzled'])],
+];
 const BODY = has(['gogus', 'chest', 'kasl', 'kas\\b', 'fit\\b', 'zayif', 'sisman', 'gobek', 'karin', 'omuz', 'pazu', 'dovme', 'muscular', 'muscle', 'abs\\b', 'biceps', 'shoulder', 'tattoo', 'slim', 'fat\\b']);
 // A muscles change: the chest gets its own step after the arms (see meme.js chestRequest).
 const MUSCLES = has(['gogus', 'chest', 'pec', 'kasl', 'kas\\b', 'fit\\b', 'pazu', 'muscular', 'muscle', 'abs\\b', 'biceps']);
@@ -177,6 +196,11 @@ export function route(text) {
 		return { tool: 'hair', area: 'hair', who: people(text).who, strength: strengthFor(t, 0.85), prompt: text + PHOTO, label: 'Saç değişiyor, yüz aynı kalır' };
 	}
 	const who = people(text).who;
+	const feeling = EXPRESSIONS.find(([, , words]) => words.test(t));
+	if (feeling) {
+		const level = LESS.test(t) && !MORE.test(t) ? 'less' : MORE.test(t) && !LESS.test(t) ? 'more' : '';
+		return { tool: 'expression', expression: feeling[0], who, level, label: 'İfade değişiyor: ' + feeling[1] + ', kişi aynı kalır' };
+	}
 	if (FACE_THING.test(t)) {
 		return { tool: 'face', area: 'face', who, strength: strengthFor(t, 0.75), prompt: text + PHOTO, label: 'Yüze ekleniyor' };
 	}

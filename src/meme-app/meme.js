@@ -311,6 +311,18 @@ async function callBackend(path, options) {
 	return toCanvas(img, img.width, img.height);
 }
 
+/** The face (the biggest, or the one at tool.who) with another expression (tool.expression,
+ * router EXPRESSIONS), the person kept; tool.level 'less' or 'more'. */
+async function expressionRequest(tool) {
+	if (!current) throw new Error('Önce + ile bir fotoğraf ekle.');
+	const body = new FormData();
+	body.append('image', await new Promise((res) => current.toBlob(res, 'image/png')), 'image.png');
+	body.append('expression', tool.expression);
+	if (tool.who) body.append('person', tool.who);
+	if (tool.level) body.append('level', tool.level);
+	return callBackend('/api/expression', { method: 'POST', body });
+}
+
 /** text goes to the model; with a photo, mask (painted pixels = change) and strength may be given. */
 /** The photo redrawn sharper (and twice as big when small) by the super-resolution network. */
 async function sharpenRequest() {
@@ -1039,6 +1051,11 @@ const LOOKS = [
 	{ name: 'Yüzü olduğu gibi koy', area: 'swap', mode: 'paste', prompt: '' },
 	{ name: 'Kafayı değiştir', area: 'swap', mode: 'head', prompt: '' },
 	{ name: 'Yakışıklı', area: 'face', strength: 0.3, prompt: 'handsome face, sharp jawline, clear skin, photorealistic, natural lighting' },
+	// A new expression, the person kept (backend /api/expression; more by typing: "korkmuş yap").
+	{ name: 'Uykulu', area: 'expression', expression: 'sleepy', prompt: '' },
+	{ name: 'Şaşkın', area: 'expression', expression: 'surprised', prompt: '' },
+	{ name: 'Sinirli', area: 'expression', expression: 'angry', prompt: '' },
+	{ name: 'Gülen', area: 'expression', expression: 'happy', prompt: '' },
 ];
 
 /** The body: the person (from the backend's mask) below the chin, never the face. */
@@ -1115,6 +1132,7 @@ export function backgroundArea(person) {
 async function toolRequest(tool) {
 	const noFace = 'Fotoğrafta yüz bulamadım. “Değişecek yeri boya” ile değişecek yeri boyayıp aynı isteği yeniden yaz.';
 	if (tool.tool === 'sharpen') return sharpenRequest();
+	if (tool.tool === 'expression') return expressionRequest(tool);
 	let area;
 	if (tool.area === 'background') {
 		// The person with a margin around them: the person finder's outline is rough, and a
@@ -1476,6 +1494,7 @@ async function lookRequest(look, text) {
 	const described = more ? look.prompt + ', ' + more : look.prompt;
 	if (!current) throw new Error('Önce + ile bir fotoğraf ekle.');
 	if (look.area === 'sharpen') return sharpenRequest();
+	if (look.area === 'expression') return expressionRequest({ expression: look.expression, who: null, level: '' });
 	if (look.area === 'swap') return swapRequest(look.face, look.everyone, look.mode, look);
 	if (paintMask) return aiRequest(described, paintMask, look.strength);
 	if (look.area === 'body' || look.area === 'muscles') {

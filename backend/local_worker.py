@@ -8,6 +8,7 @@ per line on stdout, both JSON:
     {"op": "edit", "prompt": "...", "image": "<base64 PNG>", "mask": "<base64 PNG>" | null,
      "strength": 0.8 | null, "lines": "person" | "photo" | false, "keep_print": bool}
     {"op": "sharpen", "image": "<base64 PNG>"}
+    {"op": "expression", "image": "<base64 PNG>", "expression": local_ai.EXPRESSIONS key, "person", "level"}
     {"op": "swap", "image": "<base64 PNG>", "face": "<base64 PNG>", "everyone": bool,
      "mode": "swap" | "paste" | "head", "person", "source_person": faceswap.PLACES, "both": bool,
      "adjust": {"x", "y", "scale", "angle"} (head), "preview": bool}
@@ -66,6 +67,9 @@ def main() -> int:
                                      req.get("source_person") or None, bool(req.get("both")),
                                      req.get("adjust") or None, bool(req.get("preview")),
                                      [picture(m) for m in req.get("more") or []], req.get("hair") or "")
+            elif req.get("op") == "expression":
+                png = local_ai.express(picture(req["image"]), str(req.get("expression") or ""), req.get("person") or None,
+                                       str(req.get("level") or ""))
             elif req.get("op") == "sharpen":
                 png = local_ai.sharpen(picture(req["image"]))
             elif req.get("op") == "edit":

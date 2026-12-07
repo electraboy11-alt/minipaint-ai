@@ -639,6 +639,30 @@ def heads(target: Image.Image, source: Image.Image, everyone: bool = False, pers
     return out
 
 
+def face_only(head: Head) -> Head:
+    """`head` drawn again only in the face (brows, eyes, nose, mouth, chin, cheeks, a little
+    wider), not the hair: for a new expression of the same person. Without the face's points
+    the whole head."""
+    import cv2
+    import numpy as np
+
+    if head.points is None:
+        return head
+    points = np.asarray(head.points, dtype=np.float32)
+    span = float(np.ptp(points[:17, 0])) or 1.0  # the jaw from ear to ear
+    mask = np.zeros((head.area.height, head.area.width), dtype=np.uint8)
+    cv2.fillConvexPoly(mask, cv2.convexHull(np.round(points).astype(np.int32)), 255)
+    grow = 2 * max(1, round(span * 0.12)) + 1
+    mask = cv2.dilate(mask, cv2.getStructuringElement(cv2.MORPH_ELLIPSE, (grow, grow)))
+    mask = np.minimum(mask, np.asarray(head.area.convert("L")))
+    return head._replace(area=Image.fromarray(mask))
+
+
+# The face's outline and nose (jaw 0-16, nose 27-35) of its 68 points: they hold the head's
+# pose and shape while the brows, eyes and mouth (the expression) are drawn anew.
+OUTLINE = list(range(17)) + list(range(27, 36))
+
+
 def likeness(picture: Image.Image, who: Any, area: Image.Image) -> float:
     """How alike (ArcFace, -1..1) to `who` the face in `picture` whose middle is inside `area`
     is; -1 when there is none."""

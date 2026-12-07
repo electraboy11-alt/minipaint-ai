@@ -726,3 +726,71 @@ def test_the_fast_speed_draws_in_fewer_steps_smaller_and_once(card, monkeypatch)
     with pytest.raises(ValueError):
         local_ai.set_speed("turbo")
     assert local_ai.speed() == "quality"  # the choice is kept
+
+
+def test_a_new_expression_is_drawn_in_the_face_only_with_its_own_identity_and_its_outline(card, monkeypatch):
+    pytest.importorskip("cv2")
+    np = pytest.importorskip("numpy")
+    import faces
+    import faceswap
+
+    card("NVIDIA GeForce GTX 1650", 4.0)
+    photo = Image.new("RGB", (800, 600), (10, 120, 40))
+    photo.paste((60, 40, 20), (320, 100, 480, 190))  # the hair, above the face
+    photo.paste((200, 150, 120), (330, 190, 470, 340))  # the face
+    head = Image.new("L", photo.size, 0)
+    head.paste(255, (310, 90, 490, 350))  # the head: hair and face
+    who = np.linspace(-1, 1, 512).astype(np.float32)
+    # 68 points round the face: the jaw along its sides and chin, the rest inside it.
+    points = [(335 + i * 8, 200 + min(i, 16 - i) * 15) for i in range(17)] + [(360 + (i % 10) * 9, 210 + (i // 10) * 25) for i in range(51)]
+    swaps, drawn_with = [], []
+
+    def swap(picture, face, enlarge, everyone, to, take, **k):
+        swaps.append((face.size, to, take, k.get("passes")))
+        return picture.copy(), Image.new("L", picture.size, 0)
+
+    monkeypatch.setattr(faceswap, "available", lambda: True)
+    monkeypatch.setattr(faceswap, "missing", lambda: [])
+    monkeypatch.setattr(faceswap, "swap", swap)
+    monkeypatch.setattr(faceswap, "heads", lambda *a: [faceswap.Head(who, head.copy(), head.copy(), points)])
+    monkeypatch.setattr(faceswap, "occluders", lambda *a: None)
+    monkeypatch.setattr(faceswap, "pose_image", lambda pts, box, size: drawn_with.append(len(pts)) or Image.new("RGB", size, (255, 255, 255)))
+    monkeypatch.setattr(faces, "person_mask", lambda img, grow=0: Image.new("L", img.size, 255))
+    monkeypatch.setattr(local_ai, "_with_lines", lambda pipe: None)
+    monkeypatch.setattr(local_ai, "_with_pose", lambda pipe: pipe)
+    monkeypatch.setattr(local_ai, "_face_id_missing", False)
+    alike = [0.3]
+    monkeypatch.setattr(faceswap, "likeness", lambda img, w, a: alike[0])
+    pipe = FaceIdPipe()
+    monkeypatch.setattr(local_ai, "_inpaint", lambda: (pipe, True))
+    out = Image.open(io.BytesIO(local_ai.express(photo, "surprised", "right")))
+    # Drawn with the face's own identity, the expression in words, held by its outline only
+    # (not its eyes and mouth, which make the old expression).
+    assert local_ai.EXPRESSIONS["surprised"] in pipe.prompts[0]
+    assert np.allclose(pipe.identities[0][1].ravel(), who)
+    assert drawn_with and drawn_with[0] == len(faceswap.OUTLINE) < len(points)
+    # Not alike enough: swapped once with the person's own photo, the same face taken and changed.
+    assert swaps == [(photo.size, "right", "right", 1)]
+    assert out.getpixel((400, 260)) != photo.getpixel((400, 260))  # the face is new
+    assert out.getpixel((400, 110)) == photo.getpixel((400, 110))  # the hair is not drawn again
+    assert out.getpixel((10, 10)) == photo.getpixel((10, 10))
+    # Alike as drawn: kept, not swapped (the swap flattens the new expression).
+    alike[0], swaps[:] = 0.7, []
+    local_ai.express(photo, "surprised", "right")
+    assert swaps == []
+    with pytest.raises(local_ai.Blocked):
+        local_ai.express(photo, "evil")
+
+
+def test_a_feathered_area_stays_inside_and_fades_out_gradually():
+    import numpy as np
+    from PIL import ImageDraw
+
+    area = Image.new("L", (200, 200), 0)
+    ImageDraw.Draw(area).ellipse((40, 40, 160, 160), fill=255)
+    soft = np.asarray(local_ai.feathered(area, 0.06))
+    hard = np.asarray(area)
+    assert (soft[hard == 0] < 8).all()  # nothing outside the area
+    assert soft[100, 100] == 255  # the middle kept
+    across = soft[100, 40:100]
+    assert ((across > 20) & (across < 235)).sum() >= 4  # a fade, not a step

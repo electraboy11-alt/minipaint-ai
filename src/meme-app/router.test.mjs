@@ -45,3 +45,14 @@ test('other requests keep their tools', () => {
 function pick(r) {
 	return { tool: r.tool, from: r.from, to: r.to, both: r.both };
 }
+
+test('a feeling asked for changes the expression of the face named, more or less as asked', () => {
+	const sleepy = route('sağdakini biraz uykulu yap');
+	assert.deepEqual([sleepy.tool, sleepy.expression, sleepy.who, sleepy.level], ['expression', 'sleepy', 'right', 'less']);
+	assert.equal(route('şaşkın yap').expression, 'surprised');
+	assert.equal(route('kahkaha atsın').expression, 'laughing');  // not just a smile
+	assert.equal(route('ağlayan yap').expression, 'crying');  // not just sad
+	assert.equal(route('çok sinirli olsun').level, 'more');
+	assert.equal(route('sadece arka planı mavi yap').tool, 'background');  // "sad" inside a word
+	assert.equal(route('yakışıklı yap').tool, 'face');
+});

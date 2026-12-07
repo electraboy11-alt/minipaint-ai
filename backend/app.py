@@ -11,8 +11,10 @@ Endpoints
 - POST /api/edit      form: image (PNG), mask (PNG)?, prompt, size?, strength?, lines? person|photo, keep_print? (local)
                       -> {"image": base64 PNG}
 - POST /api/sharpen   form: image (PNG) -> {"image": base64 PNG}, sharper (local only)
-- POST /api/swap      form: image (PNG), face (PNG), everyone?, mode? swap|paste|head -> {"image": base64 PNG},
-                      the face put on (local only)
+- POST /api/swap      form: image (PNG), face (PNG), everyone?, mode? swap|paste|head, more_faces?, hair?
+                      -> {"image": base64 PNG, "advice"?: [...]}, the face put on (local only)
+- POST /api/expression  form: image (PNG), expression (sleepy, surprised, ...), person?, level? less|more
+                      -> {"image": base64 PNG}, the face with another expression (local only)
 - GET  /api/update    installed and newest version; POST /api/update installs it and restarts;
                       POST /api/update/token saves the GitHub token for that (backend/.env)
 - POST /api/local-setup  start setup_local_ai.py (in its own window on Windows)
@@ -263,6 +265,25 @@ async def sharpen(image: UploadFile = File(...)) -> dict[str, str]:
         raise HTTPException(400, "netleştirme sadece bilgisayarındaki yapay zekâyla çalışır (sharpening needs AI_PROVIDER=local)")
     engine = local_engine()
     return await run_in_threadpool(local_call, lambda: engine.sharpen(img))
+
+
+@app.post("/api/expression")
+async def expression(image: UploadFile = File(...), expression: str = Form(...), person: str = Form(""),
+                     level: str = Form("")) -> dict[str, Any]:
+    """image with a face (the biggest, or the one at `person`) given another expression
+    (local_ai.EXPRESSIONS: sleepy, surprised, angry, ...), the person kept; level "less" or
+    "more". Local mode only."""
+    if expression not in local_ai.EXPRESSIONS:
+        raise HTTPException(422, "expression must be one of " + ", ".join(local_ai.EXPRESSIONS))
+    if person not in faceswap.PLACES:
+        raise HTTPException(422, "person must be left, middle, right or 1..10")
+    if level not in local_ai.EXPRESSION_STRENGTH:
+        raise HTTPException(422, "level must be less, more or empty")
+    _, _, img = await read_png(image, "image")
+    if provider() != "local":
+        raise HTTPException(400, "ifade değiştirme sadece bilgisayarındaki yapay zekâyla çalışır (needs AI_PROVIDER=local)")
+    engine = local_engine()
+    return await run_in_threadpool(local_call, lambda: engine.express(img, expression, person or None, level))
 
 
 @app.post("/api/swap")

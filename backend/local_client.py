@@ -191,6 +191,11 @@ def sharpen(image: Image.Image) -> tuple[bytes, str]:
     return _ask({"op": "sharpen", "image": _b64png(image)})
 
 
+def express(image: Image.Image, expression: str, person: str | None = None, level: str = "") -> tuple[bytes, str]:
+    """image with a face given another expression (see local_ai.express)."""
+    return _ask({"op": "expression", "image": _b64png(image), "expression": expression, "person": person, "level": level})
+
+
 def swap(image: Image.Image, face: Image.Image | None, everyone: bool = False, mode: str = "swap",
          person: str | None = None, source_person: str | None = None, both: bool = False,
          adjust: dict[str, float] | None = None, preview: bool = False,

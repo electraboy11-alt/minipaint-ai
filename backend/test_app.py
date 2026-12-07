@@ -136,6 +136,10 @@ class FakeLocal:
             return png(*image.size), "", ["Yüz fotoğrafı karanlık."]
         return png(*image.size)
 
+    def express(self, image, expression, person=None, level=""):
+        self.calls.append(("expression", image.size, expression, person, level))
+        return png(*image.size)
+
     def sharpen(self, image):
         self.calls.append(("sharpen", image.size))
         return png(image.width * 2, image.height * 2)
@@ -356,6 +360,16 @@ def test_a_face_swap_runs_on_this_computer_and_says_plainly_when_there_is_no_fac
     assert r.status_code == 422 and r.json()["detail"] == "yüz fotoğrafında yüz bulamadım"
     monkeypatch.setenv("AI_PROVIDER", "openai")
     assert client.post("/api/swap", files=files).status_code == 400 and not fake.calls
+
+
+def test_an_expression_is_changed_on_this_computer_and_only_one_it_knows(local, fake, monkeypatch):
+    files = {"image": ("i.png", png(8, 6), "image/png")}
+    r = client.post("/api/expression", files=files, data={"expression": "sleepy", "person": "right", "level": "less"})
+    assert r.status_code == 200 and local.calls[-1] == ("expression", (8, 6), "sleepy", "right", "less")
+    for bad in ({"expression": "evil"}, {"expression": "sleepy", "level": "max"}, {"expression": "sleepy", "person": "behind"}):
+        assert client.post("/api/expression", files=files, data=bad).status_code == 422
+    monkeypatch.setenv("AI_PROVIDER", "openai")
+    assert client.post("/api/expression", files=files, data={"expression": "sleepy"}).status_code == 400 and not fake.calls
 
 
 def test_more_photos_of_the_person_and_their_hair_reach_the_swap_and_advice_comes_back(local, fake):

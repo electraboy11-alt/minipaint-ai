@@ -746,7 +746,8 @@ def crop_box(area: Image.Image, side: int = 512) -> tuple[int, int, int, int] | 
 
 def _fill(prompt: str, rgb: Image.Image, mask: Image.Image, strength: float | None = None,
           lines: str = "", keep_print: bool = False, side: int = 512,
-          identity: Any = None, points: Any = None, refine: bool = True, avoid: str = "") -> tuple[Image.Image, Image.Image]:
+          identity: Any = None, points: Any = None, refine: bool = True, avoid: str = "",
+          pose_scale: float | None = None) -> tuple[Image.Image, Image.Image]:
     """Fills the painted area. Returns the whole picture (unchanged outside the area) and
     what the model drew. identity: a face's identity (faceswap.face_id) the drawn face takes,
     when the face-identity adapter is loaded (see _face_id_on). points: a face's 68 points
@@ -785,7 +786,8 @@ def _fill(prompt: str, rgb: Image.Image, mask: Image.Image, strength: float | No
 
         with_pose = _with_pose(pipe)
         if with_pose is not None:
-            pipe, control, scale, end = with_pose, faceswap.pose_image(points, box, (w, h)), POSE_SCALE, 1.0
+            pipe, control, scale, end = (with_pose, faceswap.pose_image(points, box, (w, h)),
+                                         POSE_SCALE if pose_scale is None else pose_scale, 1.0)
     _note(f"filling {box} at {w}x{h} with {'the inpainting model' if dedicated else gen_model()}"
           f"{', keeping the lines' if control is not None else ''}")
     # The safety checker often mistakes bare arms and big muscles for nudity. A flagged result
@@ -1162,6 +1164,120 @@ def swap(image: Image.Image, face: Image.Image | None, everyone: bool = False, m
     if front is not None:
         out = Image.composite(rgb, out, front)
     return _png(out)
+
+
+# A new expression of the same face ("uykulu yap", "şaşkın yap"): the face drawn again with
+# its own identity (FaceID) and the expression in words, its outline and nose held by the
+# pose ControlNet (not its brows, eyes and mouth: those make the old expression); when the
+# drawing is not alike enough (a small or blurry face), the identity swapped once more and
+# settled like a swap (the swapper keeps some of the new expression, not all).
+EXPRESSIONS = {
+    "sleepy": "sleepy face, heavy half closed eyelids, tired drowsy eyes, relaxed mouth",
+    "surprised": "surprised face, eyes wide open, raised eyebrows, mouth open in surprise",
+    "angry": "angry face, furrowed lowered eyebrows, frowning, glaring eyes, tense mouth",
+    "happy": "happy face, big genuine smile showing teeth, smiling eyes",
+    "laughing": "laughing out loud, mouth wide open, squinting eyes, joyful",
+    "sad": "sad face, downturned mouth, raised inner eyebrows, glossy eyes",
+    "crying": "crying face, tears running down the cheeks, sad wet eyes, trembling mouth",
+    "scared": "scared face, eyes wide with fear, raised eyebrows, mouth slightly open",
+    "disgusted": "disgusted face, wrinkled nose, raised upper lip, squinting",
+    "bored": "bored unimpressed face, half lidded eyes, flat mouth",
+    "winking": "winking one eye, playful smirk",
+    "smug": "smug face, one sided smirk, raised eyebrow, confident",
+    "confused": "confused face, one eyebrow raised, puzzled look, mouth twisted",
+    "shocked": "shocked face, jaw dropped, eyes wide open, eyebrows raised high",
+}
+EXPRESSION_PROMPT = "photo of a person, "
+EXPRESSION_STRENGTH = {"less": 0.7, "": 0.85, "more": 0.95}
+EXPRESSION_ALIKE = 0.5  # a drawn face this alike (ArcFace) is kept; less, the identity swapped back
+EXPRESSION_FADE = 0.06  # of the face's size: how far its edge fades into the photo
+EXPRESSION_POSE_SCALE = 0.8  # the outline held gently: an open mouth drops the chin a little
+
+
+def express(image: Image.Image, expression: str, person: str | None = None, level: str = "") -> bytes:
+    """`image` with the face of `person` (the biggest without it, see faceswap.PLACES) given
+    another expression (EXPRESSIONS), the person still themselves; level "less" or "more"
+    changes it less or more. Raises Blocked when it can't be done here."""
+    import faceswap
+    import upscale
+
+    if expression not in EXPRESSIONS:
+        raise Blocked("bu ifadeyi tanımıyorum")
+    if not faceswap.available():
+        raise RuntimeError("yüz değiştirme paketleri kurulu değil: uygulamayı kapatıp yeniden aç, eksik paket açılışta kurulur "
+                           "(onnxruntime missing)")
+    rgb = image.convert("RGB")
+    with _lock:
+        if faceswap.missing():
+            faceswap.download(lambda what: on_stage("load", what) if on_stage is not None else None)
+        _note(f"a new expression ({expression}) on {person or 'the biggest face'} in {rgb.size}")
+        try:
+            heads = [faceswap.face_only(h) for h in faceswap.heads(rgb, rgb, False, person, person, rgb)]
+        except faceswap.SwapError as e:
+            raise Blocked(str(e)) from e
+        if not heads:
+            raise Blocked("fotoğrafta yüz bulamadım")
+        head = heads[0]
+        if not _inpaint()[1] or not _face_id_on(_inpaint()[0]):
+            raise Blocked("ifade değiştirmek için yüz modeli gerekiyor; internete bağlıyken bir kez dene, kendiliğinden iner")
+        _face_id_off(_inpaint()[0])
+        mask = Image.new("RGBA", rgb.size, (0, 0, 0, 255))
+        mask.putalpha(head.area.convert("L").point(lambda v: 0 if v > 127 else 255))  # transparent = drawn
+        outline = None if head.points is None else [head.points[i] for i in faceswap.OUTLINE]
+        strength = EXPRESSION_STRENGTH.get(level, EXPRESSION_STRENGTH[""])
+
+        def draw() -> tuple[Image.Image, Image.Image]:
+            pipe = _inpaint()[0]
+            if not _face_id_on(pipe):
+                raise RuntimeError("yüz modeli yüklenemedi (the face identity adapter could not be loaded)")
+            try:
+                return _fill(EXPRESSION_PROMPT + EXPRESSIONS[expression], rgb, mask, strength, side=256,
+                             identity=head.who, points=outline, refine=False, pose_scale=EXPRESSION_POSE_SCALE)
+            finally:
+                _face_id_off(pipe)
+
+        # Like a head drawn again: each drawing another throw of the dice, the most alike kept.
+        tries = SPEEDS[speed()]["tries"]
+        best, alike = None, -2.0
+        for n in range(tries):
+            drawn, _ = _checked(draw, drawn=lambda r: r[1])
+            score = faceswap.likeness(drawn, head.who, head.area)
+            _note(f"expression drawn, try {n + 1}: alike {score:.2f}")
+            if best is None or score > alike:
+                best, alike = drawn, score
+        out = best
+        if alike < EXPRESSION_ALIKE:  # swapped again only when unlike: the swap flattens the expression
+            enlarge = (lambda im: upscale.enlarge4(im, device())) if upscale.available() else None
+            try:
+                final, last = faceswap.swap(best, rgb, enlarge, False, person, person, passes=1)
+                out = faceswap.settle_heads(best, final, last, rgb, [head])
+            except faceswap.SwapError:  # the drawn face not found again: kept as drawn
+                pass
+        faceswap.unload()
+        # Faded far into the photo: the edge runs across skin, not round a head (as in a
+        # swap), so a short fade (or the seam drawn over) shows as a line round the face.
+        area = feathered(head.area.convert("L"), EXPRESSION_FADE)
+        out = Image.composite(out, rgb, area)
+        front = faceswap.occluders(rgb, area)
+    out = match_grain(out, rgb, area.point(lambda v: 255 if v > 127 else 0))
+    out = match_jpeg(out, rgb, area)
+    if front is not None:
+        out = Image.composite(rgb, out, front)
+    return _png(out)
+
+
+def feathered(area: Image.Image, fade: float) -> Image.Image:
+    """`area` (white) shrunk and faded out over `fade` of its size, so what is put in it
+    meets the photo gradually and stays inside it."""
+    import cv2
+    import numpy as np
+
+    box = area.point(lambda v: 255 if v > 127 else 0).getbbox()
+    if box is None:
+        return area
+    r = max(3, round(max(box[2] - box[0], box[3] - box[1]) * fade))
+    inner = cv2.erode(np.asarray(area.convert("L")), _disc(r))
+    return Image.fromarray(cv2.GaussianBlur(inner, (0, 0), r / 3))
 
 
 def _clear_head(image: Any, mask: Any) -> Any:
