@@ -137,8 +137,14 @@ SPEEDS: dict[str, dict[str, Any]] = {
 }
 
 
+# Set by training (tuning.applied) to try at the fast speed whatever the app's choice.
+speed_override: str | None = None
+
+
 def speed() -> str:
     """The speed chosen in the app: "fast", "balanced" (the default) or "quality"."""
+    if speed_override in SPEEDS:
+        return speed_override
     name = _state().get("speed")
     return name if name in SPEEDS else "balanced"
 
@@ -1330,7 +1336,7 @@ def _clear_head(image: Any, mask: Any) -> Any:
     return np.asarray(_blend_face(Image.fromarray(image), Image.fromarray(mask), CLEAR_PROMPT, 1.0, ""))
 
 
-def _blend_face(picture: Image.Image, area: Image.Image, prompt: str = SWAP_PROMPT, strength: float = SWAP_BLEND,
+def _blend_face(picture: Image.Image, area: Image.Image, prompt: str = SWAP_PROMPT, strength: float | None = None,
                 lines: str = "person", seam: bool = False, extra: Image.Image | None = None) -> Image.Image:
     """The last touch over the new face(s) (see SWAP_BLEND); a little wider than the face, so
     the seam is drawn over too. Each face is worked on close up, so it gets the detail of the
@@ -1339,6 +1345,7 @@ def _blend_face(picture: Image.Image, area: Image.Image, prompt: str = SWAP_PROM
     extra: also drawn over (a side of the face filled from its other side, to join it in)."""
     from PIL import ImageChops, ImageFilter
 
+    strength = SWAP_BLEND if strength is None else strength  # read now: training changes it
     box = area.point(lambda v: 255 if v > 30 else 0).getbbox()
     if box is None:
         return picture

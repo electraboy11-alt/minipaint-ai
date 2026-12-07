@@ -38,3 +38,4 @@ backend/brain-usage.json
 backend/recipes.json
 backend/tools.json
 backend/models/pyodide/
+backend/tuned.json

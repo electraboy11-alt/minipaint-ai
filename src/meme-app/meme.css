@@ -276,3 +276,10 @@ textarea:focus { outline: none; }
 }
 .plus-menu[hidden] { display: none; }
 .plus-menu .add-photo { align-self: flex-start; }
+
+#tune-dialog select { font: inherit; padding: 6px; border-radius: 8px; }
+.tune-card { border: 1px solid var(--muted); border-radius: 10px; padding: 8px; margin: 8px 0; }
+.tune-card p { margin: 0 0 6px; font-size: 14px; }
+.tune-images { display: flex; gap: 6px; overflow-x: auto; margin-bottom: 6px; }
+.tune-images img { height: 140px; border-radius: 6px; }
+.field[hidden] { display: none; }

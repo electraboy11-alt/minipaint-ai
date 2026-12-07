@@ -108,6 +108,10 @@ def _report(line: bytes) -> bool:
         message = json.loads(line)
     except ValueError:
         return False
+    if "trial" in message:  # training: one try of the settings done
+        _status.update(stage="trial", trial=int(message["trial"]), of=int(message.get("of") or 0),
+                       best=float(message.get("best") or 0))
+        return True
     if "progress" in message:
         _status.update(stage="steps", step=int(message["progress"]), steps=int(message.get("steps") or 0))
         return True
@@ -142,7 +146,7 @@ def _answer(request: dict[str, Any]) -> dict[str, Any]:
         proc = _proc
         try:
             assert proc.stdin is not None and proc.stdout is not None
-            _status.update(busy=True, stage="start", phase=None, step=0, steps=0, since=time.time())
+            _status.update(busy=True, stage="start", phase=None, step=0, steps=0, trial=0, of=0, best=0.0, since=time.time())
             proc.stdin.write((json.dumps(request) + "\n").encode())
             proc.stdin.flush()
             while True:
@@ -207,6 +211,17 @@ def swap(image: Image.Image, face: Image.Image | None, everyone: bool = False, m
                "preview": preview, "more": [_b64png(m) for m in more or []], "hair": hair}
     answer = _answer(request)
     return base64.b64decode(answer["image"]), "", [str(a) for a in answer.get("advice") or []]
+
+
+def tune(mode: str, examples: list[dict[str, Any]], trials: int) -> dict[str, Any]:
+    """Training (tuning.run in the worker): examples [{"image", "face"?, "target"?, "more"?,
+    "person"?, "expression"?, "level"?}] of PIL images; {"baseline", "results"}, each
+    result's images as base64 PNG."""
+    request = {"op": "tune", "mode": mode, "trials": trials, "examples": [
+        {k: (_b64png(v) if isinstance(v, Image.Image) else [_b64png(m) for m in v] if k == "more" else v)
+         for k, v in ex.items() if v is not None} for ex in examples]}
+    answer = _answer(request)
+    return {"baseline": answer.get("baseline"), "results": answer.get("results") or []}
 
 
 def edit(prompt: str, image: Image.Image, mask: Image.Image | None, strength: float | None = None,

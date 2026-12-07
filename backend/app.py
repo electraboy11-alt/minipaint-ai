@@ -24,6 +24,9 @@ Endpoints
                       JSON {"name", "description"?, "params"?, "ops"} saves one; DELETE /api/tools/{id}
 - POST /api/tool      form: image (PNG), name, args? (JSON object of the tool's params), who?
                       -> {"image": base64 PNG}: a saved tool run on the image; no AI model
+- POST /api/tune      form: mode (swap|expression), trials, images[] (PNG), targets[]?, face?, more[]?,
+                      expression?, level?, person? -> starts training (tuning.py); GET /api/tune
+                      follows it; POST /api/tune/choose JSON {"mode", "index"} keeps a result
 - GET  /api/cage      {"ready", "version", "running", "error", "done", "total"} of the Python cage
                       (cage.py); POST /api/cage/setup downloads it once; /cage/ serves its page
 - GET  /api/update    installed and newest version; POST /api/update installs it and restarts;
@@ -76,6 +79,7 @@ import faceswap
 import local_ai
 import local_client
 import recipes
+import tuning
 import updater
 
 HERE = os.path.dirname(os.path.abspath(__file__))
@@ -485,6 +489,90 @@ async def effect(image: UploadFile = File(...), effect: str = Form(...), strengt
     buf = io.BytesIO()
     out.save(buf, "PNG")
     return {"image": base64.b64encode(buf.getvalue()).decode("ascii")}
+
+
+# Training mode (tuning.py): one at a time, in the model process; its results kept here
+# until the user picks one.
+app.state.tuned_path = tuning.TUNED
+app.state.tuning = {"running": False, "mode": None, "error": None, "baseline": None, "results": []}
+
+
+@app.post("/api/tune")
+async def tune_start(request: Request, mode: str = Form(...), trials: int = Form(20),
+                     images: list[UploadFile] = File(...), face: UploadFile | None = File(None),
+                     more: list[UploadFile] = File(default_factory=list), targets: list[UploadFile] = File(default_factory=list),
+                     expression: str = Form("happy"), level: str = Form(""), person: str = Form("")) -> dict[str, Any]:
+    """Starts training `mode` on the examples (images[i] with targets[i] when given; for swap
+    the face photo, and more of the same person); GET /api/tune follows it."""
+    check_own_origin(request)
+    state = app.state.tuning
+    if provider() != "local":
+        raise HTTPException(422, "eğitim modu yalnızca bilgisayarında çalışan yapay zekâ ile çalışır")
+    if state["running"]:
+        raise HTTPException(409, "bir eğitim zaten sürüyor")
+    if mode not in tuning.SPACES:
+        raise HTTPException(422, "mode must be swap or expression")
+    if not 1 <= len(images) <= tuning.MAX_EXAMPLES:
+        raise HTTPException(422, f"1-{tuning.MAX_EXAMPLES} örnek fotoğraf ver")
+    if targets and len(targets) != len(images):
+        raise HTTPException(422, "hedef sonuçlar örnek fotoğraflarla aynı sayıda olmalı (ya da hiç olmamalı)")
+    if mode == "swap" and face is None:
+        raise HTTPException(422, "yüz değiştirme eğitimi için yüz fotoğrafın gerekli")
+    if mode == "expression" and expression not in local_ai.EXPRESSIONS:
+        raise HTTPException(422, f"expression must be one of {sorted(local_ai.EXPRESSIONS)}")
+    if not 1 <= trials <= tuning.MAX_TRIALS:
+        raise HTTPException(422, f"trials must be 1-{tuning.MAX_TRIALS}")
+    pictures = [(await read_png(f, "image"))[2].convert("RGB") for f in images]
+    wanted = [(await read_png(f, "target"))[2].convert("RGB") for f in targets]
+    own = (await read_png(face, "face"))[2].convert("RGB") if face is not None else None
+    others = [(await read_png(f, "more"))[2].convert("RGB") for f in more[:4]]
+    examples = [{"image": img, "face": own, "more": others, "target": wanted[i] if wanted else None,
+                 "person": person or None, "expression": expression, "level": level} for i, img in enumerate(pictures)]
+    state.update(running=True, mode=mode, error=None, baseline=None, results=[])
+
+    def work() -> None:
+        try:
+            found = app.state.local.tune(mode, examples, trials)
+            state.update(baseline=found["baseline"], results=found["results"])
+        except Exception as e:  # shown to the user; the trace goes to the console
+            traceback.print_exception(type(e), e, e.__traceback__)
+            state["error"] = f"eğitim yarıda kaldı: {e}"
+        finally:
+            state["running"] = False
+
+    import threading
+
+    threading.Thread(target=work, daemon=True).start()
+    return {"started": True}
+
+
+@app.get("/api/tune")
+def tune_status() -> dict[str, Any]:
+    state = app.state.tuning
+    p = app.state.local.progress() if state["running"] else {}
+    return {**state, "trial": p.get("trial", 0), "of": p.get("of", 0), "best": p.get("best", 0),
+            "saved": {m: tuning.saved(m, app.state.tuned_path) for m in tuning.SPACES}}
+
+
+class TuneChoice(BaseModel):
+    mode: str
+    index: int | None = None  # a result of the last training; None: back to the code's own
+
+
+@app.post("/api/tune/choose")
+def tune_choose(request: Request, body: TuneChoice) -> dict[str, Any]:
+    """Keeps the chosen result's values as the feature's defaults, or (no index) removes them."""
+    check_own_origin(request)
+    if body.mode not in tuning.SPACES:
+        raise HTTPException(422, "mode must be swap or expression")
+    state = app.state.tuning
+    if body.index is None:
+        tuning.save(body.mode, None, app.state.tuned_path)
+    else:
+        if state["running"] or state["mode"] != body.mode or not 0 <= body.index < len(state["results"]):
+            raise HTTPException(422, "böyle bir eğitim sonucu yok")
+        tuning.save(body.mode, state["results"][body.index]["values"], app.state.tuned_path)
+    return {"saved": tuning.saved(body.mode, app.state.tuned_path)}
 
 
 class ToolRequest(BaseModel):

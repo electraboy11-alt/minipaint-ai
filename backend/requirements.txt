@@ -9,3 +9,5 @@ opencv-python-headless>=4.8
 # Face swap (faceswap.py); its models are downloaded on first use.
 onnxruntime>=1.17
 onnx>=1.15
+# Training mode (tuning.py) picks the next settings to try; without it, a simpler search.
+optuna>=4.0

@@ -1,0 +1,125 @@
+"""Training mode (tuning.py): the search beats the settings in use, never leaves the ranges,
+puts every setting back after a try, and keeps the chosen values as defaults."""
+
+import io
+
+import numpy as np
+import pytest
+from fastapi.testclient import TestClient
+from PIL import Image
+
+import app as backend
+import local_ai
+import tuning
+
+GOAL = {"strength": 0.9, "alike": 0.4, "fade": 0.1, "pose_scale": 0.6, "reach": 0.05}
+
+
+@pytest.fixture
+def fake(monkeypatch):
+    """A feature whose result is scored by how near the settings in use were to GOAL."""
+    monkeypatch.setattr(tuning, "reference", lambda mode, ex: None)
+    seen = []
+
+    def make(mode, ex):
+        assert local_ai.speed() == "fast"  # tries run at the fast speed
+        seen.append(tuning.current(mode))
+        return Image.new("RGB", (8, 8))
+
+    def score(mode, out, ex):
+        miss = sum(abs(seen[-1][k] - GOAL[k]) / (hi - lo) for k, (_, _, lo, hi) in tuning.SPACES[mode].items())
+        return {"identity": 1 - miss / 5, "score": 1 - miss / 5}
+
+    monkeypatch.setattr(tuning, "score", score)
+    return make
+
+
+def test_the_search_beats_the_settings_in_use_and_puts_them_back(fake):
+    before = tuning.current("expression")
+    found = tuning.run("expression", [{"image": None}], 25, make=fake)
+    assert tuning.current("expression") == before and local_ai.speed_override is None
+    assert found["results"][0]["score"] > found["baseline"]
+    assert [r["score"] for r in found["results"]] == sorted((r["score"] for r in found["results"]), reverse=True)
+    for r in found["results"]:
+        for k, (_, _, lo, hi) in tuning.SPACES["expression"].items():
+            assert lo <= r["values"][k] <= hi
+
+
+def test_a_failing_try_scores_nothing_and_the_search_goes_on(fake):
+    calls = []
+
+    def make(mode, ex):
+        calls.append(1)
+        if len(calls) == 2:
+            raise RuntimeError("out of memory")
+        return fake(mode, ex)
+
+    found = tuning.run("expression", [{"image": None}], 4, make=make)
+    assert len(calls) == 4 and len(found["results"]) == 3
+
+
+def test_saved_values_are_held_to_their_ranges_and_can_be_removed(tmp_path):
+    path = str(tmp_path / "tuned.json")
+    tuning.save("swap", {"redraw_strength": 9, "blend": 0.2, "rm -rf": 1}, path)
+    assert tuning.saved("swap", path) == {"redraw_strength": 0.85, "blend": 0.2}
+    with tuning.applied("swap", tuning.saved("swap", path)):
+        assert local_ai.REDRAW_STRENGTH == 0.85
+    assert local_ai.REDRAW_STRENGTH != 0.85
+    tuning.save("swap", None, path)
+    assert tuning.saved("swap", path) == {}
+
+
+def test_similarity_rises_as_the_result_nears_the_target():
+    rng = np.random.default_rng(3)
+    target = Image.fromarray(rng.integers(0, 255, (200, 300, 3), dtype=np.uint8))
+    near = Image.fromarray(np.clip(np.asarray(target, int) + rng.integers(-10, 10, (200, 300, 3)), 0, 255).astype(np.uint8))
+    far = Image.fromarray(rng.integers(0, 255, (200, 300, 3), dtype=np.uint8))
+    box = (100, 50, 180, 150)
+    a, b = tuning.similarity(near, target, box), tuning.similarity(far, target, box)
+    assert a["scene"] > b["scene"] and a["face"] > b["face"]
+
+
+def png(img):
+    buf = io.BytesIO()
+    img.save(buf, "PNG")
+    return buf.getvalue()
+
+
+def test_the_page_starts_training_follows_it_and_keeps_a_chosen_result(tmp_path, monkeypatch):
+    before = dict(backend.app.state._state)
+    env = tmp_path / ".env"
+    env.write_text("AI_PROVIDER=local\n", encoding="utf-8")
+    backend.app.state.env_path = str(env)
+    backend.app.state.tuned_path = str(tmp_path / "tuned.json")
+    backend.app.state.tuning = {"running": False, "mode": None, "error": None, "baseline": None, "results": []}
+    asked = []
+
+    class Local:
+        def tune(self, mode, examples, trials):
+            asked.append((mode, len(examples), trials, examples[0]["target"] is not None))
+            return {"baseline": 0.5, "results": [{"values": {"strength": 0.9}, "score": 0.7, "parts": {}, "images": []}]}
+
+        def progress(self):
+            return {}
+
+    backend.app.state.local = Local()
+    try:
+        own = TestClient(backend.app, base_url="http://localhost:8787")
+        photo = png(Image.new("RGB", (64, 64), (100, 120, 140)))
+        files = [("images", ("a.png", photo, "image/png")), ("targets", ("t.png", photo, "image/png"))]
+        assert own.post("/api/tune", data={"mode": "expression", "trials": "5"}, files=files, headers={"origin": "https://evil.example"}).status_code == 403
+        assert own.post("/api/tune", data={"mode": "swap"}, files=files).status_code == 422  # no face photo
+        assert own.post("/api/tune", data={"mode": "expression", "trials": "5"}, files=files).json() == {"started": True}
+        import time
+        for _ in range(50):
+            if not own.get("/api/tune").json()["running"]:
+                break
+            time.sleep(0.05)
+        status = own.get("/api/tune").json()
+        assert asked == [("expression", 1, 5, True)] and status["results"][0]["score"] == 0.7
+        assert own.post("/api/tune/choose", json={"mode": "expression", "index": 3}).status_code == 422
+        assert own.post("/api/tune/choose", json={"mode": "expression", "index": 0}).json()["saved"] == {"strength": 0.9}
+        assert own.post("/api/tune/choose", json={"mode": "expression"}).json()["saved"] == {}
+    finally:
+        backend.app.state._state.clear()
+        backend.app.state._state.update(before)

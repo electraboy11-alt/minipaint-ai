@@ -8,6 +8,8 @@ per line on stdout, both JSON:
     {"op": "edit", "prompt": "...", "image": "<base64 PNG>", "mask": "<base64 PNG>" | null,
      "strength": 0.8 | null, "lines": "person" | "photo" | false, "keep_print": bool}
     {"op": "sharpen", "image": "<base64 PNG>"}
+    {"op": "tune", "mode": "swap" | "expression", "trials": n, "examples": [{"image", "face"?, "target"?, ...}]}
+    -> {"trial": i, "of": n, "best": score} lines, then {"ok": true, "baseline", "results"} (tuning.run)
     {"op": "expression", "image": "<base64 PNG>", "expression": local_ai.EXPRESSIONS key, "person", "level"}
     {"op": "swap", "image": "<base64 PNG>", "face": "<base64 PNG>", "everyone": bool,
      "mode": "swap" | "paste" | "head", "person", "source_person": faceswap.PLACES, "both": bool,
@@ -41,6 +43,7 @@ def main() -> int:
     from PIL import Image
 
     import local_ai
+    import tuning
 
     def picture(data: str | None) -> Image.Image | None:
         return None if data is None else Image.open(io.BytesIO(base64.b64decode(data)))
@@ -61,15 +64,20 @@ def main() -> int:
             prompt = local_ai.english(req.get("prompt", ""))
             if req.get("op") == "generate":
                 png = local_ai.generate(prompt, req.get("size", "auto"))
+            elif req.get("op") == "tune":
+                tell({"ok": True, **tune(req, picture, tell)})
+                continue
             elif req.get("op") == "swap":
-                png = local_ai.swap(picture(req["image"]), picture(req["face"]), bool(req.get("everyone")),
-                                     req.get("mode") or "swap", req.get("person") or None,
-                                     req.get("source_person") or None, bool(req.get("both")),
-                                     req.get("adjust") or None, bool(req.get("preview")),
-                                     [picture(m) for m in req.get("more") or []], req.get("hair") or "")
+                with tuning.applied("swap", tuning.saved("swap")):
+                    png = local_ai.swap(picture(req["image"]), picture(req["face"]), bool(req.get("everyone")),
+                                         req.get("mode") or "swap", req.get("person") or None,
+                                         req.get("source_person") or None, bool(req.get("both")),
+                                         req.get("adjust") or None, bool(req.get("preview")),
+                                         [picture(m) for m in req.get("more") or []], req.get("hair") or "")
             elif req.get("op") == "expression":
-                png = local_ai.express(picture(req["image"]), str(req.get("expression") or ""), req.get("person") or None,
-                                       str(req.get("level") or ""))
+                with tuning.applied("expression", tuning.saved("expression")):
+                    png = local_ai.express(picture(req["image"]), str(req.get("expression") or ""), req.get("person") or None,
+                                           str(req.get("level") or ""))
             elif req.get("op") == "sharpen":
                 png = local_ai.sharpen(picture(req["image"]))
             elif req.get("op") == "edit":
@@ -87,6 +95,24 @@ def main() -> int:
         except OSError:
             return 0  # the app has quit (Windows reports a closed pipe as EINVAL)
     return 0
+
+
+def tune(req: dict, picture, tell) -> dict:
+    """Training (tuning.run) on the request's examples; its progress goes out as lines."""
+    import base64 as b64
+
+    import tuning
+
+    examples = []
+    for ex in req.get("examples") or []:
+        examples.append({"image": picture(ex["image"]), "face": picture(ex.get("face")), "target": picture(ex.get("target")),
+                         "more": [picture(m) for m in ex.get("more") or []], "person": ex.get("person") or None,
+                         "expression": ex.get("expression") or "", "level": ex.get("level") or "", "hair": ex.get("hair") or ""})
+    found = tuning.run(str(req.get("mode")), examples, int(req.get("trials") or 20),
+                       lambda i, n, best: tell({"trial": i, "of": n, "best": best}))
+    for r in found["results"]:
+        r["images"] = [b64.b64encode(png).decode("ascii") for png in r["images"]]
+    return found
 
 
 if __name__ == "__main__":
