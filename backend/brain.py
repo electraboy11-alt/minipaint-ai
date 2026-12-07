@@ -32,7 +32,9 @@ MAX_STEPS = 8
 MAX_HISTORY = 10
 MAX_MESSAGE = 1000
 TIMEOUT = 30.0
-KEY_FORMAT = re.compile(r"^[A-Za-z0-9_\-]{30,100}$")
+# Google's keys: "AIza…" (39 characters) and the newer kind with dots in it.
+KEY_FORMAT = re.compile(r"^[A-Za-z0-9_.\-]{30,200}$")
+MODEL_INFO = "https://generativelanguage.googleapis.com/v1beta/models/{model}"
 MODEL_FORMAT = re.compile(r"^[a-z0-9][a-z0-9.\-]{2,60}$")
 HERE = os.path.dirname(os.path.abspath(__file__))
 
@@ -204,6 +206,9 @@ def save(env_path: str, key: str | None = None, model: str | None = None, enable
     changes: dict[str, str | None] = {}
     if key is not None:
         key = key.strip()
+        key = key.strip("\"'` ")
+        if "…" in key or key.startswith("..."):
+            raise ValueError("bu, listede görünen kısaltılmış anahtar (…ile başlıyor); AI Studio'da anahtarın adına ya da yanındaki kopyala simgesine bas, tam anahtarı kopyala")
         if key and not KEY_FORMAT.match(key):
             raise ValueError("bu bir Gemini anahtarına benzemiyor (Google AI Studio'daki “API key”, genelde AIza ile başlar)")
         changes["GEMINI_API_KEY"] = key or None
@@ -255,6 +260,37 @@ def _count(env_path: str) -> None:
             json.dump(saved, f)
     except OSError:
         pass  # a count not saved is no reason to fail the request
+
+
+def default_get(url: str, headers: dict[str, str]) -> tuple[int, Any]:
+    """GETs JSON; (status, parsed answer or None). Raises BrainError("offline")."""
+    import httpx
+
+    try:
+        r = httpx.get(url, headers=headers, timeout=TIMEOUT)
+    except httpx.HTTPError as e:
+        raise BrainError("offline", f"Google'a ulaşılamadı ({type(e).__name__}); internet bağlantını kontrol et") from e
+    try:
+        return r.status_code, r.json()
+    except ValueError:
+        return r.status_code, None
+
+
+def test(env_path: str, get: Callable[[str, dict[str, str]], tuple[int, Any]] = default_get) -> dict[str, Any]:
+    """Whether the saved key and model work: one small request for the model's details (no
+    message, no picture, not counted as a plan). {"ok": bool, "message": text for the user}."""
+    env = _env(env_path)
+    key = (env.get("GEMINI_API_KEY") or "").strip()
+    if not key:
+        return {"ok": False, "message": "Anahtar kayıtlı değil."}
+    model = (env.get("BRAIN_MODEL") or "").strip() or DEFAULT_MODEL
+    try:
+        status, answer = get(MODEL_INFO.format(model=model), {"x-goog-api-key": key})
+    except BrainError as e:
+        return {"ok": False, "message": str(e)}
+    if status == 200:
+        return {"ok": True, "message": f"Anahtar çalışıyor ({model})."}
+    return {"ok": False, "message": str(_error(status, answer))}
 
 
 def default_post(url: str, headers: dict[str, str], body: dict[str, Any]) -> tuple[int, Any]:

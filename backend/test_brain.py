@@ -203,3 +203,30 @@ def test_what_the_tools_cannot_do_becomes_a_request_for_the_developer(env):
     assert "Kayıtlı tarifler: Önce / Sonra, Pazartesi modu" in json.dumps(gemini.sent[0][2], ensure_ascii=False)
     # The model is told never to write code.
     assert "asla kod yazma" in gemini.sent[0][2]["systemInstruction"]["parts"][0]["text"]
+
+
+def test_a_new_key_is_tried_at_once_and_a_wrong_or_shortened_one_is_said(env, state):
+    state.env_path = env
+    asked = []
+
+    def google(url, headers):
+        asked.append((url, headers))
+        good = headers["x-goog-api-key"].startswith("AQ.")
+        return (200, {"name": "models/x"}) if good else (400, {"error": {"message": "API key not valid. Please pass a valid API key."}})
+
+    state.brain_get = google
+    own = TestClient(backend.app, base_url="http://localhost:8787")
+    # The newer kind of key, with dots in it, is taken and works.
+    r = own.post("/api/brain/settings", data={"key": "AQ.Ab8RN6LnewKindOfKey-with_dots.1234567890abc"})
+    assert r.status_code == 200 and r.json()["test"]["ok"]
+    assert asked[-1][0].startswith("https://generativelanguage.googleapis.com/") and "key" not in asked[-1][0].lower().split("models")[0]
+    # A wrong key is saved, and said not to work, before any plan.
+    r = own.post("/api/brain/settings", data={"key": KEY})
+    assert r.status_code == 200 and not r.json()["test"]["ok"] and "anahtar" in r.json()["test"]["message"].lower()
+    # The shortened key shown in AI Studio's list is not a key.
+    r = own.post("/api/brain/settings", data={"key": "…ZPFg"})
+    assert r.status_code == 422 and "kısaltılmış" in r.json()["detail"]
+    # Turning it on or off tries nothing.
+    n = len(asked)
+    own.post("/api/brain/settings", data={"enabled": "true"})
+    assert len(asked) == n

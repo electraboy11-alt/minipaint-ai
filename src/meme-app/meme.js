@@ -2305,7 +2305,9 @@ loadRecipes();
 			else {
 				keyInput.value = '';
 				render(j);
-				text.textContent = 'Kaydedildi. ' + text.textContent;
+				// A new key is tried at once (backend): whether it works is said here.
+				if (j.test && !j.test.ok) text.textContent = 'Anahtar kaydedildi ama çalışmadı: ' + j.test.message;
+				else text.textContent = 'Kaydedildi. ' + (j.test ? j.test.message + ' ' : '') + text.textContent;
 			}
 		} catch (e) {
 			text.textContent = 'Kaydedilemedi: uygulamaya ulaşılamadı.';

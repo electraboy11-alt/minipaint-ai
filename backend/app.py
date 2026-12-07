@@ -485,6 +485,7 @@ class BrainRequest(BaseModel):
 
 # Tests replace this to avoid real calls to Google.
 app.state.brain_post = brain.default_post
+app.state.brain_get = brain.default_get
 
 
 @app.post("/api/brain")
@@ -517,7 +518,10 @@ def brain_save(request: Request, key: str | None = Form(None), model: str | None
         raise HTTPException(422, str(e)) from e
     except OSError as e:
         raise HTTPException(500, f"ayar kaydedilemedi: {e}") from e
-    return brain.settings(path)
+    shown = brain.settings(path)
+    if key:  # a new key: tried at once, so a wrong one is said here and not at the first plan
+        shown["test"] = brain.test(path, app.state.brain_get)
+    return shown
 
 
 @app.get("/api/progress")
