@@ -91,6 +91,32 @@ def default_client() -> Any:
 
 
 app = FastAPI(title="miniPaint AI backend")
+
+
+@app.exception_handler(Exception)
+async def unexpected(request: Request, e: Exception) -> Any:
+    """A failure nothing else caught: its kind and words go to the page (shown to the user,
+    who can send them on) and its trace to the console, instead of a bare "HTTP 500". Saved
+    keys are taken out of the words."""
+    from fastapi.responses import JSONResponse
+
+    traceback.print_exception(type(e), e, e.__traceback__)
+    import re
+
+    words = f"{type(e).__name__}: {e}"
+    names = ("GEMINI_API_KEY", "OPENAI_API_KEY", "UPDATE_TOKEN")
+    secrets = [os.environ.get(n) for n in names]
+    try:
+        saved = dotenv_values(app.state.env_path or os.path.join(HERE, ".env"))
+        secrets += [saved.get(n) for n in names]
+    except Exception:  # an unreadable .env: the patterns below still apply
+        pass
+    for secret in secrets:
+        if secret and len(secret) >= 8:
+            words = words.replace(secret, "***")
+    # Anything shaped like a key or a token, wherever it came from.
+    words = re.sub(r"(AIza|AQ\.|sk-|ghp_|github_pat_)[A-Za-z0-9_.\-]{8,}", "***", words)[:300]
+    return JSONResponse({"detail": "beklenmedik hata (" + words + ")"}, status_code=500)
 app.add_middleware(CORSMiddleware, allow_origins=ORIGINS, allow_methods=["GET", "POST", "DELETE"], allow_headers=["*"])
 
 

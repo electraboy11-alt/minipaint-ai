@@ -179,12 +179,25 @@ def check(name: str, args: Any) -> tuple[dict[str, Any] | None, str]:
     return step, ""
 
 
+def _read(path: str) -> str:
+    """backend/.env as text: UTF-8 (with or without a BOM), or the Windows Turkish code page
+    when an editor saved it so (python-dotenv alone would fail on it)."""
+    with open(path, "rb") as f:
+        raw = f.read()
+    try:
+        return raw.decode("utf-8-sig")
+    except UnicodeDecodeError:
+        return raw.decode("cp1254", errors="replace")
+
+
 def _env(path: str) -> dict[str, str]:
+    import io
+
     from dotenv import dotenv_values
 
     values = {k: v for k, v in os.environ.items() if k in ("GEMINI_API_KEY", "BRAIN_MODEL", "BRAIN")}
     if path and os.path.isfile(path):
-        for k, v in dotenv_values(path).items():
+        for k, v in dotenv_values(stream=io.StringIO(_read(path))).items():
             if k in ("GEMINI_API_KEY", "BRAIN_MODEL", "BRAIN") and v is not None:
                 values[k] = v
     return values
@@ -220,14 +233,9 @@ def save(env_path: str, key: str | None = None, model: str | None = None, enable
     if enabled is not None:
         changes["BRAIN"] = None if enabled else "off"
     try:
-        with open(env_path, "rb") as f:
-            raw = f.read()
+        text = _read(env_path)
     except OSError:
-        raw = b""
-    try:
-        text = raw.decode("utf-8-sig")
-    except UnicodeDecodeError:  # saved by an editor in the Windows Turkish code page
-        text = raw.decode("cp1254", errors="replace")
+        text = ""
     lines = [ln for ln in text.splitlines() if ln.split("=", 1)[0].strip() not in changes]
     lines += [f"{k}={v}" for k, v in changes.items() if v]
     with open(env_path, "w", encoding="utf-8") as f:
@@ -262,18 +270,30 @@ def _count(env_path: str) -> None:
         pass  # a count not saved is no reason to fail the request
 
 
-def default_get(url: str, headers: dict[str, str]) -> tuple[int, Any]:
-    """GETs JSON; (status, parsed answer or None). Raises BrainError("offline")."""
-    import httpx
+def _http(method: str, url: str, headers: dict[str, str], body: dict[str, Any] | None = None) -> tuple[int, Any]:
+    """One request with the standard library (nothing else to install); (status, parsed JSON
+    answer or None). Raises BrainError("offline") when Google is not reached."""
+    import urllib.error
+    import urllib.request
 
+    data = None if body is None else json.dumps(body).encode("utf-8")
+    req = urllib.request.Request(url, data=data, method=method, headers=headers)
     try:
-        r = httpx.get(url, headers=headers, timeout=TIMEOUT)
-    except httpx.HTTPError as e:
+        with urllib.request.urlopen(req, timeout=TIMEOUT) as r:
+            status, raw = r.status, r.read()
+    except urllib.error.HTTPError as e:  # Google answered with an error: its status and words
+        status, raw = e.code, e.read()
+    except (urllib.error.URLError, OSError, ValueError) as e:
         raise BrainError("offline", f"Google'a ulaşılamadı ({type(e).__name__}); internet bağlantını kontrol et") from e
     try:
-        return r.status_code, r.json()
+        return status, json.loads(raw.decode("utf-8"))
     except ValueError:
-        return r.status_code, None
+        return status, None
+
+
+def default_get(url: str, headers: dict[str, str]) -> tuple[int, Any]:
+    """GETs JSON; (status, parsed answer or None). Raises BrainError("offline")."""
+    return _http("GET", url, headers)
 
 
 def test(env_path: str, get: Callable[[str, dict[str, str]], tuple[int, Any]] = default_get) -> dict[str, Any]:
@@ -296,16 +316,7 @@ def test(env_path: str, get: Callable[[str, dict[str, str]], tuple[int, Any]] = 
 def default_post(url: str, headers: dict[str, str], body: dict[str, Any]) -> tuple[int, Any]:
     """POSTs JSON; (status, parsed answer or None). Raises BrainError("offline") when Google
     is not reached."""
-    import httpx
-
-    try:
-        r = httpx.post(url, headers=headers, json=body, timeout=TIMEOUT)
-    except httpx.HTTPError as e:
-        raise BrainError("offline", f"Google'a ulaşılamadı ({type(e).__name__}); internet bağlantını kontrol et") from e
-    try:
-        return r.status_code, r.json()
-    except ValueError:
-        return r.status_code, None
+    return _http("POST", url, headers, body)
 
 
 def _facts(context: dict[str, Any]) -> str:

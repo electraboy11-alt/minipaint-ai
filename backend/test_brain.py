@@ -230,3 +230,17 @@ def test_a_new_key_is_tried_at_once_and_a_wrong_or_shortened_one_is_said(env, st
     n = len(asked)
     own.post("/api/brain/settings", data={"enabled": "true"})
     assert len(asked) == n
+
+
+def test_an_unexpected_failure_says_its_words_to_the_page_without_the_key(env, state, monkeypatch):
+    state.env_path = env
+
+    def broken(path, get):
+        raise RuntimeError("something broke near " + KEY)
+
+    monkeypatch.setattr(brain, "test", broken)
+    monkeypatch.setenv("GEMINI_API_KEY", KEY)
+    own = TestClient(backend.app, base_url="http://localhost:8787", raise_server_exceptions=False)
+    r = own.post("/api/brain/settings", data={"key": "AIzaSyOTHERotherOTHERotherOTHERothe99"})
+    assert r.status_code == 500 and "RuntimeError: something broke" in r.json()["detail"]
+    assert KEY not in r.text

@@ -2300,8 +2300,11 @@ loadRecipes();
 		text.textContent = 'Kaydediliyor…';
 		try {
 			const r = await fetch(backendUrl() + '/api/brain/settings', { method: 'POST', body });
-			const j = await r.json().catch(() => null);
-			if (!r.ok) text.textContent = 'Kaydedilemedi: ' + (j && j.detail ? j.detail : 'HTTP ' + r.status);
+			const raw = await r.text().catch(() => '');
+			let j = null;
+			try { j = JSON.parse(raw); } catch (e) { j = null; }
+			// The words of the failure, whatever came back (an older backend answers in plain text).
+			if (!r.ok) text.textContent = 'Kaydedilemedi: ' + (j && j.detail ? (typeof j.detail === 'string' ? j.detail : JSON.stringify(j.detail)) : 'HTTP ' + r.status + (raw ? ' (' + raw.slice(0, 200) + ')' : ''));
 			else {
 				keyInput.value = '';
 				render(j);
