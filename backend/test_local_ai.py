@@ -905,5 +905,6 @@ def test_super_fast_draws_smaller_than_fast(card, monkeypatch):
     sides = {}
     for name in ("superfast", "fast", "balanced"):
         monkeypatch.setattr(local_ai, "speed_override", name)
-        sides[name] = local_ai.work_side()
-    assert sides["superfast"] < sides["fast"] <= sides["balanced"]
+        sides[name] = local_ai.work_side(), local_ai.edit_side()
+    for n in (0, 1):  # a painted area and a whole-picture edit alike
+        assert sides["superfast"][n] < sides["fast"][n] <= sides["balanced"][n]

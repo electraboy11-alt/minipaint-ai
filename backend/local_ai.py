@@ -775,9 +775,6 @@ def edit(prompt: str, image: Image.Image, mask: Image.Image | None, strength: fl
     lines = "person" if lines is True else lines if lines in LINE_MODES else ""
     original_size = image.size
     rgb = image.convert("RGB")
-    # The processor is many times slower than a graphics card: work on a smaller picture there.
-    w, h = work_size(*original_size, long_side=512 if device() == "cpu" else 768)
-    source = rgb.resize((w, h), Image.LANCZOS)
 
     if mask is not None and NUDITY.search(_fold(prompt)):
         raise Blocked("bu istek yapılamaz: fotoğraftaki kişiyi soyan ya da çıplak gösteren değişiklik yapılmaz "
@@ -788,6 +785,8 @@ def edit(prompt: str, image: Image.Image, mask: Image.Image | None, strength: fl
         return _png(out)
 
     def make() -> Image.Image:
+        # Read at each try: after running out of memory (_make) it is drawn smaller.
+        source = rgb.resize(work_size(*original_size, long_side=edit_side()), Image.LANCZOS)
         pipe = _instruct()
         result = pipe(
             prompt=prompt,
@@ -801,7 +800,18 @@ def edit(prompt: str, image: Image.Image, mask: Image.Image | None, strength: fl
         return result.images[0]
 
     with _lock:
-        return _png(_checked(make).resize(original_size, Image.LANCZOS))
+        # Back at the photo's size by the super-resolution network: detail, not stretching.
+        return _png(_enlarge(_checked(make), original_size))
+
+
+def edit_side() -> int:
+    """The long side a whole-picture edit is drawn at: 768 on a graphics card, 512 on the
+    processor, held to the speed's size and the caps of work_side (memory, training)."""
+    side = 512 if device() == "cpu" else 768
+    for cap in (SPEEDS[speed()]["side"], _side_cap, side_override):
+        if cap:
+            side = min(side, cap)
+    return side
 
 
 def repaint_area(mask: Image.Image, size: tuple[int, int]) -> Image.Image:
