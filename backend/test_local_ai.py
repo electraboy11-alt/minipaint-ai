@@ -908,3 +908,26 @@ def test_super_fast_draws_smaller_than_fast(card, monkeypatch):
         sides[name] = local_ai.work_side(), local_ai.edit_side()
     for n in (0, 1):  # a painted area and a whole-picture edit alike
         assert sides["superfast"][n] < sides["fast"][n] <= sides["balanced"][n]
+
+
+def test_models_are_let_go_after_a_request_only_when_memory_runs_low(monkeypatch):
+    import faceswap
+
+    gone = []
+    monkeypatch.setattr(local_ai, "unload", lambda: gone.append("models"))
+    monkeypatch.setattr(faceswap, "unload", lambda: gone.append("faces"))
+    monkeypatch.setattr(local_ai, "_note", lambda line: None)
+    monkeypatch.setattr(local_ai, "_pipes", {"inpaint": object()})
+    monkeypatch.setattr(local_ai, "free_ram_gb", lambda: 6.0)
+    local_ai.after_request()
+    assert gone == []
+    monkeypatch.setattr(local_ai, "free_ram_gb", lambda: 0.8)
+    local_ai.after_request()
+    assert gone == ["models", "faces"]
+
+
+def test_a_small_card_pauses_between_steps_and_a_big_one_does_not(card):
+    card("NVIDIA GeForce GTX 1650", 4.0)
+    assert local_ai._pause() > 0 and "callback_on_step_end" in local_ai._progress(object())
+    card("NVIDIA GeForce RTX 4090", 24.0)
+    assert local_ai._pause() == 0

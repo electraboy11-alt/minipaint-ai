@@ -55,6 +55,7 @@ def main() -> int:
     # Progress lines come before the answer; the app shows them while the user waits.
     local_ai.on_step = lambda step, steps: tell({"progress": step, "steps": steps})
     local_ai.on_stage = lambda stage, what: tell({"stage": stage, "what": what})
+    local_ai.gentle()
 
     for line in sys.stdin:
         if not line.strip():
@@ -94,6 +95,7 @@ def main() -> int:
             answers.flush()
         except OSError:
             return 0  # the app has quit (Windows reports a closed pipe as EINVAL)
+        local_ai.after_request()
     return 0
 
 

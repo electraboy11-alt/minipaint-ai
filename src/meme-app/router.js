@@ -70,6 +70,24 @@ const PLACES = [
 	[-1, '(sonuncu|son foto|en son|last)'],
 ];
 const SOURCE = /(yuzu|suratini|suratimi|surati|kafasini|kafami|kafayi|face|head)/;
+// Where a face goes, in Turkish: the place, or a word just after it, in the dative ("-a/-e":
+// "sağdakine", "sağdaki adamın suratına", "ikinci fotoğrafa", "yüze"). Not the locative
+// ("fotoğrafta"), the instrumental ("saçıyla") or a little word ("de", "ne").
+const DATIVE = /(a|e)$/;
+const NOT_DATIVE = /(da|de|ta|te|la|le|ca|ce|ga|ge)$/;
+const LITTLE = new Set(['de', 'da', 'ne', 'ile', 've', 'bu', 'su', 'o', 'bir', 'ya', 'ama', 'iste', 'hele', 'gibi', 'sana', 'bana', 'ona']);
+const isDative = (word) => DATIVE.test(word) && !NOT_DATIVE.test(word) && !LITTLE.has(word) && word.length > 2;
+
+/** The named place (of `named`, sorted by .at) that a face goes on, by the dative: the place
+ * word itself or one of the 3 words after it, before the next place; null when none. */
+function dativeTarget(t, named) {
+	for (let i = 0; i < named.length; i++) {
+		const end = i + 1 < named.length ? named[i + 1].at : t.length;
+		const words = t.slice(named[i].at, end).match(/[a-z0-9]+/g) || [];
+		if (words.slice(0, 4).some(isDative)) return named[i];
+	}
+	return null;
+}
 
 /** { from, to }: the photo (1 = the first added) whose face is wanted, by "soldaki adamın
  * suratını ..." (the place named last before the face word), and the other place named, the
@@ -84,6 +102,12 @@ export function faceFrom(text, count = 2) {
 		for (const m of t.matchAll(new RegExp('(^|[^a-z0-9])' + words, 'g'))) named.push({ n: n < 0 ? count : n, at: m.index });
 	}
 	named.sort((a, b) => a.at - b.at);
+	// "soldaki adamı sağdaki adamın suratına koy": the place in the dative is where it goes.
+	const goes = dativeTarget(t, named);
+	if (goes) {
+		const source = named.find((x) => x.n !== goes.n);
+		return { from: source ? source.n : null, to: goes.n };
+	}
 	const before = named.filter((x) => x.at < at);
 	const from = before.length ? before[before.length - 1].n : null;
 	const other = named.find((x) => x.n !== from);
@@ -153,6 +177,11 @@ export function people(text) {
 	const t = fold(text);
 	const named = placesIn(t);
 	const at = t.search(SOURCE);
+	const goes = dativeTarget(t, named);
+	if (goes) {
+		const source = named.find((x) => x.p !== goes.p);
+		return { from: source ? source.p : null, to: goes.p, who: named.length ? named[0].p : null };
+	}
 	const before = at < 0 ? [] : named.filter((x) => x.at < at);
 	const from = before.length ? before[before.length - 1].p : null;
 	// "benim yüzümü ortadakine koy": only the place it goes on is named.

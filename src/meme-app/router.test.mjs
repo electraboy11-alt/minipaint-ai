@@ -15,6 +15,12 @@ test('with several photos, places name the photos', () => {
 	assert.deepEqual(faceFrom('soldaki adamın suratını sağdaki adamın suratına koy', 2), { from: 1, to: 2 });
 	assert.deepEqual(faceFrom('üçüncü fotoğraftaki yüzü ilk fotoğrafa koy', 5), { from: 3, to: 1 });
 	assert.deepEqual(faceFrom('sonuncudaki suratı ikinciye yapıştır', 4), { from: 4, to: 2 });
+	// The dative names where the face goes, whatever comes first.
+	assert.deepEqual(faceFrom('soldaki adamı sağdaki adamın suratına koyar mısın', 2), { from: 1, to: 2 });
+	assert.deepEqual(faceFrom('sağdakini soldakinin yüzüne koy', 2), { from: 2, to: 1 });
+	assert.deepEqual(faceFrom('ilk eklediğim fotoğraftaki yüzü ikinci eklediğim fotoğraftaki yüze ekle', 2), { from: 1, to: 2 });
+	assert.deepEqual(faceFrom('ikinci fotoğraftaki adamın yüzünü birinci fotoğraftakine koy', 2), { from: 2, to: 1 });
+	assert.deepEqual(pick(route('sağdakini soldakinin yüzüne koy')), { tool: 'swap', from: 'right', to: 'left', both: false });
 });
 
 test('a body change for the person named, stronger or lighter as asked', () => {

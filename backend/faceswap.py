@@ -100,6 +100,10 @@ def _remove(file: str) -> None:
         pass
 
 
+def _cores() -> int:
+    return max(1, (os.cpu_count() or 2) - 1)
+
+
 def _models() -> tuple[Any, Any, Any]:
     """The two sessions and the swapper's identity matrix (the last weight in its file, which
     turns an ArcFace identity into the one the swapper reads)."""
@@ -110,6 +114,7 @@ def _models() -> tuple[Any, Any, Any]:
 
         options = ort.SessionOptions()
         options.log_severity_level = 3
+        options.intra_op_num_threads = _cores()  # one core left for the rest of the computer
         cpu = ["CPUExecutionProvider"]
         _cache["swapper"] = ort.InferenceSession(path("swapper"), options, providers=cpu)
         _cache["identity"] = ort.InferenceSession(path("identity"), options, providers=cpu)
@@ -408,6 +413,7 @@ def _extra_model(kind: str) -> Any | None:
 
             options = ort.SessionOptions()
             options.log_severity_level = 3
+            options.intra_op_num_threads = _cores()
             _cache[kind] = ort.InferenceSession(path(kind), options, providers=["CPUExecutionProvider"])
         except Exception:  # no internet, or onnxruntime refuses it
             _extra_missing.add(kind)  # not again until the app restarts: each try waits on the network

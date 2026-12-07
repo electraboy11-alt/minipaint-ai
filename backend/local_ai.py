@@ -73,16 +73,70 @@ on_step: Any = None
 on_stage: Any = None
 
 
+# Keeping the computer usable while a picture is drawn (gentle): the model process runs at a
+# lower priority (local_client.py) on all but one processor core, and on a small graphics
+# card it pauses this long after each step, so Windows gets the card to draw the screen
+# (a card busy without a break makes the desktop and the browser stutter).
+STEP_PAUSE = 0.03
+# After a request, when the computer has less free memory than this, the models are let go
+# (they load again for the next one): near the edge Windows moves memory to the disk, and
+# then everything freezes.
+LOW_RAM_GB = 1.5
+
+
+def cores() -> int:
+    """The processor cores the models may use: all but one, left for the rest of the computer."""
+    return max(1, (os.cpu_count() or 2) - 1)
+
+
+def gentle() -> None:
+    """Called once by the model process: a lower priority and one core left free."""
+    try:
+        if os.name != "nt":
+            os.nice(5)  # on Windows the process is started at a lower priority (local_client)
+    except (AttributeError, OSError):
+        pass
+    try:
+        import torch
+
+        torch.set_num_threads(cores())
+    except Exception:  # no torch: nothing to hold back
+        pass
+
+
+def after_request() -> None:
+    """Lets the models go when the computer is short of memory (see LOW_RAM_GB)."""
+    free = free_ram_gb()
+    if _pipes and 0 < free < LOW_RAM_GB:
+        _note(f"only {free:.1f} GB free memory: letting the models go until the next request")
+        import faceswap
+
+        unload()
+        faceswap.unload()
+
+
+def _pause() -> float:
+    return STEP_PAUSE if device() == "cuda" and gpu()[1] < 6 else 0.0
+
+
 def _progress(pipe: Any) -> dict[str, Any]:
-    """Pipeline arguments that report each finished step to on_step."""
-    if on_step is None:
+    """Pipeline arguments that report each finished step to on_step, and pause after it on a
+    small card (STEP_PAUSE)."""
+    pause = _pause()
+    if on_step is None and not pause:
         return {}
 
     def step_end(p: Any, i: int, _t: Any, kwargs: dict[str, Any]) -> dict[str, Any]:
         try:
-            on_step(i + 1, int(getattr(p, "num_timesteps", 0) or 0))
+            if on_step is not None:
+                on_step(i + 1, int(getattr(p, "num_timesteps", 0) or 0))
         except Exception:
             pass  # progress is a nicety; never let it stop a picture
+        if pause:
+            import torch
+
+            torch.cuda.synchronize()  # the step really done, then the card is free for a moment
+            time.sleep(pause)
         return kwargs
 
     return {"callback_on_step_end": step_end}

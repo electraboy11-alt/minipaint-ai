@@ -70,7 +70,9 @@ def _start() -> subprocess.Popen:
         _log_file = open(LOG, "ab")
     _log_file.write(time.strftime("\n%Y-%m-%d %H:%M:%S worker start\n").encode())
     _log_file.flush()
-    flags = getattr(subprocess, "CREATE_NO_WINDOW", 0) if os.name == "nt" else 0
+    # Windows: no console window, and a lower priority, so the computer stays usable while a
+    # picture is drawn (local_ai.gentle does the same elsewhere).
+    flags = (getattr(subprocess, "CREATE_NO_WINDOW", 0) | getattr(subprocess, "BELOW_NORMAL_PRIORITY_CLASS", 0)) if os.name == "nt" else 0
     return subprocess.Popen(
         [python(), *WORKER],
         cwd=HERE,
