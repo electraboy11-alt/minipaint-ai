@@ -885,3 +885,25 @@ def test_running_out_of_memory_draws_again_smaller_then_says_so(card, monkeypatc
 
     with pytest.raises(ValueError):  # other failures are not taken for memory
         local_ai._checked(broken)
+
+
+def test_a_new_picture_on_a_small_card_is_drawn_small_and_enlarged(card, monkeypatch):
+    import upscale
+
+    monkeypatch.setattr(upscale, "available", lambda: True)
+    card("NVIDIA GeForce GTX 1650", 4.0)
+    small, enlarged = local_ai.generate_side()
+    card("NVIDIA GeForce RTX 4090", 24.0)
+    monkeypatch.setattr(local_ai, "gen_model", lambda: "some/full-model")
+    monkeypatch.setattr(local_ai, "_is_turbo", lambda model: False)
+    big, not_enlarged = local_ai.generate_side()
+    assert small < big and enlarged and not not_enlarged
+
+
+def test_super_fast_draws_smaller_than_fast(card, monkeypatch):
+    card("NVIDIA GeForce GTX 1650", 4.0)
+    sides = {}
+    for name in ("superfast", "fast", "balanced"):
+        monkeypatch.setattr(local_ai, "speed_override", name)
+        sides[name] = local_ai.work_side()
+    assert sides["superfast"] < sides["fast"] <= sides["balanced"]

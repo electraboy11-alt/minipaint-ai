@@ -63,6 +63,7 @@ _face_id_missing = False
 # The largest side a fill is drawn at after the graphics card ran out of memory (see
 # _checked): kept until the app restarts, so the next pictures don't run out again. None: no cap.
 _side_cap: int | None = None
+side_override: int | None = None  # set by training (tuning.applied): its tries drawn this small
 OOM_SIDES = (512, 384)  # tried in turn after running out of memory, each smaller than before
 # The inpainting model's safety checker, run by _flagged instead of by the pipeline, which
 # would black the picture out before it can be looked at.
@@ -135,6 +136,9 @@ def _state() -> dict[str, Any]:
 # default); side: the size an area is drawn at (None: what the card manages); refine: the
 # last light pass; lines: following the person's lines (ControlNet).
 SPEEDS: dict[str, dict[str, Any]] = {
+    # Drawn small and few steps, then enlarged by the super-resolution network (_enlarge):
+    # like a game drawing at a low resolution and letting a network fill in the pixels.
+    "superfast": {"steps": 0.5, "side": 384, "refine": False, "lines": False, "tries": 1},
     "fast": {"steps": 0.6, "side": 512, "refine": False, "lines": False, "tries": 1},
     "balanced": {"steps": 1.0, "side": None, "refine": True, "lines": True, "tries": 2},
     "quality": {"steps": 1.5, "side": None, "refine": True, "lines": True, "tries": 3},
@@ -155,7 +159,7 @@ def speed() -> str:
 
 def set_speed(name: str) -> None:
     if name not in SPEEDS:
-        raise ValueError("speed must be fast, balanced or quality")
+        raise ValueError("speed must be superfast, fast, balanced or quality")
     data = _state()
     data["speed"] = name
     with open(STATE, "w", encoding="utf-8") as f:
@@ -665,7 +669,10 @@ def work_side() -> int:
     chosen = SPEEDS[speed()]
     if chosen["side"]:
         side = min(side, chosen["side"])
-    return min(side, _side_cap) if _side_cap else side
+    for cap in (_side_cap, side_override):
+        if cap:
+            side = min(side, cap)
+    return side
 
 
 def out_of_memory(e: BaseException) -> bool:
@@ -720,11 +727,28 @@ def _checked(make: Any, drawn: Any = lambda out: out) -> Any:
     return out
 
 
+# A new picture on a small card (or the processor) is drawn at 512 and enlarged twice by the
+# super-resolution network: about twice as fast as drawing at 768, and in less memory.
+GENERATE_SMALL = 512
+
+
+def generate_side() -> tuple[int, bool]:
+    """The long side a new picture is drawn at, and whether it is enlarged twice after."""
+    import upscale
+
+    small = device() == "cpu" or gpu()[1] < 6 or _is_turbo(gen_model())
+    if small or SPEEDS[speed()]["side"]:
+        return GENERATE_SMALL, upscale.available()
+    return 768, False
+
+
 def generate(prompt: str, api_size: str) -> bytes:
+    side, enlarge = generate_side()
+
     def make() -> Image.Image:
         pipe = _text2img()
         turbo = _is_turbo(gen_model())
-        w, h = size_for(api_size if api_size != "auto" else "1024x1024", 512 if turbo else 768)
+        w, h = size_for(api_size if api_size != "auto" else "1024x1024", side)
         return pipe(
             prompt=prompt,
             width=w,
@@ -735,7 +759,10 @@ def generate(prompt: str, api_size: str) -> bytes:
         ).images[0]
 
     with _lock:
-        return _png(_checked(make))
+        out = _checked(make)
+        if enlarge:
+            out = _enlarge(out, (out.width * 2, out.height * 2))
+        return _png(out)
 
 
 def edit(prompt: str, image: Image.Image, mask: Image.Image | None, strength: float | None = None, lines: bool | str = False,

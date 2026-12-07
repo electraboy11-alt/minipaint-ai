@@ -4,10 +4,12 @@ change, and "varsayılana dön" puts them back.
 
 An example is the photo to change, for "swap" the face photo too, and optionally the
 result the user wants (a target, e.g. made with another app). Each try runs the feature on
-every example at the fast speed with a set of values, scores what comes out (score), and
-the search (Optuna's TPE when it is installed, else random tries around the best so far)
-picks the next values. The first try is always the current settings, so the best is
-never worse than what the user has now.
+every example at the fast speed, drawn small (TRY_SIDE), with a set of values, scores what
+comes out (score), and the search (Optuna's TPE when it is installed, else random tries
+around the best so far) picks the next values. The first try is always the current
+settings. At the end the best few and the current settings are made once more at the
+user's own speed and size and ranked by that, so the best shown is never worse than what
+the user has now, as it will really come out.
 
 Scores, each 0..1:
     identity  the drawn face against the person (ArcFace): for swap the face photo's
@@ -37,6 +39,10 @@ TUNED = os.path.join(HERE, "tuned.json")
 MAX_TRIALS = 40
 MAX_EXAMPLES = 5
 TOP = 3
+# Tries are drawn this small (and at the fast speed): about twice as quick as 512. A picture
+# drawn at another size is another picture, so the best TOP and the settings in use are then
+# made again at the user's own speed and size, and ranked by that (run).
+TRY_SIDE = 384
 
 # Each searched setting: (module, name, low, high); a dict setting names its key after ":".
 SPACES: dict[str, dict[str, tuple[str, str, float, float]]] = {
@@ -123,22 +129,24 @@ def save(mode: str, values: dict[str, float] | None, path: str = TUNED) -> None:
 @contextlib.contextmanager
 def applied(mode: str, values: dict[str, float], fast: bool = False) -> Iterator[None]:
     """`values` (checked) in use inside the block, the old ones back after it; fast: the
-    fast speed meanwhile (a try is cheaper; the user's own speed is used for real work)."""
+    fast speed and TRY_SIDE meanwhile (a try is cheaper; the best are checked again at the
+    user's own speed, see run)."""
     import local_ai
 
     values = checked(mode, values)
     old = {key: _get(*SPACES[mode][key][:2]) for key in values}
-    speed = local_ai.speed_override
+    speed, side = local_ai.speed_override, local_ai.side_override
     try:
         for key, v in values.items():
             _set(*SPACES[mode][key][:2], v)
         if fast:
             local_ai.speed_override = "fast"
+            local_ai.side_override = TRY_SIDE
         yield
     finally:
         for key, v in old.items():
             _set(*SPACES[mode][key][:2], v)
-        local_ai.speed_override = speed
+        local_ai.speed_override, local_ai.side_override = speed, side
 
 
 # Scoring
@@ -297,31 +305,52 @@ def run(mode: str, examples: list[dict[str, Any]], trials: int,
     search = _Search(mode)
     start = current(mode)
     kept: list[dict[str, Any]] = []
-    baseline = None
+    steps = trials + TOP + 1  # the tries, then the best and the settings in use made again
     for i in range(trials):
         values = search.ask(start if i == 0 else None)
-        images, totals, parts_all = [], [], []
-        failed = None
-        with applied(mode, values, fast=True):
-            for ex in examples:
-                try:
-                    out = make(mode, ex)
-                except Exception as e:  # a try that fails scores nothing; the search goes on
-                    failed = f"{type(e).__name__}: {e}"
-                    break
-                parts = score(mode, out, ex)
-                totals.append(parts["score"])
-                parts_all.append(parts)
-                buf = io.BytesIO()
-                out.save(buf, "PNG")
-                images.append(buf.getvalue())
-        total = sum(totals) / len(totals) if totals and not failed else 0.0
-        search.tell(values, total)
-        if i == 0:
-            baseline = round(total, 4)
-        if not failed:
-            mean = {k: round(sum(p.get(k, 0) for p in parts_all) / len(parts_all), 4) for k in parts_all[0]}
-            kept.append({"values": values, "score": round(total, 4), "parts": mean, "images": images, "baseline": i == 0})
-            kept = sorted(kept, key=lambda r: -r["score"])[:TOP]
-        on_trial(i + 1, trials, kept[0]["score"] if kept else 0.0)
-    return {"baseline": baseline, "results": kept}
+        tried = _try(mode, values, examples, fast=True, make=make)
+        search.tell(values, tried["score"] if tried else 0.0)
+        if tried:
+            tried["baseline"] = i == 0
+            kept = sorted(kept + [tried], key=lambda r: -r["score"])[:TOP]
+        on_trial(i + 1, steps, kept[0]["score"] if kept else 0.0)
+    # Made again at the user's own speed and size: what each will really look like.
+    again = [r["values"] for r in kept]
+    if not any(_same(v, start) for v in again):
+        again.append(start)
+    checked_again: list[dict[str, Any]] = []
+    baseline = 0.0
+    for n, values in enumerate(again):
+        tried = _try(mode, values, examples, fast=False, make=make)
+        if tried is not None:
+            tried["baseline"] = _same(values, start)
+            if tried["baseline"]:
+                baseline = tried["score"]
+            checked_again.append(tried)
+        on_trial(trials + n + 1, trials + len(again), max((r["score"] for r in checked_again), default=0.0))
+    results = sorted(checked_again, key=lambda r: -r["score"])[:TOP]
+    return {"baseline": round(baseline, 4), "results": results}
+
+
+def _same(a: dict[str, float], b: dict[str, float]) -> bool:
+    return a.keys() == b.keys() and all(abs(a[k] - b[k]) < 1e-4 for k in a)
+
+
+def _try(mode: str, values: dict[str, float], examples: list[dict[str, Any]], fast: bool,
+         make: Callable[[str, dict[str, Any]], Image.Image]) -> dict[str, Any] | None:
+    """The examples made with `values` and scored: {"values", "score", "parts", "images"},
+    or None when one of them fails (a try that fails scores nothing; the search goes on)."""
+    images, parts_all = [], []
+    with applied(mode, values, fast=fast):
+        for ex in examples:
+            try:
+                out = make(mode, ex)
+            except Exception:
+                return None
+            parts_all.append(score(mode, out, ex))
+            buf = io.BytesIO()
+            out.save(buf, "PNG")
+            images.append(buf.getvalue())
+    total = sum(p["score"] for p in parts_all) / len(parts_all)
+    mean = {k: round(sum(p.get(k, 0) for p in parts_all) / len(parts_all), 4) for k in parts_all[0]}
+    return {"values": values, "score": round(total, 4), "parts": mean, "images": images}

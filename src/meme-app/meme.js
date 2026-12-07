@@ -1287,6 +1287,7 @@ updatePlaceholder();
 
 /** What each speed does, said when it is chosen. */
 const SPEED_NOTES = {
+	superfast: 'Hız: Süper hızlı. 384 pikselde, yarı adımla çizer, sonra büyütme modeli eksik pikselleri tamamlar (oyunlardaki çözünürlük büyütme gibi). En hızlısı ve en az bellek isteyeni; yüzün küçük ayrıntıları daha kaba olabilir.',
 	fast: 'Hız: Hızlı. Daha az adım (yaklaşık %40 daha kısa), daha küçük çizim; son rötuş ve çizgileri koruma kapalı. Sonuç biraz daha kaba olabilir.',
 	balanced: 'Hız: Dengeli. 20 adım, son rötuş ve çizgileri koruma açık (önerilen).',
 	quality: 'Hız: Kaliteli. %50 daha fazla adım: daha özenli ama daha yavaş. Çizim boyutu ekran kartının kaldırabildiği kadar kalır (4 GB kartta 640 piksel).',
@@ -2665,7 +2666,7 @@ function showPairs() {
 	$('tune-pairs').textContent = !images.length ? ''
 		: images.slice(0, 5).map((name, i) => (i + 1) + '. ' + name + (targets[i] ? ' → ' + targets[i] : '')).join(' · ')
 			+ (targets.length && targets.length !== images.length ? ' · Uyarı: hedef sayısı örnek sayısıyla aynı değil.' : '')
-			+ ' · Tahmini süre: ' + Math.round(n * Math.min(5, images.length) * 1) + '-' + Math.round(n * Math.min(5, images.length) * 2) + ' dakika.';
+			+ ' · Tahmini süre: ' + Math.round((n * 0.6 + 4 * 1.5) * Math.min(5, images.length)) + '-' + Math.round((n + 4 * 3) * Math.min(5, images.length)) + ' dakika (denemeler küçük boyutta; en iyi 3 ve şu anki ayar sonunda senin hızında bir kez daha yapılır).';
 }
 
 {

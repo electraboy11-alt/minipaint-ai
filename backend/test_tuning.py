@@ -22,9 +22,11 @@ def fake(monkeypatch):
     seen = []
 
     def make(mode, ex):
-        assert local_ai.speed() == "fast"  # tries run at the fast speed
         seen.append(tuning.current(mode))
+        make.speeds.append((local_ai.speed_override, local_ai.side_override))
         return Image.new("RGB", (8, 8))
+
+    make.speeds = []
 
     def score(mode, out, ex):
         miss = sum(abs(seen[-1][k] - GOAL[k]) / (hi - lo) for k, (_, _, lo, hi) in tuning.SPACES[mode].items())
@@ -40,6 +42,11 @@ def test_the_search_beats_the_settings_in_use_and_puts_them_back(fake):
     assert tuning.current("expression") == before and local_ai.speed_override is None
     assert found["results"][0]["score"] > found["baseline"]
     assert [r["score"] for r in found["results"]] == sorted((r["score"] for r in found["results"]), reverse=True)
+    # The tries are drawn small and fast; the best and the settings in use again as the user has it.
+    tries, again = fake.speeds[:25], fake.speeds[25:]
+    assert all(s == ("fast", tuning.TRY_SIDE) for s in tries)
+    assert again and all(s == (None, None) for s in again)
+    assert local_ai.side_override is None
     for r in found["results"]:
         for k, (_, _, lo, hi) in tuning.SPACES["expression"].items():
             assert lo <= r["values"][k] <= hi
@@ -55,7 +62,7 @@ def test_a_failing_try_scores_nothing_and_the_search_goes_on(fake):
         return fake(mode, ex)
 
     found = tuning.run("expression", [{"image": None}], 4, make=make)
-    assert len(calls) == 4 and len(found["results"]) == 3
+    assert len(found["results"]) == 3 and len(calls) > 4  # 4 tries, then the best made again
 
 
 def test_saved_values_are_held_to_their_ranges_and_can_be_removed(tmp_path):
@@ -123,3 +130,19 @@ def test_the_page_starts_training_follows_it_and_keeps_a_chosen_result(tmp_path,
     finally:
         backend.app.state._state.clear()
         backend.app.state._state.update(before)
+
+
+def test_the_best_is_ranked_by_how_it_comes_out_at_the_users_own_size(fake, monkeypatch):
+    """A setting that wins small but loses at full size is not shown first."""
+    def score(mode, out, ex):
+        values = tuning.current(mode)
+        small = local_ai.side_override is not None
+        # Small, higher strength looks better; at full size, lower strength does.
+        value = values["strength"] if small else 1 - values["strength"]
+        return {"identity": value, "score": value}
+
+    monkeypatch.setattr(tuning, "score", score)
+    found = tuning.run("expression", [{"image": None}], 12, make=fake)
+    best = found["results"][0]
+    assert best["score"] >= found["baseline"]
+    assert best["values"]["strength"] == min(r["values"]["strength"] for r in found["results"])

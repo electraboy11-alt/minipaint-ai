@@ -398,7 +398,7 @@ async def swap(image: UploadFile = File(...), face: UploadFile | None = File(Non
 
 @app.get("/api/speed")
 def get_speed() -> dict[str, Any]:
-    """The speed chosen for the local AI (fast, balanced, quality) and the choices."""
+    """The speed chosen for the local AI (superfast, fast, balanced, quality) and the choices."""
     return {"speed": local_ai.speed(), "choices": list(local_ai.SPEEDS)}
 
 
@@ -407,7 +407,7 @@ def post_speed(request: Request, speed: str = Form(...)) -> dict[str, Any]:
     """Chooses how fast against how good the local AI draws (from the app's own page only)."""
     check_own_origin(request)
     if speed not in local_ai.SPEEDS:
-        raise HTTPException(422, "speed must be fast, balanced or quality")
+        raise HTTPException(422, "speed must be superfast, fast, balanced or quality")
     try:
         local_ai.set_speed(speed)
     except OSError as e:
