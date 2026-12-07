@@ -19,6 +19,7 @@
 				<option value="quality">Kaliteli</option>
 			</select>
 		</label>
+		<button type="button" class="update-btn" id="brain" hidden aria-describedby="brain-state">Beyin <span class="brain-state" id="brain-state">kapalı</span></button>
 		<button type="button" class="update-btn" id="update" hidden>Güncelle<span class="dot" id="update-dot" hidden aria-hidden="true"></span></button>
 		<button type="button" class="icon-btn" id="settings" aria-label="Ayarlar (backend adresi)">
 			<svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="12" r="3"/><path d="M19.4 15a1.7 1.7 0 0 0 .3 1.8l.1.1a2 2 0 1 1-2.8 2.8l-.1-.1a1.7 1.7 0 0 0-1.8-.3 1.7 1.7 0 0 0-1 1.5V21a2 2 0 1 1-4 0v-.1a1.7 1.7 0 0 0-1.1-1.5 1.7 1.7 0 0 0-1.8.3l-.1.1a2 2 0 1 1-2.8-2.8l.1-.1a1.7 1.7 0 0 0 .3-1.8 1.7 1.7 0 0 0-1.5-1H3a2 2 0 1 1 0-4h.1a1.7 1.7 0 0 0 1.5-1.1 1.7 1.7 0 0 0-.3-1.8l-.1-.1a2 2 0 1 1 2.8-2.8l.1.1a1.7 1.7 0 0 0 1.8.3H9a1.7 1.7 0 0 0 1-1.5V3a2 2 0 1 1 4 0v.1a1.7 1.7 0 0 0 1 1.5 1.7 1.7 0 0 0 1.8-.3l.1-.1a2 2 0 1 1 2.8 2.8l-.1.1a1.7 1.7 0 0 0-.3 1.8V9a1.7 1.7 0 0 0 1.5 1H21a2 2 0 1 1 0 4h-.1a1.7 1.7 0 0 0-1.5 1z"/></svg>
@@ -191,6 +192,31 @@
 				<button type="button" id="update-retry" hidden>Yeniden dene</button>
 				<button type="button" id="update-save" hidden>Anahtarı kaydet</button>
 				<button type="button" class="primary" id="update-go" hidden>Şimdi güncelle</button>
+			</div>
+		</form>
+	</dialog>
+
+	<dialog class="painter" id="brain-dialog" aria-labelledby="brain-title">
+		<form method="dialog" id="brain-form">
+			<h2 id="brain-title">Beyin</h2>
+			<p class="painter-help">Beyin, kurallarımın anlamadığı, birkaç adımlı ya da fikir isteyen mesajları (“kaslı yap sonra üstüne yaz”, “komik bir yazı bul”) Google'ın ücretsiz Gemini modeline sorar ve uygulamanın araçlarıyla adım adım yapar. Basit komutlar yine internetsiz, anında çalışır.</p>
+			<p class="painter-help"><b>Gizlilik:</b> Google'a yalnızca yazdığın mesaj, son birkaç mesaj ve kaç fotoğraf olduğu gider; <b>fotoğraf asla gönderilmez</b>. Ücretsiz katmanda Google gönderilen yazıları ürünlerini geliştirmek için kullanabilir.</p>
+			<p class="painter-help" id="brain-text" role="status">Bakılıyor…</p>
+			<div id="brain-key-box">
+				<ol class="painter-help update-steps">
+					<li><b>aistudio.google.com</b> adresine Google hesabınla gir.</li>
+					<li><b>Get API key → Create API key</b>; kart bilgisi gerekmez.</li>
+					<li>Çıkan anahtarı (genelde <code>AIza…</code> ile başlar) aşağı yapıştır.</li>
+				</ol>
+				<label class="field">Gemini anahtarı <input id="brain-key" type="password" autocomplete="off" spellcheck="false" placeholder="AIza…"></label>
+				<p class="painter-help">Anahtar sadece bu bilgisayarda, <code>backend/.env</code> dosyasında saklanır; sayfaya geri gönderilmez.</p>
+			</div>
+			<label class="field">Model <input id="brain-model" type="text" autocomplete="off" spellcheck="false" placeholder="gemini-flash-lite-latest"></label>
+			<label class="check"><input id="brain-on" type="checkbox"> Beyin açık</label>
+			<div class="painter-tools">
+				<span class="spacer"></span>
+				<button type="button" id="brain-cancel">Kapat</button>
+				<button type="button" class="primary" id="brain-save">Kaydet</button>
 			</div>
 		</form>
 	</dialog>

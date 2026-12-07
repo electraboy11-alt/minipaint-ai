@@ -2,7 +2,7 @@
 // the change it asks for, not for a whole-picture edit.
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { route, faceFrom } from './router.js';
+import { route, faceFrom, wantsBrain, fromBrain, mergeCaption } from './router.js';
 
 test('a face is put on another person in the same photo, by where they stand', () => {
 	assert.deepEqual(pick(route('soldaki adamın yüzünü sağdakine koy')), { tool: 'swap', from: 'left', to: 'right', both: false });
@@ -55,4 +55,40 @@ test('a feeling asked for changes the expression of the face named, more or less
 	assert.equal(route('çok sinirli olsun').level, 'more');
 	assert.equal(route('sadece arka planı mavi yap').tool, 'background');  // "sad" inside a word
 	assert.equal(route('yakışıklı yap').tool, 'face');
+});
+
+test('only what the word rules cannot do goes to the brain', () => {
+	const asks = (text, photo = true) => wantsBrain(text, photo ? route(text) : null);
+	// Plain requests stay here, without the internet.
+	for (const text of ['kaslı yap', 'yüzümü koy', 'geri al', 'bir daha', 'üstüne "GÜÇ BENDE" yaz', 'sağdakini uykulu yap']) {
+		assert.equal(asks(text), false, text);
+	}
+	assert.equal(asks('bir kedi çiz', false), false);  // a picture made from words, as before
+	// Several steps, ideas, questions, and what the rules did not understand go to the brain.
+	for (const text of ['beni kaslı yap sonra üstüne yazı ekle', 'bu fotoğrafa komik bir yazı bul', 'şu an trend olan meme ne?', 'bunu düşünürken yap']) {
+		assert.equal(asks(text), true, text);
+	}
+	assert.equal(asks('komik bir meme fikri ver', false), true);
+});
+
+test('a planned step runs like the same request typed', () => {
+	assert.deepEqual(fromBrain({ tool: 'caption', top: 'ÜST', bottom: 'ALT' }).caption, 'ÜST | ALT');
+	assert.equal(fromBrain({ tool: 'caption', bottom: 'ALT' }).caption, ' | ALT');  // the bottom only
+	const typed = route('sağdakini uykulu yap');
+	const planned = fromBrain({ tool: 'expression', expression: 'sleepy', who: 'right' });
+	assert.deepEqual([planned.tool, planned.expression, planned.who], [typed.tool, typed.expression, typed.who]);
+	// "Çok" makes it stronger, as typed.
+	assert.ok(fromBrain({ tool: 'body', style: 'muscular', level: 'more' }).strength > fromBrain({ tool: 'body', style: 'muscular' }).strength);
+	assert.equal(fromBrain({ tool: 'swap', both: true }).both, true);
+	// Something it doesn't know, or a step missing what it needs, is not run.
+	assert.equal(fromBrain({ tool: 'thought_bubble' }), null);
+	assert.equal(fromBrain({ tool: 'hair' }), null);
+	assert.equal(fromBrain({ tool: 'expression', expression: 'evil' }), null);
+});
+
+test('a caption after a caption replaces its line and keeps the other', () => {
+	assert.equal(mergeCaption('ÜST', ' | ALT'), 'ÜST | ALT');
+	assert.equal(mergeCaption('ESKİ | ALT', 'YENİ'), 'YENİ | ALT');
+	assert.equal(mergeCaption('ÜST | ESKİ', ' | YENİ'), 'ÜST | YENİ');
+	assert.equal(mergeCaption(null, 'İLK'), 'İLK');
 });

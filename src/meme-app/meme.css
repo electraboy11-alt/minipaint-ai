@@ -253,3 +253,11 @@ textarea:focus { outline: none; }
 }
 .update-steps { padding-left: 20px; margin: 0 0 8px; }
 .update-steps li { margin: 4px 0; }
+
+/* The brain: its state beside its name, its plan as a numbered list. */
+.brain-state { font-size: 12px; color: var(--muted); }
+.plan { margin: 6px 0; padding-left: 22px; }
+.plan li { margin: 2px 0; }
+.check { display: flex; align-items: center; gap: 8px; margin-bottom: 10px; font-size: 15px; }
+.check input { width: 18px; height: 18px; accent-color: var(--accent); }
+.msg.note-only { color: var(--muted); font-size: 14px; }

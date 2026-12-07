@@ -17,6 +17,10 @@ Endpoints
                       -> {"image": base64 PNG}, the face with another expression (local only)
 - GET  /api/update    installed and newest version; POST /api/update installs it and restarts;
                       POST /api/update/token saves the GitHub token for that (backend/.env)
+- POST /api/brain     JSON {"message", "context"?, "history"?} -> {"reply", "steps", "question"}: the
+                      request planned as steps of the app's tools by Gemini (brain.py; only text is sent)
+- GET  /api/brain     {"configured", "enabled", "model", "today"} (never the key);
+                      POST /api/brain/settings saves the key, model, on/off (backend/.env)
 - POST /api/local-setup  start setup_local_ai.py (in its own window on Windows)
 - GET  /api/local-setup  {"running", "returncode"} of that setup
 
@@ -50,6 +54,7 @@ from fastapi.staticfiles import StaticFiles
 from PIL import Image, UnidentifiedImageError
 from pydantic import BaseModel, Field
 
+import brain
 import faces
 import faceswap
 import local_ai
@@ -382,6 +387,49 @@ def update_install(request: Request) -> dict[str, Any]:
 
         threading.Timer(1.0, restart).start()  # after this answer has gone out
     return {**done, "restarting": callable(restart)}
+
+
+class BrainRequest(BaseModel):
+    message: str = Field(min_length=1, max_length=brain.MAX_MESSAGE)
+    context: dict[str, Any] = Field(default_factory=dict)
+    history: list[dict[str, Any]] = Field(default_factory=list, max_length=50)
+
+
+# Tests replace this to avoid real calls to Google.
+app.state.brain_post = brain.default_post
+
+
+@app.post("/api/brain")
+def brain_plan(request: Request, body: BrainRequest) -> dict[str, Any]:
+    """The message planned as steps of the app's tools (from the app's own page only). When
+    the brain can't answer: 503 with {"kind", "message"} (no key, the free limit, offline),
+    and the page goes on with its own word rules."""
+    check_own_origin(request)
+    try:
+        return brain.plan(body.message, body.context, body.history, app.state.env_path or os.path.join(HERE, ".env"),
+                          app.state.brain_post)
+    except brain.BrainError as e:
+        raise HTTPException(503, {"kind": e.kind, "message": str(e)}) from e
+
+
+@app.get("/api/brain")
+def brain_settings() -> dict[str, Any]:
+    return brain.settings(app.state.env_path or os.path.join(HERE, ".env"))
+
+
+@app.post("/api/brain/settings")
+def brain_save(request: Request, key: str | None = Form(None), model: str | None = Form(None),
+               enabled: bool | None = Form(None)) -> dict[str, Any]:
+    """Saves the Gemini key, the model and on/off in backend/.env (from the app's own page only)."""
+    check_own_origin(request)
+    path = app.state.env_path or os.path.join(HERE, ".env")
+    try:
+        brain.save(path, key, model, enabled)
+    except ValueError as e:
+        raise HTTPException(422, str(e)) from e
+    except OSError as e:
+        raise HTTPException(500, f"ayar kaydedilemedi: {e}") from e
+    return brain.settings(path)
 
 
 @app.get("/api/progress")

@@ -5,7 +5,7 @@
  * no cost). Talks to the same Python backend as the editor (backend/), which holds the key.
  */
 import { LINE_HEIGHT, MAX_BOX_SHARE, MAX_SIZE_SHARE, fit_caption } from '../js/libs/meme-fit.js';
-import { route, faceFrom, people } from './router.js';
+import { route, faceFrom, people, wantsBrain, fromBrain, mergeCaption } from './router.js';
 
 const BACKEND_KEY = 'ai_backend_url';
 // Served by the backend itself (the desktop launcher): talk to the same address. Served by
@@ -411,10 +411,15 @@ export function drawCaptions(source, text, font = captionFont()) {
 	return out;
 }
 
-/** chosen: a mode picked from its button (else the typed text, which may name a mode). */
-async function submit(chosen = null) {
-	const text = chosen ? chosen.name : prompt.value.trim();
-	if (busy || !text) return;
+/** The last caption drawn: on which photo, its words and the result. */
+let lastCaption = null;
+
+/** chosen: a mode picked from its button (else the typed text, which may name a mode).
+ * planned: a step the brain planned (router fromBrain, with its `text` to show). True when a
+ * result came. */
+async function submit(chosen = null, planned = null) {
+	const text = planned ? planned.text : chosen ? chosen.name : prompt.value.trim();
+	if (busy || !text) return false;
 	if (captionMode && !current) {
 		const el = addMessage('bot', () => {});
 		showError(el, 'Önce + ile bir fotoğraf ekle ya da bir görsel oluştur.');
@@ -423,7 +428,7 @@ async function submit(chosen = null) {
 	// A face swap needs the photo of the face: the one added beside the photo, else asked for
 	// first, with a button (opening the file picker needs a click); the swap starts when it is chosen.
 	let swapLook = null;
-	if (!chosen && !captionMode) {
+	if (!chosen && !planned && !captionMode) {
 		const asked = route(text);
 		if (asked.tool === 'undo') {
 			userMessage(text, null);
@@ -437,12 +442,21 @@ async function submit(chosen = null) {
 			// The same request on the same photo again: another try (another seed).
 			if (lastRun.input) setCurrent(lastRun.input, 'Bu fotoğraf düzenlenecek');
 			if (lastRun.face) setFacePhoto(lastRun.face);
+			if (lastRun.planned) return submit(null, lastRun.planned);
 			if (lastRun.chosen) return submit(lastRun.chosen);
 			prompt.value = lastRun.text;
 			return submit();
 		}
+		// Several steps, ideas, a question, or not understood: the brain plans it (when it is on).
+		if (brainOn && !paintMask && !skipBrain && wantsBrain(text, current ? asked : null)) {
+			prompt.value = '';
+			autoGrow();
+			return askBrain(text);
+		}
 	}
-	if (!chosen && !captionMode && current && !paintMask) {
+	const shownAlready = skipBrain;
+	skipBrain = false;
+	if (!chosen && !planned && !captionMode && current && !paintMask) {
 		const asked = route(text);
 		// People in this photo ("soldakinin yüzünü sağdakine koy", "yüzlerini değiştir"): the
 		// face is taken from the photo itself. With two photos or more the places name photos.
@@ -480,19 +494,22 @@ async function submit(chosen = null) {
 	}
 	busy = true;
 	send.disabled = true;
-	lastRun = { text, chosen, input: current, face: facePhoto };
-	const mode = captionMode ? null : chosen || swapLook || modeIn(text);
+	lastRun = { text, chosen, planned, input: current, face: facePhoto };
+	const mode = captionMode || planned ? null : chosen || swapLook || modeIn(text);
 	// A photo and free text: pick the tool for it (background, hair, body, a caption, ...).
-	const routed = !captionMode && !mode && current ? route(text) : null;
-	const tool = routed && (routed.tool === 'caption' || (!paintMask && routed.tool !== 'edit')) ? routed : null;
+	const routed = planned || (!captionMode && !mode && current ? route(text) : null);
+	const tool = planned ? (['edit', 'create'].includes(planned.tool) ? null : planned)
+		: routed && (routed.tool === 'caption' || (!paintMask && routed.tool !== 'edit')) ? routed : null;
 	// What the request was taken for, so a misunderstanding shows at once.
-	const shown = tool ? text + ' → ' + tool.label
+	const shown = planned ? text
+		: tool ? text + ' → ' + tool.label
 		: mode && mode.samePhoto ? text + ' → ' + (mode.both ? 'yüzler yer değiştiriyor' : 'bu fotoğraftaki yüz taşınıyor')
 		: mode && current && !paintMask ? text + (mode.area ? '' : ' (yüz aynı kalır)')
 		: routed && routed.tool === 'edit' && !paintMask ? text + ' → tüm fotoğraf değişiyor (yüz, vücut, saç ya da arka plan isteği diye anlamadım)'
 		: text;
-	userMessage(shown, captionMode ? null : current && paintMask ? withPaint(current, paintMask) : current, mode && mode.face);
-	if (!chosen) prompt.value = '';
+	if (planned) say(shown);
+	else if (!shownAlready) userMessage(shown, captionMode ? null : current && paintMask ? withPaint(current, paintMask) : current, mode && mode.face);
+	if (!chosen && !planned) prompt.value = '';
 	autoGrow();
 	let note = null;
 	if (!captionMode) await healthChecked.catch(() => null);
@@ -504,25 +521,37 @@ async function submit(chosen = null) {
 	}
 	const el = workingMessage(note);
 	const stopProgress = localAI && !captionMode ? watchProgress(el) : () => {};
+	let ok = false;
 	try {
 		if (captionMode || (tool && tool.tool === 'caption')) {
 			if (document.fonts && document.fonts.load) {
 				await document.fonts.load('bold 40px ' + captionFont()).catch(() => null);
 			}
-			const words = tool ? tool.caption : text;
-			showResult(el, drawCaptions(current, words), 'Meme: ' + words);
+			// Right after a caption: drawn again on the photo before it, not over the old words.
+			const again = lastCaption && lastCaption.result === current;
+			const base = again ? lastCaption.base : current;
+			const words = again ? mergeCaption(lastCaption.words, tool ? tool.caption : text) : tool ? tool.caption : text;
+			const drawn = drawCaptions(base, words);
+			showResult(el, drawn, 'Meme: ' + words);
+			lastCaption = { base, words, result: drawn };
+			ok = true;
 		} else if (tool) {
 			lastPromptUsed = null;
 			resultNote = null;
 			showResult(el, await toolRequest(tool), 'Yapay zekâ sonucu: ' + text);
+			ok = true;
 			showNote(el);
 		} else {
 			lastPromptUsed = null;
 			resultNote = null;
 			resultFit = null;  // set again by a head swap (swapRequest)
-			showResult(el, await (mode ? modeRequest(mode, text) : aiRequest(text)), 'Yapay zekâ sonucu: ' + text);
+			const made = mode ? modeRequest(mode, text)
+				: planned ? aiRequest(planned.prompt, null, null, false, planned.tool === 'create' ? null : current)
+					: aiRequest(text);
+			showResult(el, await made, 'Yapay zekâ sonucu: ' + text);
+			ok = true;
 			showNote(el);
-			if (lastPromptUsed && lastPromptUsed !== text) {
+			if (!planned && lastPromptUsed && lastPromptUsed !== text) {
 				const used = document.createElement('p');
 				used.className = 'note';
 				used.textContent = 'Modele İngilizce gitti: “' + lastPromptUsed + '”';
@@ -538,6 +567,143 @@ async function submit(chosen = null) {
 		send.disabled = false;
 		prompt.focus();
 	}
+	return ok;
+}
+
+/* The brain (backend /api/brain, Gemini): what the word rules can't do is planned there as
+ * steps of the tools here, run one after another, each on the last result. Only text goes
+ * out: the message, the last messages and how many photos there are, never a photo. */
+let brainOn = false;
+/** The conversation with the brain so far (text only), for "yazıyı değiştir" and the like. */
+const brainHistory = [];
+/** Set to run a message with the word rules after the brain could not answer it. */
+let skipBrain = false;
+
+async function askBrain(text) {
+	userMessage(text, current);
+	busy = true;
+	send.disabled = true;
+	const el = workingMessage('Beyin düşünüyor…');
+	let answer = null;
+	let why = null;
+	try {
+		const r = await fetch(backendUrl() + '/api/brain', {
+			method: 'POST',
+			headers: { 'Content-Type': 'application/json' },
+			body: JSON.stringify({
+				message: text.slice(0, 1000),
+				context: { photos: photos.length, current: photos.indexOf(current) + 1 || null, face_photo: !!facePhoto },
+				history: brainHistory.slice(-10),
+			}),
+		});
+		const j = await r.json().catch(() => null);
+		if (r.ok && j) answer = j;
+		else why = j && j.detail ? (j.detail.message || (typeof j.detail === 'string' ? j.detail : 'HTTP ' + r.status)) : 'HTTP ' + r.status;
+	} catch (e) {
+		why = 'uygulamaya ulaşılamadı';
+	}
+	busy = false;
+	send.disabled = false;
+	if (!answer) {
+		// The brain is not there (no key, the free limit, offline): the word rules do what they can.
+		el.className = 'msg bot note-only';
+		el.removeAttribute('aria-label');
+		el.textContent = 'Beyin şu an cevap veremedi: ' + why + '. Kendi kurallarımla deniyorum.';
+		skipBrain = true;
+		prompt.value = text;
+		return submit();
+	}
+	const steps = (answer.steps || []).map((step) => ({ step, tool: fromBrain(step) }));
+	brainHistory.push({ role: 'user', text });
+	brainHistory.push({ role: 'model', text: [answer.reply, steps.length ? '[adımlar: ' + steps.map(({ step }) => JSON.stringify(step)).join(', ') + ']' : '',
+		answer.question ? '[soru: ' + answer.question.text + ' ' + (answer.question.options || []).join(' / ') + ']' : ''].filter(Boolean).join(' ') });
+	while (brainHistory.length > 20) brainHistory.shift();
+	showPlan(el, answer, steps);
+	return runPlan(steps);
+}
+
+/** The brain's answer: what it says, the steps it planned, its question with choices. */
+function showPlan(el, answer, steps) {
+	el.className = 'msg bot';
+	el.removeAttribute('aria-label');
+	el.textContent = '';
+	const question = answer.question;
+	if (answer.reply && !(question && answer.reply.trim() === question.text.trim())) {
+		const p = document.createElement('p');
+		p.textContent = answer.reply;
+		el.appendChild(p);
+	}
+	if (steps.length) {
+		const list = document.createElement('ol');
+		list.className = 'plan';
+		for (const { tool } of steps) {
+			const li = document.createElement('li');
+			li.textContent = tool ? tool.label : 'Bu adımı yapamıyorum (uygulamada yok)';
+			list.appendChild(li);
+		}
+		el.appendChild(list);
+	}
+	if (question) {
+		const p = document.createElement('p');
+		p.textContent = question.text;
+		el.appendChild(p);
+		const actions = document.createElement('div');
+		actions.className = 'actions';
+		for (const option of question.options || []) {
+			const b = document.createElement('button');
+			b.type = 'button';
+			b.textContent = option;
+			b.addEventListener('click', () => {
+				if (busy) return;
+				prompt.value = option;
+				submit();
+			});
+			actions.appendChild(b);
+		}
+		el.appendChild(actions);
+		if (actions.firstChild) setTimeout(() => actions.firstChild.focus(), 0);
+	}
+	if (!el.childNodes.length) el.textContent = 'Bunu anlayamadım; başka türlü yazar mısın?';
+	const note = document.createElement('p');
+	note.className = 'note';
+	note.textContent = 'Beyin (Gemini) planladı; fotoğraf gönderilmedi.';
+	el.appendChild(note);
+	scrollDown();
+}
+
+/** The steps one after another, each on the last result; stops at the first that fails. */
+async function runPlan(steps) {
+	const n = steps.length;
+	for (let i = 0; i < n; i++) {
+		const { tool } = steps[i];
+		if (!tool) continue;
+		const text = (n > 1 ? 'Adım ' + (i + 1) + '/' + n + ': ' : '') + tool.label
+			+ (tool.tool === 'caption' ? ' “' + tool.caption.replace(/^ \| /, '') + '”' : '');
+		if (tool.tool === 'undo') { undo(); continue; }
+		if (tool.tool !== 'create' && !current) { say('“' + tool.label + '” için önce + ile bir fotoğraf ekle.'); return false; }
+		let ok;
+		if (tool.tool === 'swap') {
+			const look = LOOKS.find((l) => l.area === 'swap' && l.mode === tool.mode);
+			if (tool.both || (tool.from && !facePhoto)) {
+				const other = { left: 'right', right: 'left' }[tool.from] || null;
+				ok = await submit({ ...look, face: null, samePhoto: true, everyone: false, both: tool.both, person: tool.to || other, sourcePerson: tool.from });
+			} else if (facePhoto) {
+				ok = await submit({ ...look, face: facePhoto, everyone: tool.everyone, person: tool.to });
+			} else {
+				faceTarget = tool.to;
+				askForFace(tool.everyone, tool.mode);
+				if (i < n - 1) say('Yüz fotoğrafını seçince yüz değişecek; kalan adımları sonra yeniden iste.');
+				return false;
+			}
+		} else {
+			ok = await submit(null, { ...tool, text });
+		}
+		if (!ok) {
+			if (i < n - 1) say('Bu adım olmadığı için kalan adımları yapmadım.');
+			return false;
+		}
+	}
+	return true;
 }
 
 function autoGrow() {
@@ -1801,5 +1967,75 @@ updateModes();
 			} catch (e) { /* still restarting */ }
 		}
 		text.textContent = 'Kuruldu ama uygulama yeniden açılmadı. Masaüstündeki simgeden aç.';
+	});
+}
+
+/* Beyin: turns the brain on or off and keeps its Gemini key (backend /api/brain/settings);
+ * the key is typed in here once and kept by the backend only. */
+{
+	const button = $('brain');
+	const dialog = $('brain-dialog');
+	const text = $('brain-text');
+	const keyInput = $('brain-key');
+	const modelInput = $('brain-model');
+	const onBox = $('brain-on');
+	const save = $('brain-save');
+
+	function render(s) {
+		brainOn = !!(s && s.enabled);
+		$('brain-state').textContent = brainOn ? 'açık' : 'kapalı';
+		if (!s) { text.textContent = 'Beyin ayarları alınamadı: uygulama kapalı olabilir.'; return; }
+		modelInput.value = s.model || '';
+		onBox.checked = s.enabled || !s.configured;
+		keyInput.placeholder = s.configured ? 'Kayıtlı (değiştirmek için yenisini yapıştır)' : 'AIza…';
+		text.textContent = !s.configured ? 'Beyni açmak için bir Gemini anahtarı gerekiyor (ücretsiz).'
+			: (s.enabled ? 'Beyin açık.' : 'Beyin kapalı.') + ' Bugün ' + s.today + ' istek gitti (ücretsiz katmanda günde birkaç yüz istek hakkı var).';
+	}
+
+	async function load() {
+		try {
+			const r = await fetch(backendUrl() + '/api/brain');
+			return r.ok ? await r.json() : null;
+		} catch (e) {
+			return null;
+		}
+	}
+
+	(async () => {
+		const s = await load();
+		if (!s) return;  // an older backend: no brain
+		button.hidden = false;
+		render(s);
+	})();
+
+	button.addEventListener('click', async () => {
+		text.textContent = 'Bakılıyor…';
+		dialog.showModal();
+		render(await load());
+	});
+	$('brain-cancel').addEventListener('click', () => { dialog.close(); button.focus(); });
+	// Enter in a box would close the dialog (a form in a dialog) without saving: save instead.
+	$('brain-form').addEventListener('submit', (e) => { e.preventDefault(); save.click(); });
+
+	save.addEventListener('click', async () => {
+		const body = new FormData();
+		if (keyInput.value.trim()) body.append('key', keyInput.value.trim());
+		body.append('model', modelInput.value.trim());
+		body.append('enabled', onBox.checked ? 'true' : 'false');
+		save.disabled = true;
+		text.textContent = 'Kaydediliyor…';
+		try {
+			const r = await fetch(backendUrl() + '/api/brain/settings', { method: 'POST', body });
+			const j = await r.json().catch(() => null);
+			if (!r.ok) text.textContent = 'Kaydedilemedi: ' + (j && j.detail ? j.detail : 'HTTP ' + r.status);
+			else {
+				keyInput.value = '';
+				render(j);
+				text.textContent = 'Kaydedildi. ' + text.textContent;
+			}
+		} catch (e) {
+			text.textContent = 'Kaydedilemedi: uygulamaya ulaşılamadı.';
+		}
+		save.disabled = false;
 	});
 }

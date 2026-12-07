@@ -220,3 +220,97 @@ export function route(text) {
 	}
 	return { tool: 'edit', label: 'Tüm fotoğraf değişiyor' };
 }
+
+// The brain (backend brain.py, Gemini) is asked only for what these rules can't do well:
+// a request not understood, one with several steps, or one wanting ideas or an answer.
+const STEPS = has(['sonra', 'ardindan', 'daha sonra', 'bir de\\b', 'ustune de', 'ayrica', 'then', 'after that']);
+const IDEAS = has(['komik', 'espri', 'fikir', 'oner', 'ne yazsam', 'ne yazayim', 'yazi bul', 'bir yazi', 'caption bul', 'ne yapalim', 'trend', 'idea', 'suggest', 'funny']);
+const QUESTION = /\?\s*$|^\W*(nasil|neden|niye|ne zaman|hangi|kac|yapabilir mi|ne yap|what|how|why|can you)\b/;
+
+/** Whether `text` goes to the brain: `routed` is route(text) (or null without a photo).
+ * Undo, "bir daha" and a quoted caption stay here; so does a plain request the rules know. */
+export function wantsBrain(text, routed) {
+	const t = fold(text);
+	if (routed && ['undo', 'repeat', 'caption'].includes(routed.tool)) return false;
+	if (STEPS.test(t) || IDEAS.test(t) || QUESTION.test(t)) return true;
+	return !!routed && routed.tool === 'edit';
+}
+
+function levelled(strength, level) {
+	if (level === 'less') return Math.round(strength * 0.7 * 100) / 100;
+	if (level === 'more') return Math.min(0.95, Math.round(strength * 1.2 * 100) / 100);
+	return strength;
+}
+
+const BODY_STYLE = {
+	muscular: 'muscular man, bodybuilder physique, broad shoulders, big arms, ',
+	fit: 'fit athletic man, toned body, lean muscles, ',
+	slim: 'slim man, slender body, lean, ',
+};
+
+/** A step the brain planned ({ tool, ...its arguments }, see brain.py TOOLS) as the tool
+ * object route() makes, so it runs the same way; null for a step it doesn't know. */
+export function fromBrain(step) {
+	return planned(step) || null;
+}
+
+function planned(step) {
+	const who = step.who || null;
+	const d = (step.description || '').trim();
+	switch (step.tool) {
+		case 'caption': {
+			const top = (step.top || '').trim();
+			const bottom = (step.bottom || '').trim();
+			if (!top && !bottom) return null;
+			return { tool: 'caption', caption: bottom ? top + ' | ' + bottom : top, label: 'Yazı ekleniyor' };
+		}
+		case 'background':
+			return d && { tool: 'background', area: 'background', strength: 1.0, prompt: d + ', background scenery' + PHOTO, label: 'Arka plan değişiyor, kişi aynı kalır' };
+		case 'clothes':
+			return d && { tool: 'clothes', area: 'body', who, strength: 0.95, prompt: d + PHOTO, label: 'Kıyafet değişiyor, yüz ve arka plan aynı kalır' };
+		case 'hair':
+			return d && { tool: 'hair', area: 'hair', who, strength: levelled(0.85, step.level), prompt: d + PHOTO, label: 'Saç değişiyor, yüz aynı kalır' };
+		case 'expression': {
+			const feeling = EXPRESSIONS.find(([key]) => key === step.expression);
+			return feeling && { tool: 'expression', expression: feeling[0], who, level: step.level || '', label: 'İfade değişiyor: ' + feeling[1] + ', kişi aynı kalır' };
+		}
+		case 'face':
+			return d && { tool: 'face', area: 'face', who, strength: levelled(0.75, step.level), prompt: d + PHOTO, label: 'Yüze ekleniyor' };
+		case 'body': {
+			if (!BODY_STYLE[step.style]) return null;
+			const strong = step.style !== 'slim';
+			return {
+				tool: 'body', area: 'muscles', who, strength: levelled(0.8, step.level), chest: strong ? levelled(0.55, step.level) : 0,
+				prompt: BODY_STYLE[step.style] + 'smooth clean skin, same clothes, same pose, same lighting' + PHOTO, label: 'Vücut değişiyor, yüz ve arka plan aynı kalır',
+			};
+		}
+		case 'swap':
+			return {
+				tool: 'swap', mode: ['paste', 'head'].includes(step.mode) ? step.mode : 'swap', everyone: !!step.everyone, both: !!step.both,
+				from: step.from_who || null, to: step.to_who || null, label: step.both ? 'Yüzler yer değiştiriyor' : 'Yüz değiştiriliyor',
+			};
+		case 'sharpen':
+			return { tool: 'sharpen', label: 'Netleştiriliyor' };
+		case 'fix':
+			return { tool: 'fix', area: 'muscles', strength: 0.35, prompt: 'high quality photo, natural skin texture, correct anatomy, natural proportions' + PHOTO, label: 'Rötuş yapılıyor' };
+		case 'edit':
+			return d && { tool: 'edit', prompt: d, label: 'Tüm fotoğraf değişiyor' };
+		case 'create':
+			return d && { tool: 'create', prompt: d, label: 'Görsel oluşturuluyor' };
+		case 'undo':
+			return { tool: 'undo', label: 'Geri alındı' };
+		default:
+			return null;
+	}
+}
+
+/** A new caption ("top | bottom", " | bottom" or "top") over the last one, the line it does
+ * not give kept: "üstüne X yaz" then "altına Y yaz" keeps X; a new top replaces the old top. */
+export function mergeCaption(last, next) {
+	const parts = (c) => { const [top = '', ...rest] = c.split('|'); return [top.trim(), rest.join('|').trim()]; };
+	const [oldTop, oldBottom] = parts(last || '');
+	const [top, bottom] = parts(next);
+	const t = top || oldTop;
+	const b = bottom || oldBottom;
+	return b ? t + ' | ' + b : t;
+}

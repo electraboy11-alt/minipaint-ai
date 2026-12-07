@@ -1,0 +1,184 @@
+"""The brain's planning loop against a fake Gemini: what is sent (text only, the key in a
+header), how calls become steps, and how it fails (no key, the free limit, offline)."""
+
+import json
+
+import pytest
+from fastapi.testclient import TestClient
+
+import app as backend
+import brain
+
+KEY = "AIzaSyTESTtestTESTtestTESTtestTESTtes12"
+
+
+def call(name, **args):
+    return {"functionCall": {"name": name, "args": args}}
+
+
+def turn(*parts, finish="STOP"):
+    return 200, {"candidates": [{"content": {"role": "model", "parts": list(parts)}, "finishReason": finish}]}
+
+
+class Gemini:
+    """Answers each request with the next of `answers`, keeping what was sent."""
+
+    def __init__(self, *answers):
+        self.answers = list(answers)
+        self.sent = []
+
+    def __call__(self, url, headers, body):
+        self.sent.append((url, headers, json.loads(json.dumps(body))))
+        if not self.answers:
+            return turn({"text": "Tamam."})
+        answer = self.answers.pop(0)
+        if isinstance(answer, Exception):
+            raise answer
+        return answer
+
+
+@pytest.fixture
+def env(tmp_path, monkeypatch):
+    for k in ("GEMINI_API_KEY", "BRAIN_MODEL", "BRAIN"):
+        monkeypatch.delenv(k, raising=False)
+    path = tmp_path / ".env"
+    path.write_text(f"AI_PROVIDER=local\nGEMINI_API_KEY={KEY}\n", encoding="utf-8")
+    return str(path)
+
+
+def plan(env, gemini, message, **context):
+    return brain.plan(message, context, [], env, gemini)
+
+
+def test_steps_in_one_request_are_planned_in_order_and_each_answered(env):
+    # "kaslı yap sonra üstüne yaz": two calls in one turn, then the model's closing words.
+    gemini = Gemini(turn(call("body", style="muscular", level="more"), call("caption", top="GÜÇ BENDE")),
+                    turn({"text": "Önce kaslı yapıyorum, sonra yazıyı ekliyorum."}))
+    out = plan(env, gemini, "beni çok kaslı yap sonra üstüne güç bende yaz", photos=1)
+    assert out["steps"] == [{"tool": "body", "style": "muscular", "level": "more"}, {"tool": "caption", "top": "GÜÇ BENDE"}]
+    assert out["reply"].startswith("Önce kaslı") and out["question"] is None
+    # The second request carries the model's turn as it came and one answer per call.
+    contents = gemini.sent[1][2]["contents"]
+    assert contents[-2]["role"] == "model" and len(contents[-2]["parts"]) == 2
+    assert [p["functionResponse"]["name"] for p in contents[-1]["parts"]] == ["body", "caption"]
+
+
+def test_only_text_and_facts_go_to_google_and_the_key_only_in_a_header(env):
+    gemini = Gemini(turn({"text": "Merhaba!"}))
+    plan(env, gemini, "selam", photos=2, face_photo=True)
+    url, headers, body = gemini.sent[0]
+    assert url.startswith("https://generativelanguage.googleapis.com/") and brain.DEFAULT_MODEL in url
+    assert headers["x-goog-api-key"] == KEY
+    sent = json.dumps(body, ensure_ascii=False)
+    assert KEY not in sent and KEY not in url
+    assert "inlineData" not in sent and "fileData" not in sent  # no picture, ever
+    assert "Fotoğraf sayısı: 2" in sent and "Yüz fotoğrafı eklendi" in sent
+    # The content rules are in the instructions.
+    assert "çıplak" in body["systemInstruction"]["parts"][0]["text"]
+
+
+def test_ideas_come_back_as_a_question_with_choices(env):
+    gemini = Gemini(turn({"text": "Şunlardan biri olabilir:"},
+                         call("ask_user", question="Hangisi?", options=["PAZARTESİ SENDROMU", "MONSTER ŞART", "DERS Mİ?"])))
+    out = plan(env, gemini, "bu fotoğrafa komik bir yazı bul", photos=1)
+    assert out["steps"] == [] and out["question"]["options"][1] == "MONSTER ŞART"
+    assert len(gemini.sent) == 1  # a question ends the plan: the user answers next
+
+
+def test_the_conversation_so_far_goes_along_for_follow_ups(env):
+    gemini = Gemini(turn(call("caption", top="YENİ YAZI")))
+    history = [{"role": "user", "text": "üstüne bir şey yaz"}, {"role": "model", "text": "[adımlar: caption(top=ESKİ YAZI)]"}]
+    out = brain.plan("yazıyı değiştir, daha komik olsun", {"photos": 1}, history, env, gemini)
+    contents = gemini.sent[0][2]["contents"]
+    assert [c["role"] for c in contents] == ["user", "model", "user"] and "ESKİ YAZI" in contents[1]["parts"][0]["text"]
+    assert out["steps"] == [{"tool": "caption", "top": "YENİ YAZI"}]
+
+
+def test_a_wrong_call_goes_back_to_the_model_with_what_is_wrong(env):
+    gemini = Gemini(turn(call("expression", expression="evil")), turn(call("expression", expression="angry", who="right")),
+                    turn({"text": "Sağdakini sinirli yapıyorum."}))
+    out = plan(env, gemini, "sağdakini şeytani yap", photos=1)
+    assert out["steps"] == [{"tool": "expression", "expression": "angry", "who": "right"}]
+    error = gemini.sent[1][2]["contents"][-1]["parts"][0]["functionResponse"]["response"]["error"]
+    assert "expression must be one of" in error
+
+
+def test_a_refusal_plans_nothing(env):
+    gemini = Gemini(turn({"text": "Bunu yapamam, ama onu süper kahraman yapabilirim."}))
+    out = plan(env, gemini, "bu adamı engelli diye aşağılayan bir meme yap", photos=1)
+    assert out["steps"] == [] and "yapamam" in out["reply"]
+
+
+def test_what_the_app_cannot_do_yet_is_said_not_faked(env):
+    # A thought bubble has no tool: the model can only say so; an invented tool is refused.
+    gemini = Gemini(turn(call("thought_bubble", base="img_1")), turn({"text": "Düşünce balonu henüz yok."}))
+    out = plan(env, gemini, "bunu düşünürken yap", photos=2)
+    assert out["steps"] == []
+    assert "unknown tool" in gemini.sent[1][2]["contents"][-1]["parts"][0]["functionResponse"]["response"]["error"]
+
+
+def test_a_plan_stops_after_the_most_steps(env):
+    gemini = Gemini(*[turn(call("sharpen")) for _ in range(brain.MAX_STEPS + 3)])
+    out = plan(env, gemini, "durmadan netleştir", photos=1)
+    assert len(out["steps"]) == brain.MAX_STEPS
+    assert len(gemini.sent) == brain.MAX_STEPS + 1 and out["reply"]
+
+
+@pytest.mark.parametrize("status, kind", [(429, "limit"), (403, "key"), (404, "answer"), (500, "answer")])
+def test_a_refused_request_says_why(env, status, kind):
+    gemini = Gemini((status, {"error": {"message": "nope"}}))
+    with pytest.raises(brain.BrainError) as e:
+        plan(env, gemini, "trend meme bul", photos=0)
+    assert e.value.kind == kind and KEY not in str(e.value)
+
+
+def test_without_a_key_or_turned_off_nothing_is_sent(env):
+    gemini = Gemini()
+    brain.save(env, enabled=False)
+    with pytest.raises(brain.BrainError) as e:
+        plan(env, gemini, "selam")
+    assert e.value.kind == "key"
+    brain.save(env, key="", enabled=True)
+    with pytest.raises(brain.BrainError):
+        plan(env, gemini, "selam")
+    assert gemini.sent == []
+
+
+def test_settings_are_kept_in_the_env_file_and_the_key_is_never_shown(env):
+    brain.save(env, model="gemini-3.5-flash-lite")
+    shown = brain.settings(env)
+    assert shown["configured"] and shown["enabled"] and shown["model"] == "gemini-3.5-flash-lite"
+    assert KEY not in json.dumps(shown)
+    text = open(env, encoding="utf-8").read()
+    assert "AI_PROVIDER=local" in text and text.count("GEMINI_API_KEY=") == 1
+    with pytest.raises(ValueError):
+        brain.save(env, key="not a key")
+    with pytest.raises(ValueError):
+        brain.save(env, model="../../etc")
+    brain.save(env, model="")
+    assert brain.settings(env)["model"] == brain.DEFAULT_MODEL
+
+
+def test_requests_made_today_are_counted(env):
+    before = brain.usage(env)
+    plan(env, Gemini(turn(call("sharpen")), turn({"text": "Tamam."})), "netleştir", photos=1)
+    assert brain.usage(env) == before + 2
+
+
+def test_the_page_gets_the_plan_or_why_not_and_only_from_its_own_origin(env, monkeypatch):
+    monkeypatch.setattr(backend.app.state, "env_path", env)
+    gemini = Gemini(turn(call("hair", description="blonde hair")), turn({"text": "Tamam."}), (429, None))
+    monkeypatch.setattr(backend.app.state, "brain_post", gemini)
+    own = TestClient(backend.app, base_url="http://localhost:8787")
+    r = own.post("/api/brain", json={"message": "sarışın yap", "context": {"photos": 1}})
+    assert r.status_code == 200 and r.json()["steps"] == [{"tool": "hair", "description": "blonde hair"}]
+    r = own.post("/api/brain", json={"message": "trend meme bul"})
+    assert r.status_code == 503 and r.json()["detail"]["kind"] == "limit"
+    r = own.post("/api/brain", json={"message": "x"}, headers={"origin": "https://evil.example"})
+    assert r.status_code == 403
+    r = own.post("/api/brain/settings", data={"key": "AIzaSyOTHERotherOTHERotherOTHERothe99"}, headers={"origin": "https://evil.example"})
+    assert r.status_code == 403
+    r = own.get("/api/brain")
+    assert r.json()["configured"] and KEY not in r.text
+    r = own.post("/api/brain/settings", data={"enabled": "false"})
+    assert r.status_code == 200 and not r.json()["enabled"]
