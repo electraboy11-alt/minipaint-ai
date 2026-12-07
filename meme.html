@@ -87,6 +87,14 @@
 			<span class="modes-title" id="looks-title">Görünüm (arka plan aynı kalır):</span>
 			<span id="look-list"></span>
 		</div>
+		<div class="modes" id="effects" role="group" aria-labelledby="effects-title" hidden>
+			<span class="modes-title" id="effects-title">Efektler (yapay zekâsız):</span>
+			<span id="effect-list"></span>
+		</div>
+		<div class="modes" id="recipes" role="group" aria-labelledby="recipes-title" hidden>
+			<span class="modes-title" id="recipes-title">Tarifler:</span>
+			<span id="recipe-list"></span>
+		</div>
 		<div class="modes" id="modes" role="group" aria-labelledby="modes-title" hidden>
 			<span class="modes-title" id="modes-title">Karaktere dönüştür (yüz aynı kalır):</span>
 			<span id="mode-list"></span>
@@ -213,6 +221,11 @@
 			</div>
 			<label class="field">Model <input id="brain-model" type="text" autocomplete="off" spellcheck="false" placeholder="gemini-flash-lite-latest"></label>
 			<label class="check"><input id="brain-on" type="checkbox"> Beyin açık</label>
+			<div id="requests-box" hidden>
+				<p class="painter-help" id="requests-text"></p>
+				<button type="button" id="requests-copy">Hepsini kopyala</button>
+				<button type="button" id="requests-clear">Temizle</button>
+			</div>
 			<div class="painter-tools">
 				<span class="spacer"></span>
 				<button type="button" id="brain-cancel">Kapat</button>

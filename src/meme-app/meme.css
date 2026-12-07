@@ -261,3 +261,11 @@ textarea:focus { outline: none; }
 .check { display: flex; align-items: center; gap: 8px; margin-bottom: 10px; font-size: 15px; }
 .check input { width: 18px; height: 18px; accent-color: var(--accent); }
 .msg.note-only { color: var(--muted); font-size: 14px; }
+
+#effect-list, #recipe-list { display: contents; }
+.chip-x { border: 0; border-radius: 999px; background: var(--surface); color: var(--muted); min-width: 28px; min-height: 28px; margin-left: -4px; cursor: pointer; }
+.chip-x:hover, .chip-x:focus-visible { color: #fff; background: #3a3a3c; }
+.request { margin-top: 8px; padding: 8px 10px; border: 1px solid var(--muted); border-radius: 10px; }
+.request p { margin: 0 0 6px; }
+.copy-box { display: block; width: 100%; min-height: 120px; margin-top: 6px; font: 12px monospace; }
+.field.inline { display: inline-flex; gap: 6px; align-items: center; margin-right: 6px; }

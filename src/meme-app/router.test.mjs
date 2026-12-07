@@ -2,7 +2,7 @@
 // the change it asks for, not for a whole-picture edit.
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { route, faceFrom, wantsBrain, fromBrain, mergeCaption } from './router.js';
+import { route, faceFrom, wantsBrain, fromBrain, mergeCaption, recipeIn } from './router.js';
 
 test('a face is put on another person in the same photo, by where they stand', () => {
 	assert.deepEqual(pick(route('soldaki adamın yüzünü sağdakine koy')), { tool: 'swap', from: 'left', to: 'right', both: false });
@@ -91,4 +91,34 @@ test('a caption after a caption replaces its line and keeps the other', () => {
 	assert.equal(mergeCaption('ESKİ | ALT', 'YENİ'), 'YENİ | ALT');
 	assert.equal(mergeCaption('ÜST | ESKİ', ' | YENİ'), 'ÜST | YENİ');
 	assert.equal(mergeCaption(null, 'İLK'), 'İLK');
+});
+
+test('a fixed look, a frame, a shape and two photos together are asked for in words', () => {
+	assert.deepEqual([route('vhs yap').tool, route('vhs yap').effect], ['effect', 'vhs']);
+	assert.equal(route('eski gazete gibi yap').effect, 'newspaper');
+	assert.equal(route('siyah beyaz yap').effect, 'noir');
+	assert.ok(route('çok kızart').strength > route('biraz kızart').strength);
+	assert.equal(route('siyah çerçeve ekle').colour, 'black');
+	assert.equal(route('instagram hikaye boyutu yap').ratio, '9:16');
+	assert.equal(route('kare yap').ratio, '1:1');
+	assert.deepEqual([route('önceki haliyle yan yana koy').tool, route('önceki haliyle yan yana koy').with], ['combine', 'previous']);
+	assert.equal(route('eski haliyle alt alta koy').kind, 'stack');
+	// Not taken for a look: a change of one part keeps its own tool.
+	assert.equal(route('siyah beyaz takım elbise giydir').tool, 'clothes');
+	assert.equal(route('aynadaki adamı kaslı yap').tool, 'body');
+	assert.equal(wantsBrain('vhs yap', route('vhs yap')), false);
+});
+
+test('a planned before/after puts the first photo with the changed one, labelled', () => {
+	const both = fromBrain({ tool: 'combine', kind: 'side_by_side', with: 'start', first: 'with', labels: ['ÖNCE', 'SONRA'] });
+	assert.deepEqual([both.with, both.first, both.labels], ['start', 'with', ['ÖNCE', 'SONRA']]);
+	assert.equal(fromBrain({ tool: 'effect', look: 'rainbow' }), null);
+	assert.equal(fromBrain({ tool: 'ratio', ratio: '3:7' }), null);
+});
+
+test('a recipe is run by its name or another name for it', () => {
+	const recipes = [{ name: 'Önce / Sonra', aliases: ['önce sonra'] }, { name: 'Pazartesi modu', aliases: ['pazartesi modu', 'pazartesi'] }];
+	assert.equal(recipeIn('beni önce sonra yap', recipes).name, 'Önce / Sonra');
+	assert.equal(recipeIn('PAZARTESİ MODU', recipes).name, 'Pazartesi modu');
+	assert.equal(recipeIn('önce kaslı yap sonra yaz', recipes), null);
 });

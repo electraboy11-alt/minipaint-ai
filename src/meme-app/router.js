@@ -11,6 +11,9 @@
  *   body        'kaslı yap'                bare skin and outline below the face; clothes keep their print
  *   swap        'yüzümü koy', 'face swap'  another photo's face put on the person (asks for that photo)
  *   sharpen     'netleştir', 'hd yap'      the whole photo redrawn sharper by a super-resolution network
+ *   effect      'vhs yap', 'eski gazete'   a fixed look for the whole photo (backend effects.py, no AI)
+ *   border      'çerçeve ekle'             a frame; ratio 'hikaye boyutu yap': an Instagram shape
+ *   combine     'önceki haliyle yan yana'  the photo before the last change and this one, together
  *   fix         'düzelt', 'rötuş yap'      the body, lightly: crooked or melted parts straightened
  *   edit        'kış yap', anything else   the whole picture, by the instruction editor
  *
@@ -95,6 +98,30 @@ const HEAD = has(['kafa', 'sacimla', 'sac dahil', 'saciyla', 'head ?swap', 'with
 const EVERYONE = has(['herkes', 'hepsi', 'tum yuz', 'butun yuz', 'every', 'all faces']);
 const SHARPEN = has(['netlestir', 'keskinlestir', 'net yap', 'daha net', 'netlik', 'hd yap', 'hd\\b', 'kaliteli yap', 'kaliteyi artir', 'cozunurluk', 'upscale', 'sharpen', 'sharper', 'enhance']);
 const FIX = has(['duzelt', 'rotus', 'gercekci', 'dogal yap', 'fix', 'retouch']);
+// Fixed looks for the whole photo (backend effects.LOOKS): [key, Turkish name, words].
+export const EFFECTS = [
+	['deep_fried', 'kızarmış meme', has(['deep ?fried', 'kizart', 'kizarmis', 'yanmis meme'])],
+	['vhs', 'VHS kaset', has(['vhs', 'video ?kaset', 'eski video', 'kaset gibi'])],
+	['glitch', 'bozuk görüntü', has(['glitch', 'bozuk goruntu', 'goruntu boz', 'parazit'])],
+	['newspaper', 'eski gazete', has(['gazete', 'newspaper'])],
+	['old_photo', 'eski fotoğraf', has(['eski fotograf', 'eski foto', 'nostalji', 'sepya', 'sepia', 'vintage', 'eski zaman'])],
+	['pixel_art', 'piksel sanat', has(['piksel', 'pixel', '8 ?bit'])],
+	['noir', 'siyah beyaz', has(['siyah ?beyaz', 'black and white', 'noir'])],
+	['comic', 'çizgi roman', has(['cizgi roman', 'karikatur', 'comic'])],
+	['mirror', 'ayna', has(['aynala', 'yansit', 'ters cevir', 'mirror', 'flip'])],
+];
+const BORDER = has(['cerceve', 'border', 'frame']);
+const RATIO_WORDS = [
+	['9:16', has(['9:16', 'hikaye', 'story', 'reels', 'dikey'])],
+	['4:5', has(['4:5', 'gonderi', 'instagram post', 'post boyut'])],
+	['16:9', has(['16:9', 'yatay', 'youtube'])],
+	['1:1', has(['1:1', 'kare yap', 'kare boyut', 'kare olsun', 'square'])],
+];
+const SHAPE = has(['boyut', 'oran', 'kare yap', 'kare olsun', '9:16', '4:5', '16:9', '1:1', 'format', 'size', 'ratio', 'square']);
+const TOGETHER = has(['yan yana', 'alt alta', 'onceki hali', 'eski hali', 'side by side']);
+/** strength 1-10 of a fixed look, by "biraz" (3) and "çok" (9). */
+const effectStrength = (level) => ({ less: 3, more: 9 })[level] || 6;
+
 const QUOTED = /["“”«»]([^"“”«»]+)["“”«»]/;
 const WRITE = has(['yaz', 'ekle', 'write', 'caption']);
 const BOTTOM = has(['alt', 'alta', 'altina', 'asagi', 'bottom']);
@@ -186,6 +213,15 @@ export function route(text) {
 	if (SHARPEN.test(t)) {
 		return { tool: 'sharpen', label: 'Netleştiriliyor: yapay zekâ eksik pikselleri çiziyor' };
 	}
+	const level = LESS.test(t) && !MORE.test(t) ? 'less' : MORE.test(t) && !LESS.test(t) ? 'more' : '';
+	if (TOGETHER.test(t)) {
+		return planned({ tool: 'combine', kind: /alt alta/.test(t) ? 'stack' : 'side_by_side', with: 'previous', first: 'with' });
+	}
+	if (BORDER.test(t)) {
+		return planned({ tool: 'border', size: String(effectStrength(level) - 1), colour: /siyah|black/.test(t) ? 'black' : 'white' });
+	}
+	const shape = SHAPE.test(t) && RATIO_WORDS.find(([, words]) => words.test(t));
+	if (shape) return planned({ tool: 'ratio', ratio: shape[0] });
 	if (BACKGROUND.test(t)) {
 		return { tool: 'background', area: 'background', strength: 1.0, prompt: text + ', background scenery' + PHOTO, label: 'Arka plan değişiyor, kişi aynı kalır' };
 	}
@@ -195,6 +231,8 @@ export function route(text) {
 	if (HAIR.test(t)) {
 		return { tool: 'hair', area: 'hair', who: people(text).who, strength: strengthFor(t, 0.85), prompt: text + PHOTO, label: 'Saç değişiyor, yüz aynı kalır' };
 	}
+	const look = EFFECTS.find(([, , words]) => words.test(t));
+	if (look) return planned({ tool: 'effect', look: look[0], level });
 	const who = people(text).who;
 	const feeling = EXPRESSIONS.find(([, , words]) => words.test(t));
 	if (feeling) {
@@ -297,6 +335,26 @@ function planned(step) {
 			return d && { tool: 'edit', prompt: d, label: 'Tüm fotoğraf değişiyor' };
 		case 'create':
 			return d && { tool: 'create', prompt: d, label: 'Görsel oluşturuluyor' };
+		case 'effect': {
+			const look = EFFECTS.find(([key]) => key === step.look);
+			return look && { tool: 'effect', effect: look[0], strength: effectStrength(step.level), label: 'Efekt: ' + look[1] };
+		}
+		case 'combine': {
+			if (!['side_by_side', 'stack'].includes(step.kind)) return null;
+			const labels = Array.isArray(step.labels) ? step.labels.map(String).slice(0, 2) : [];
+			return {
+				tool: 'combine', kind: step.kind, with: step.with === 'start' ? 'start' : 'previous', first: step.first === 'current' ? 'current' : 'with', labels,
+				label: (step.kind === 'stack' ? 'Alt alta konuyor' : 'Yan yana konuyor') + (labels.length ? ': ' + labels.join(' | ') : ''),
+			};
+		}
+		case 'border': {
+			const size = Math.min(10, Math.max(1, parseInt(step.size, 10) || 5));
+			return { tool: 'border', size, colour: step.colour === 'black' ? 'black' : 'white', label: 'Çerçeve ekleniyor' };
+		}
+		case 'ratio':
+			return ['1:1', '4:5', '9:16', '16:9'].includes(step.ratio) && { tool: 'ratio', ratio: step.ratio, label: 'Boyut: ' + step.ratio + ', hiçbir yer kesilmez' };
+		case 'recipe':
+			return step.name && { tool: 'recipe', name: String(step.name), label: 'Tarif: ' + step.name };
 		case 'undo':
 			return { tool: 'undo', label: 'Geri alındı' };
 		default:
@@ -313,4 +371,15 @@ export function mergeCaption(last, next) {
 	const t = top || oldTop;
 	const b = bottom || oldBottom;
 	return b ? t + ' | ' + b : t;
+}
+
+/** The recipe (backend recipes.py: { name, aliases, steps }) whose name or one of whose
+ * other names `text` says ("önce sonra yap"), the longest first; null when none. */
+export function recipeIn(text, recipes) {
+	const t = fold(text);
+	const names = [];
+	for (const r of recipes || []) for (const n of [r.name, ...(r.aliases || [])]) if (n && fold(n).length >= 3) names.push([fold(n), r]);
+	names.sort((a, b) => b[0].length - a[0].length);
+	const hit = names.find(([n]) => t.includes(n));
+	return hit ? hit[1] : null;
 }

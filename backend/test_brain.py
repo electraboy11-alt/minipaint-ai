@@ -165,10 +165,19 @@ def test_requests_made_today_are_counted(env):
     assert brain.usage(env) == before + 2
 
 
-def test_the_page_gets_the_plan_or_why_not_and_only_from_its_own_origin(env, monkeypatch):
-    monkeypatch.setattr(backend.app.state, "env_path", env)
+@pytest.fixture
+def state():
+    """Sets app.state values for a test and puts them back (monkeypatch deletes them on undo)."""
+    before = dict(backend.app.state._state)
+    yield backend.app.state
+    backend.app.state._state.clear()
+    backend.app.state._state.update(before)
+
+
+def test_the_page_gets_the_plan_or_why_not_and_only_from_its_own_origin(env, state):
+    state.env_path = env
     gemini = Gemini(turn(call("hair", description="blonde hair")), turn({"text": "Tamam."}), (429, None))
-    monkeypatch.setattr(backend.app.state, "brain_post", gemini)
+    state.brain_post = gemini
     own = TestClient(backend.app, base_url="http://localhost:8787")
     r = own.post("/api/brain", json={"message": "sarışın yap", "context": {"photos": 1}})
     assert r.status_code == 200 and r.json()["steps"] == [{"tool": "hair", "description": "blonde hair"}]
@@ -182,3 +191,15 @@ def test_the_page_gets_the_plan_or_why_not_and_only_from_its_own_origin(env, mon
     assert r.json()["configured"] and KEY not in r.text
     r = own.post("/api/brain/settings", data={"enabled": "false"})
     assert r.status_code == 200 and not r.json()["enabled"]
+
+
+def test_what_the_tools_cannot_do_becomes_a_request_for_the_developer(env):
+    gemini = Gemini(turn({"text": "Bunu yapamıyorum, geliştiriciye bir talep hazırladım."},
+                         call("request_feature", title="Konuşma balonu", wanted="Kişinin ağzından çıkan bir balon ve içinde yazı",
+                              why="Balon çizen bir araç yok")))
+    out = plan(env, gemini, "adamın ağzından 'selam' diye bir balon çıksın", photos=1, recipes=["Önce / Sonra", "Pazartesi modu"])
+    assert out["steps"] == [] and out["request"]["title"] == "Konuşma balonu"
+    assert len(gemini.sent) == 1  # a request ends the plan
+    assert "Kayıtlı tarifler: Önce / Sonra, Pazartesi modu" in json.dumps(gemini.sent[0][2], ensure_ascii=False)
+    # The model is told never to write code.
+    assert "asla kod yazma" in gemini.sent[0][2]["systemInstruction"]["parts"][0]["text"]

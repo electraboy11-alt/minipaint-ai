@@ -15,6 +15,11 @@ Endpoints
                       -> {"image": base64 PNG, "advice"?: [...]}, the face put on (local only)
 - POST /api/expression  form: image (PNG), expression (sleepy, surprised, ...), person?, level? less|more
                       -> {"image": base64 PNG}, the face with another expression (local only)
+- POST /api/effect    form: image (PNG), effect (a look: deep_fried, vhs, ... or side_by_side, stack,
+                      border, ratio), strength? 1-10, other (PNG, for side_by_side/stack), other_first?,
+                      labels? (JSON list), colour?, ratio? -> {"image": base64 PNG}; no AI model, any provider
+- GET  /api/recipes   the recipes (the app's and the user's own); POST /api/recipes JSON {"name",
+                      "steps", "aliases"?} saves one; DELETE /api/recipes/{id} deletes one of the user's
 - GET  /api/update    installed and newest version; POST /api/update installs it and restarts;
                       POST /api/update/token saves the GitHub token for that (backend/.env)
 - POST /api/brain     JSON {"message", "context"?, "history"?} -> {"reply", "steps", "question"}: the
@@ -37,11 +42,13 @@ from __future__ import annotations
 
 import base64
 import io
+import json
 import os
 import subprocess
 import sys
 import time
 import traceback
+from functools import partial
 from urllib.parse import urlparse
 from typing import Any, Callable
 
@@ -55,10 +62,12 @@ from PIL import Image, UnidentifiedImageError
 from pydantic import BaseModel, Field
 
 import brain
+import effects
 import faces
 import faceswap
 import local_ai
 import local_client
+import recipes
 import updater
 
 HERE = os.path.dirname(os.path.abspath(__file__))
@@ -82,7 +91,7 @@ def default_client() -> Any:
 
 
 app = FastAPI(title="miniPaint AI backend")
-app.add_middleware(CORSMiddleware, allow_origins=ORIGINS, allow_methods=["GET", "POST"], allow_headers=["*"])
+app.add_middleware(CORSMiddleware, allow_origins=ORIGINS, allow_methods=["GET", "POST", "DELETE"], allow_headers=["*"])
 
 
 @app.middleware("http")
@@ -387,6 +396,85 @@ def update_install(request: Request) -> dict[str, Any]:
 
         threading.Timer(1.0, restart).start()  # after this answer has gone out
     return {**done, "restarting": callable(restart)}
+
+
+LAYOUTS = {"side_by_side", "stack", "border", "ratio"}
+
+
+@app.post("/api/effect")
+async def effect(image: UploadFile = File(...), effect: str = Form(...), strength: int = Form(5),
+                 other: UploadFile | None = File(None), other_first: bool = Form(False), labels: str = Form(""),
+                 colour: str = Form("white"), ratio: str = Form("1:1")) -> dict[str, Any]:
+    """`image` with a fixed look (effects.LOOKS) or put together with `other`, framed or
+    shaped (LAYOUTS); see effects.py. On this computer's processor, with any provider."""
+    if effect not in effects.LOOKS and effect not in LAYOUTS:
+        raise HTTPException(422, f"effect must be one of {sorted(effects.LOOKS) + sorted(LAYOUTS)}")
+    if not 1 <= strength <= 10:
+        raise HTTPException(422, "strength must be 1-10")
+    _, _, img = await read_png(image, "image")
+    img = img.convert("RGB")
+    if effect in ("side_by_side", "stack"):
+        if other is None:
+            raise HTTPException(422, "other (the second picture) is required")
+        _, _, second = await read_png(other, "other")
+        try:
+            names = json.loads(labels) if labels else []
+        except ValueError:
+            raise HTTPException(422, "labels must be a JSON list") from None
+        if not isinstance(names, list):
+            raise HTTPException(422, "labels must be a JSON list")
+        names = [str(n)[:60] for n in names][:2]
+        pair = (second.convert("RGB"), img) if other_first else (img, second.convert("RGB"))
+        made = partial(effects.combine, *pair, stacked=effect == "stack", labels=names)
+    elif effect == "border":
+        if colour not in effects.COLOURS:
+            raise HTTPException(422, "colour must be white or black")
+        made = partial(effects.border, img, strength, colour)
+    elif effect == "ratio":
+        if ratio not in effects.RATIOS:
+            raise HTTPException(422, f"ratio must be one of {sorted(effects.RATIOS)}")
+        made = partial(effects.reshape, img, ratio)
+    else:
+        made = partial(effects.look, img, effect, strength)
+    out = await run_in_threadpool(made)
+    buf = io.BytesIO()
+    out.save(buf, "PNG")
+    return {"image": base64.b64encode(buf.getvalue()).decode("ascii")}
+
+
+class RecipeRequest(BaseModel):
+    name: str = Field(min_length=1, max_length=60)
+    steps: list[dict[str, Any]] = Field(max_length=recipes.MAX_STEPS)
+    aliases: list[str] = Field(default_factory=list, max_length=5)
+
+
+def env_file() -> str:
+    return app.state.env_path or os.path.join(HERE, ".env")
+
+
+@app.get("/api/recipes")
+def recipe_list() -> dict[str, Any]:
+    return {"recipes": recipes.all_recipes(env_file())}
+
+
+@app.post("/api/recipes")
+def recipe_save(request: Request, body: RecipeRequest) -> dict[str, Any]:
+    """Saves the user's recipe (from the app's own page only)."""
+    check_own_origin(request)
+    try:
+        return {"recipe": recipes.save(env_file(), body.name, body.steps, body.aliases)}
+    except ValueError as e:
+        raise HTTPException(422, str(e)) from e
+    except OSError as e:
+        raise HTTPException(500, f"tarif kaydedilemedi: {e}") from e
+
+
+@app.delete("/api/recipes/{rid}")
+def recipe_delete(request: Request, rid: str) -> dict[str, Any]:
+    check_own_origin(request)
+    if not recipes.delete(env_file(), rid):
+        raise HTTPException(404, "böyle bir tarifin yok (uygulamanın kendi tarifleri silinemez)")
+    return {"deleted": rid}
 
 
 class BrainRequest(BaseModel):

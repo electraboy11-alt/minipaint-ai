@@ -5,7 +5,7 @@
  * no cost). Talks to the same Python backend as the editor (backend/), which holds the key.
  */
 import { LINE_HEIGHT, MAX_BOX_SHARE, MAX_SIZE_SHARE, fit_caption } from '../js/libs/meme-fit.js';
-import { route, faceFrom, people, wantsBrain, fromBrain, mergeCaption } from './router.js';
+import { route, faceFrom, people, wantsBrain, fromBrain, mergeCaption, recipeIn, EFFECTS } from './router.js';
 
 const BACKEND_KEY = 'ai_backend_url';
 // Served by the backend itself (the desktop launcher): talk to the same address. Served by
@@ -447,6 +447,15 @@ async function submit(chosen = null, planned = null) {
 			prompt.value = lastRun.text;
 			return submit();
 		}
+		// A recipe named ("önce sonra yap"): its steps, here, without the brain.
+		const recipe = !paintMask && !skipBrain && recipeIn(text, recipeList);
+		if (recipe) {
+			userMessage(text, current);
+			prompt.value = '';
+			autoGrow();
+			say('Tarif: ' + recipe.name + ' (' + recipe.steps.length + ' adım)');
+			return runPlan(recipe.steps.map((step) => ({ step, tool: fromBrain(step) })));
+		}
 		// Several steps, ideas, a question, or not understood: the brain plans it (when it is on).
 		if (brainOn && !paintMask && !skipBrain && wantsBrain(text, current ? asked : null)) {
 			prompt.value = '';
@@ -574,6 +583,8 @@ async function submit(chosen = null, planned = null) {
  * steps of the tools here, run one after another, each on the last result. Only text goes
  * out: the message, the last messages and how many photos there are, never a photo. */
 let brainOn = false;
+/** The recipes (backend /api/recipes): the app's and the user's own. */
+let recipeList = [];
 /** The conversation with the brain so far (text only), for "yazıyı değiştir" and the like. */
 const brainHistory = [];
 /** Set to run a message with the word rules after the brain could not answer it. */
@@ -592,7 +603,7 @@ async function askBrain(text) {
 			headers: { 'Content-Type': 'application/json' },
 			body: JSON.stringify({
 				message: text.slice(0, 1000),
-				context: { photos: photos.length, current: photos.indexOf(current) + 1 || null, face_photo: !!facePhoto },
+				context: { photos: photos.length, current: photos.indexOf(current) + 1 || null, face_photo: !!facePhoto, recipes: recipeList.map((r) => r.name) },
 				history: brainHistory.slice(-10),
 			}),
 		});
@@ -616,14 +627,181 @@ async function askBrain(text) {
 	const steps = (answer.steps || []).map((step) => ({ step, tool: fromBrain(step) }));
 	brainHistory.push({ role: 'user', text });
 	brainHistory.push({ role: 'model', text: [answer.reply, steps.length ? '[adımlar: ' + steps.map(({ step }) => JSON.stringify(step)).join(', ') + ']' : '',
+		answer.request ? '[talep: ' + answer.request.title + ']' : '',
 		answer.question ? '[soru: ' + answer.question.text + ' ' + (answer.question.options || []).join(' / ') + ']' : ''].filter(Boolean).join(' ') });
 	while (brainHistory.length > 20) brainHistory.shift();
-	showPlan(el, answer, steps);
-	return runPlan(steps);
+	showPlan(el, answer, steps, text);
+	const ok = await runPlan(steps);
+	// Several steps that worked: kept as a recipe if the user wants (never on its own).
+	const keepable = steps.length >= 2 && steps.every(({ tool }) => tool && !['undo', 'recipe', 'create'].includes(tool.tool));
+	if (ok && keepable) offerRecipe(el, answer.steps);
+	return ok;
+}
+
+/** "Tarif olarak kaydet" under the brain's plan: a name, then the steps are kept (backend). */
+function offerRecipe(el, steps) {
+	const actions = document.createElement('div');
+	actions.className = 'actions';
+	const open = document.createElement('button');
+	open.type = 'button';
+	open.textContent = 'Tarif olarak kaydet';
+	open.addEventListener('click', () => {
+		actions.textContent = '';
+		const label = document.createElement('label');
+		label.className = 'field inline';
+		label.textContent = 'Tarifin adı';
+		const input = document.createElement('input');
+		input.type = 'text';
+		input.maxLength = 60;
+		input.placeholder = 'ör. Pazartesi modu';
+		label.appendChild(input);
+		const save = document.createElement('button');
+		save.type = 'button';
+		save.textContent = 'Kaydet';
+		const done = async () => {
+			const name = input.value.trim();
+			if (name.length < 2) { input.focus(); return; }
+			save.disabled = true;
+			try {
+				const r = await fetch(backendUrl() + '/api/recipes', {
+					method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ name, steps }),
+				});
+				const j = await r.json().catch(() => null);
+				if (!r.ok) throw new Error(j && j.detail ? (typeof j.detail === 'string' ? j.detail : 'geçersiz') : 'HTTP ' + r.status);
+				await loadRecipes();
+				actions.remove();
+				say('“' + j.recipe.name + '” tarifi kaydedildi. Bundan sonra adını yazman ya da aşağıdaki Tarifler düğmesine basman yeter; beyin ve internet gerekmez.');
+			} catch (e) {
+				save.disabled = false;
+				say('Tarif kaydedilemedi: ' + e.message);
+			}
+		};
+		save.addEventListener('click', done);
+		input.addEventListener('keydown', (e) => { if (e.key === 'Enter') { e.preventDefault(); done(); } });
+		actions.append(label, save);
+		input.focus();
+	});
+	actions.appendChild(open);
+	el.appendChild(actions);
+	scrollDown();
+}
+
+/* What the brain could not do, written up for the app's developer (Claude Code): shown with
+ * a button that copies it, and kept in this browser until cleared (Beyin window). */
+const REQUESTS_KEY = 'meme-tool-requests';
+
+function savedRequests() {
+	try { return JSON.parse(localStorage.getItem(REQUESTS_KEY) || '[]'); } catch (e) { return []; }
+}
+
+export function requestText(request, asked) {
+	return ['# Araç talebi: ' + request.title, '', 'Durum: açık', 'Uygulama: Meme Atölyesi (beyin yapamadı)', '',
+		'## Kullanıcının isteği', asked, '', '## İstenen', request.wanted, '', '## Neden yapılamadı', request.why || '(belirtilmedi)', '',
+		'Fotoğraf eklenmedi. Gerekirse kullanıcıya sor.'].join('\n');
+}
+
+async function copyText(text, button) {
+	try {
+		await navigator.clipboard.writeText(text);
+		button.textContent = 'Kopyalandı';
+	} catch (e) {
+		// No clipboard (an older browser, no permission): the text selected, for Ctrl+C.
+		const area = document.createElement('textarea');
+		area.value = text;
+		area.className = 'copy-box';
+		area.setAttribute('aria-label', 'Talep metni: seçili, Ctrl+C ile kopyala');
+		button.after(area);
+		area.select();
+		area.focus();
+	}
+}
+
+function showRequest(el, request, asked) {
+	const text = requestText(request, asked);
+	const list = savedRequests().filter((r) => r !== text);
+	list.push(text);
+	try { localStorage.setItem(REQUESTS_KEY, JSON.stringify(list.slice(-20))); } catch (e) { /* not kept */ }
+	const box = document.createElement('div');
+	box.className = 'request';
+	const p = document.createElement('p');
+	p.textContent = 'Bunu henüz yapamıyorum: “' + request.title + '”. Uygulamaya eklenmesi için bir talep hazırladım; kopyalayıp Claude\'a (bana) gönderebilirsin.';
+	const b = document.createElement('button');
+	b.type = 'button';
+	b.className = 'chip-btn';
+	b.textContent = 'Talebi kopyala';
+	b.addEventListener('click', () => copyText(text, b));
+	box.append(p, b);
+	el.appendChild(box);
+}
+
+/** The recipes from the backend, and their buttons. */
+async function loadRecipes() {
+	try {
+		const r = await fetch(backendUrl() + '/api/recipes');
+		if (!r.ok) return;
+		recipeList = (await r.json()).recipes || [];
+	} catch (e) {
+		return;
+	}
+	renderRecipes();
+}
+
+function renderRecipes() {
+	const list = $('recipe-list');
+	list.textContent = '';
+	for (const recipe of recipeList) {
+		const b = document.createElement('button');
+		b.type = 'button';
+		b.className = 'chip-btn';
+		b.textContent = recipe.name;
+		if (recipe.description) b.title = recipe.description;
+		b.addEventListener('click', () => {
+			if (busy) return;
+			say('Tarif: ' + recipe.name + ' (' + recipe.steps.length + ' adım)');
+			runPlan(recipe.steps.map((step) => ({ step, tool: fromBrain(step) })));
+		});
+		list.appendChild(b);
+		if (recipe.own) {
+			const x = document.createElement('button');
+			x.type = 'button';
+			x.className = 'chip-x';
+			x.textContent = '×';
+			x.setAttribute('aria-label', 'Tarifi sil: ' + recipe.name);
+			x.addEventListener('click', async () => {
+				if (!window.confirm('“' + recipe.name + '” tarifi silinsin mi?')) return;
+				const r = await fetch(backendUrl() + '/api/recipes/' + encodeURIComponent(recipe.id), { method: 'DELETE' }).catch(() => null);
+				if (!r || !r.ok) { say('Tarif silinemedi.'); return; }
+				await loadRecipes();
+				$('recipe-list').querySelector('button')?.focus();
+			});
+			list.appendChild(x);
+		}
+	}
+	$('recipes').dataset.loaded = 'true';
+	updateModes();
+}
+
+function renderEffects() {
+	const list = $('effect-list');
+	list.textContent = '';
+	const chips = EFFECTS.map(([key, name]) => [name[0].toLocaleUpperCase('tr') + name.slice(1), { tool: 'effect', look: key }])
+		.concat([['Çerçeve', { tool: 'border', size: '4', colour: 'white' }], ['Kare', { tool: 'ratio', ratio: '1:1' }],
+			['Gönderi 4:5', { tool: 'ratio', ratio: '4:5' }], ['Hikâye 9:16', { tool: 'ratio', ratio: '9:16' }]]);
+	for (const [name, step] of chips) {
+		const b = document.createElement('button');
+		b.type = 'button';
+		b.className = 'chip-btn';
+		b.textContent = name;
+		b.addEventListener('click', () => {
+			const tool = fromBrain(step);
+			if (tool) submit(null, { ...tool, text: name + ' → ' + tool.label });
+		});
+		list.appendChild(b);
+	}
 }
 
 /** The brain's answer: what it says, the steps it planned, its question with choices. */
-function showPlan(el, answer, steps) {
+function showPlan(el, answer, steps, asked = '') {
 	el.className = 'msg bot';
 	el.removeAttribute('aria-label');
 	el.textContent = '';
@@ -663,6 +841,7 @@ function showPlan(el, answer, steps) {
 		el.appendChild(actions);
 		if (actions.firstChild) setTimeout(() => actions.firstChild.focus(), 0);
 	}
+	if (answer.request) showRequest(el, answer.request, asked);
 	if (!el.childNodes.length) el.textContent = 'Bunu anlayamadım; başka türlü yazar mısın?';
 	const note = document.createElement('p');
 	note.className = 'note';
@@ -671,8 +850,20 @@ function showPlan(el, answer, steps) {
 	scrollDown();
 }
 
-/** The steps one after another, each on the last result; stops at the first that fails. */
-async function runPlan(steps) {
+/** The photo a plan started from (combine "start"). */
+let planStart = null;
+
+/** The steps one after another, each on the last result; stops at the first that fails. A
+ * recipe step is replaced by the recipe's own steps. */
+async function runPlan(planned) {
+	const steps = [];
+	for (const s of planned) {
+		const recipe = s.tool && s.tool.tool === 'recipe' ? recipeList.find((r) => r.name.toLocaleLowerCase('tr') === s.tool.name.toLocaleLowerCase('tr')) : null;
+		if (s.tool && s.tool.tool === 'recipe' && !recipe) { say('“' + s.tool.name + '” adında bir tarif yok.'); return false; }
+		if (recipe) steps.push(...recipe.steps.map((step) => ({ step, tool: fromBrain(step) })));
+		else steps.push(s);
+	}
+	planStart = current;
 	const n = steps.length;
 	for (let i = 0; i < n; i++) {
 		const { tool } = steps[i];
@@ -1295,7 +1486,36 @@ export function backgroundArea(person) {
 }
 
 /** A request the router chose a tool for: the area comes from the face and person finders. */
+/** A fixed look, a frame, a shape, or this photo put together with an earlier one (backend
+ * /api/effect, no AI): tool from route() or fromBrain(). */
+async function effectRequest(tool) {
+	if (!current) throw new Error('Önce + ile bir fotoğraf ekle.');
+	const body = new FormData();
+	body.append('image', await new Promise((res) => current.toBlob(res, 'image/png')), 'image.png');
+	if (tool.tool === 'effect') {
+		body.append('effect', tool.effect);
+		body.append('strength', String(tool.strength || 6));
+	} else if (tool.tool === 'combine') {
+		// "start": the photo before the plan's first step; "previous": the one before the last change.
+		const other = tool.with === 'start' && planStart && planStart !== current ? planStart : history[history.length - 1];
+		if (!other) throw new Error('Yanına konacak önceki bir hâli yok: önce bir değişiklik yap.');
+		body.append('effect', tool.kind);
+		body.append('other', await new Promise((res) => other.toBlob(res, 'image/png')), 'other.png');
+		body.append('other_first', tool.first === 'with' ? 'true' : 'false');
+		body.append('labels', JSON.stringify(tool.labels || []));
+	} else if (tool.tool === 'border') {
+		body.append('effect', 'border');
+		body.append('strength', String(tool.size || 5));
+		body.append('colour', tool.colour || 'white');
+	} else {
+		body.append('effect', 'ratio');
+		body.append('ratio', tool.ratio);
+	}
+	return callBackend('/api/effect', { method: 'POST', body });
+}
+
 async function toolRequest(tool) {
+	if (['effect', 'combine', 'border', 'ratio'].includes(tool.tool)) return effectRequest(tool);
 	const noFace = 'Fotoğrafta yüz bulamadım. “Değişecek yeri boya” ile değişecek yeri boyayıp aynı isteği yeniden yaz.';
 	if (tool.tool === 'sharpen') return sharpenRequest();
 	if (tool.tool === 'expression') return expressionRequest(tool);
@@ -1744,6 +1964,8 @@ async function modeRequest(mode, text) {
 function updateModes() {
 	$('modes').hidden = !current || captionMode;
 	$('looks').hidden = !current || captionMode;
+	$('effects').hidden = !current || captionMode;
+	$('recipes').hidden = !current || captionMode || !recipeList.length;
 }
 
 function renderLooks() {
@@ -1839,8 +2061,10 @@ $('mode-form').addEventListener('submit', (e) => {
 	prompt.focus();
 });
 renderLooks();
+renderEffects();
 renderModes();
 updateModes();
+loadRecipes();
 
 {
 	const select = $('caption-font');
@@ -2008,8 +2232,23 @@ updateModes();
 		render(s);
 	})();
 
+	function renderRequests() {
+		const n = savedRequests().length;
+		$('requests-box').hidden = !n;
+		$('requests-text').textContent = 'Bekleyen talepler (' + n + '): beynin yapamadığı, uygulamaya eklenmesini istediğin şeyler. Kopyalayıp Claude\'a gönder; eklendikten sonra temizle.';
+		$('requests-copy').textContent = 'Hepsini kopyala';
+	}
+	$('requests-copy').addEventListener('click', (e) => copyText(savedRequests().join('\n\n---\n\n'), e.currentTarget));
+	$('requests-clear').addEventListener('click', () => {
+		if (!window.confirm('Bekleyen talepler silinsin mi?')) return;
+		try { localStorage.removeItem(REQUESTS_KEY); } catch (e) { /* nothing kept */ }
+		renderRequests();
+		$('brain-cancel').focus();
+	});
+
 	button.addEventListener('click', async () => {
 		text.textContent = 'Bakılıyor…';
+		renderRequests();
 		dialog.showModal();
 		render(await load());
 	});

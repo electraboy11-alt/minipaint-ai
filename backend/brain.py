@@ -10,7 +10,8 @@ Google may use what it is sent to improve its products: the settings say so.
 
 The model plans with function calling: each call is a step, checked here against its schema
 (an invalid one goes back to the model with what is wrong, so it can fix it), at most
-MAX_STEPS calls. ask_user ends the plan with a question and choices for the user.
+MAX_STEPS calls. ask_user ends the plan with a question and choices for the user; request_feature
+ends it with a request for the developer, for what the tools cannot do (the brain writes no code).
 
 Settings, in backend/.env: GEMINI_API_KEY, BRAIN_MODEL (default DEFAULT_MODEL, a Google alias
 that follows its newest Flash-Lite model), BRAIN=off to turn it off with a key set. Requests
@@ -56,7 +57,9 @@ Görevin: isteği anlamak ve uygulamanın araçlarını doğru sırayla çağır
 - Emin olmadığın bir şey varsa (hangi kişi, hangi yazı) ask_user ile sor.
 - Fotoğraf yoksa ve bir görsel isteniyorsa create kullan. Fotoğraf varken create kullanma.
 - Yüz değiştirmek (swap) için bir yüz fotoğrafı gerekir; yoksa ve aynı fotoğraftaki kişiler değil de başka biri isteniyorsa önce bunu söyle, uygulama yüz fotoğrafını kullanıcıdan ister.
-- Uygulamanın henüz yapamadıkları: düşünce balonu, konuşma balonu, hazır meme şablonları (Drake vb.), internette arama, video. Bunlar istenirse yapamadığını açıkça söyle ve yapabileceğin bir şey öner. Asla yapmış gibi davranma.
+- Kayıtlı tarifler (adı verilen adım listeleri) sana söylenir; istek birine uyuyorsa recipe ile çalıştır.
+- "Önce/sonra", "beklenti/gerçek" gibi iki hâli gösteren memelerde önce değişikliği yap, sonra combine ile ilk fotoğrafla (with=start) yan yana koy ve etiketle.
+- Bir istek araçlarla yapılamıyorsa: önce araçları birleştirerek yapmayı dene. Olmuyorsa asla kod yazma ve yapmış gibi davranma: request_feature ile geliştiriciye kısa bir talep yaz ve kullanıcıya, talebi kopyalayıp Claude'a iletebileceğini söyle. Uygulamanın henüz yapamadıkları arasında düşünce balonu, konuşma balonu, hazır meme şablonları (Drake vb.), internette arama ve video var.
 - Adımlar bitince kullanıcıya ne yapılacağını tek cümleyle söyle.
 İçerik kuralları:
 - Gerçek kişilerin yüzleriyle çıplak veya cinsel içerik üretme; göğüs büyütme gibi cinsel vücut değişiklikleri yapma.
@@ -80,6 +83,7 @@ def _tool(name: str, description: str, properties: dict[str, Any] | None = None,
     return tool
 
 
+LOOKS = ["deep_fried", "vhs", "glitch", "newspaper", "old_photo", "pixel_art", "noir", "comic", "mirror"]
 EXPRESSIONS = ["laughing", "happy", "shocked", "surprised", "crying", "sad", "sleepy", "angry", "scared",
                "disgusted", "bored", "winking", "smug", "confused"]
 
@@ -108,6 +112,26 @@ TOOLS = [
           {"description": _text("the change, in English")}, ["description"]),
     _tool("create", "Create a new image from a description (only when there is no photo).",
           {"description": _text("the image, in English")}, ["description"]),
+    _tool("effect", "A fixed look for the whole picture: deep_fried (the burnt deep fried meme), vhs (old video tape), "
+          "glitch (broken digital picture), newspaper (old newspaper print), old_photo (faded sepia photo), pixel_art, "
+          "noir (dramatic black and white), comic (comic book drawing), mirror (flipped left to right).",
+          {"look": {"type": "string", "enum": LOOKS}, "level": LEVEL}, ["look"]),
+    _tool("combine", "Put two pictures together: the current one and an earlier one (with: start = the photo before this "
+          "plan's first step, previous = the photo before the last step), side by side or stacked, with an optional label "
+          "on each (Turkish, written in capitals at its top). first: which comes first (left or top).",
+          {"kind": {"type": "string", "enum": ["side_by_side", "stack"]}, "with": {"type": "string", "enum": ["start", "previous"]},
+           "first": {"type": "string", "enum": ["with", "current"]}, "labels": {"type": "array", "items": {"type": "string"}}},
+          ["kind", "with"]),
+    _tool("border", "A frame round the picture.", {"size": {"type": "string", "enum": [str(n) for n in range(1, 11)]},
+                                                   "colour": {"type": "string", "enum": ["white", "black"]}}),
+    _tool("ratio", "Give the picture an Instagram shape (1:1 post, 4:5 post, 9:16 story or reels, 16:9); nothing is cut "
+          "off, the space round it is filled with a blurred copy.", {"ratio": {"type": "string", "enum": ["1:1", "4:5", "9:16", "16:9"]}},
+          ["ratio"]),
+    _tool("recipe", "Run one of the user's saved recipes (named steps) by its name.", {"name": _text("the recipe's name")}, ["name"]),
+    _tool("request_feature", "When the app's tools can't do what is asked, even combined: write a short request for the "
+          "app's developer (Claude Code) to build it. Ends the plan. Never write code yourself.",
+          {"title": _text("a short name for the missing tool, in Turkish"), "wanted": _text("what it should do, in Turkish"),
+           "why": _text("why the current tools can't do it, in Turkish")}, ["title", "wanted"]),
     _tool("undo", "Take the last change back."),
     _tool("ask_user", "Ask the user a question, with up to 4 short choices to click. Ends the plan.",
           {"question": _text("the question, in Turkish"), "options": {"type": "array", "items": {"type": "string"}}}, ["question"]),
@@ -254,6 +278,8 @@ def _facts(context: dict[str, Any]) -> str:
     if photos:
         parts.append("Düzenlenen fotoğraf: " + (f"{int(context['current'])}. fotoğraf." if context.get("current") else "son sonuç."))
     parts.append("Yüz fotoğrafı eklendi." if context.get("face_photo") else "Yüz fotoğrafı eklenmedi.")
+    names = [str(n)[:60] for n in (context.get("recipes") or []) if str(n).strip()][:50]
+    parts.append("Kayıtlı tarifler: " + ", ".join(names) + "." if names else "Kayıtlı tarif yok.")
     return " ".join(parts)
 
 
@@ -283,7 +309,8 @@ def _error(status: int, answer: Any) -> BrainError:
 def plan(message: str, context: dict[str, Any] | None = None, history: list[dict[str, Any]] | None = None,
          env_path: str = "", post: Callable[[str, dict[str, str], dict[str, Any]], tuple[int, Any]] = default_post) -> dict[str, Any]:
     """{"reply": text for the user, "steps": [{"tool", ...args}], "question": {"text",
-    "options"} or None} for `message`. Raises BrainError."""
+    "options"} or None, "request": {"title", "wanted", "why"} or None (a tool the app lacks,
+    for its developer)} for `message`. Raises BrainError."""
     env = _env(env_path)
     key = (env.get("GEMINI_API_KEY") or "").strip()
     if not key:
@@ -296,6 +323,7 @@ def plan(message: str, context: dict[str, Any] | None = None, history: list[dict
     contents = _contents(message.strip(), history or [], context or {})
     steps: list[dict[str, Any]] = []
     question = None
+    request = None
     reply = ""
     calls = 0
     while True:
@@ -311,7 +339,7 @@ def plan(message: str, context: dict[str, Any] | None = None, history: list[dict
             parts = content.get("parts") or []
         except (KeyError, IndexError, TypeError):
             if isinstance(answer, dict) and (answer.get("promptFeedback") or {}).get("blockReason"):
-                return {"reply": "Bu isteği yapamıyorum. Başka bir meme fikri dener misin?", "steps": [], "question": None}
+                return {"reply": "Bu isteği yapamıyorum. Başka bir meme fikri dener misin?", "steps": [], "question": None, "request": None}
             raise BrainError("answer", "Gemini'nin cevabı okunamadı") from None
         said = " ".join(p["text"].strip() for p in parts if isinstance(p.get("text"), str) and not p.get("thought")).strip()
         if said:
@@ -339,13 +367,17 @@ def plan(message: str, context: dict[str, Any] | None = None, history: list[dict
                 question = {"text": step["question"], "options": step.get("options", [])}
                 stop = True
                 answers.append({"functionResponse": {"name": name, "response": {"ok": True}}})
+            elif name == "request_feature":
+                request = {"title": step["title"], "wanted": step["wanted"], "why": step.get("why", "")}
+                stop = True
+                answers.append({"functionResponse": {"name": name, "response": {"ok": True}}})
             else:
                 steps.append(step)
                 answers.append({"functionResponse": {"name": name, "response": {
                     "ok": True, "step": len(steps), "note": "planned; it runs on the result of the previous step"}}})
         if stop:
-            if calls > MAX_STEPS and not question:
+            if calls > MAX_STEPS and not (question or request):
                 reply = reply or f"İstek çok adımlı; ilk {MAX_STEPS} adımı yapıyorum."
             break
         contents.append({"role": "user", "parts": answers})
-    return {"reply": reply, "steps": steps, "question": question}
+    return {"reply": reply, "steps": steps, "question": question, "request": request}
