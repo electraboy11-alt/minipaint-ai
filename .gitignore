@@ -37,3 +37,4 @@ backend/models/*.part
 backend/brain-usage.json
 backend/recipes.json
 backend/tools.json
+backend/models/pyodide/

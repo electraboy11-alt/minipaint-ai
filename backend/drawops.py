@@ -1,5 +1,7 @@
 """Tools the brain makes for itself: a name, a few parameters and a list of drawing steps
-("ops") from a fixed set, kept in backend/tools.json and run on the photo by name.
+("ops") from a fixed set, kept in backend/tools.json and run on the photo by name. A tool
+of kind "python" holds code instead; it is kept here (parsed, never run) and runs only in
+the browser's Python cage (cage.py).
 
 A tool holds no code. Each op is one of the kinds below, every value is checked and limited
 when the tool is saved and again when it runs, and anything unknown is refused with words the
@@ -28,6 +30,14 @@ Ops (fields in brackets are optional):
     pad      size (0..0.3) [colour]
     noise    amount (0..60)
     vignette amount (0..1)
+    bubble   kind speech|thought box [x0, y0, x1, y1] [tail [x, y]: where it points, e.g. the mouth]
+             [fill] [outline] [width]; put a text op inside its box for the words
+    pixelate box [size (0.003..0.2)]   (a censor: big squares over the box)
+    gradient [colour] [to] [amount 0..1] [direction down|up|left|right|center]
+    filter   kind grayscale|invert|posterize|sepia|edges|emboss [amount 0..1] [box]
+    copy     box (the part to copy) to [x, y] (its new top left) [scale 0.1..4] [flip true|false]
+More: shape kind star (box, [tips 3..12]); line [arrow true] (a head at its end); text
+[angle -90..90] [shadow true].
 
 Colours: white black red green blue yellow orange pink purple grey brown transparent, or
 "#rgb", "#rrggbb", "#rrggbbaa" (the last two digits: how opaque).
@@ -36,6 +46,7 @@ Colours: white black red green blue yellow orange pink purple grey brown transpa
 from __future__ import annotations
 
 import json
+import math
 import os
 import re
 from typing import Any
@@ -59,7 +70,10 @@ COLOURS = {
     "purple": (140, 60, 200, 255), "grey": (128, 128, 128, 255), "gray": (128, 128, 128, 255), "brown": (120, 70, 30, 255),
     "transparent": (0, 0, 0, 0),
 }
-KINDS = {"shape", "line", "text", "adjust", "blur", "tint", "effect", "flip", "rotate", "crop", "pad", "noise", "vignette"}
+KINDS = {"shape", "line", "text", "adjust", "blur", "tint", "effect", "flip", "rotate", "crop", "pad", "noise", "vignette",
+         "bubble", "pixelate", "gradient", "filter", "copy"}
+FILTERS = ("grayscale", "invert", "posterize", "sepia", "edges", "emboss")
+DIRECTIONS = ("down", "up", "left", "right", "center")
 COORD = (-5.0, 6.0)
 
 
@@ -126,7 +140,7 @@ def _op(op: Any, n: int, params: set[str]) -> dict[str, Any]:
     anchor = op.get("anchor", "image")
     if anchor not in ("image", "face"):
         raise ToolError(f"{where}: anchor must be image or face")
-    if kind in ("shape", "line", "text", "blur"):
+    if kind in ("shape", "line", "text", "blur", "bubble", "pixelate", "filter", "copy"):
         out["anchor"] = anchor
     if kind == "shape":
         shape = op.get("kind")
@@ -135,8 +149,11 @@ def _op(op: Any, n: int, params: set[str]) -> dict[str, Any]:
         elif shape in ("polygon", "triangle"):
             out["points"] = _points(op.get("points"), where, 3)
             shape = "polygon"
+        elif shape == "star":
+            out["box"] = _box(op.get("box"), where)
+            out["tips"] = int(_number(op.get("tips", 5), where, 3, 12))
         else:
-            raise ToolError(f"{where}: kind must be ellipse, rect, round_rect or polygon")
+            raise ToolError(f"{where}: kind must be ellipse, rect, round_rect, star or polygon")
         out["kind"] = shape
         if op.get("fill") is None and op.get("outline") is None:
             raise ToolError(f"{where}: give fill or outline")
@@ -148,6 +165,7 @@ def _op(op: Any, n: int, params: set[str]) -> dict[str, Any]:
         out["points"] = _points(op.get("points"), where, 2)
         out["colour"] = list(colour(op.get("colour", "black"), where))
         out["width"] = _number(op.get("width", 0.01), where, 0.001, 0.1)
+        out["arrow"] = bool(op.get("arrow", False))
     elif kind == "text":
         text = str(op.get("text", "")).strip()[:MAX_TEXT]
         if not text:
@@ -168,6 +186,8 @@ def _op(op: Any, n: int, params: set[str]) -> dict[str, Any]:
             raise ToolError(f"{where}: align must be center, left or right")
         out["align"] = align
         out["upper"] = bool(op.get("upper", False))
+        out["angle"] = _number(op.get("angle", 0), where, -90, 90)
+        out["shadow"] = bool(op.get("shadow", False))
     elif kind == "adjust":
         for key in ("brightness", "contrast", "saturation", "sharpness"):
             if op.get(key) is not None:
@@ -204,6 +224,39 @@ def _op(op: Any, n: int, params: set[str]) -> dict[str, Any]:
         out["amount"] = _number(op.get("amount", 15), where, 0, 60)
     elif kind == "vignette":
         out["amount"] = _number(op.get("amount", 0.4), where, 0, 1)
+    elif kind == "bubble":
+        if op.get("kind", "speech") not in ("speech", "thought"):
+            raise ToolError(f"{where}: kind must be speech or thought")
+        out["kind"] = op.get("kind", "speech")
+        out["box"] = _box(op.get("box"), where)
+        tail = op.get("tail")
+        if tail is not None:
+            out["tail"] = _points([tail], where, 1)[0]
+        out["fill"] = list(colour(op.get("fill", "white"), where))
+        out["outline"] = list(colour(op.get("outline", "black"), where))
+        out["width"] = _number(op.get("width", 0.008), where, 0, 0.1)
+    elif kind == "pixelate":
+        out["box"] = _box(op.get("box"), where)
+        out["size"] = _number(op.get("size", 0.03), where, 0.003, 0.2)
+    elif kind == "gradient":
+        out["colour"] = list(colour(op.get("colour", "black"), where))
+        out["to"] = list(colour(op.get("to", "transparent"), where))
+        out["amount"] = _number(op.get("amount", 0.6), where, 0, 1)
+        if op.get("direction", "down") not in DIRECTIONS:
+            raise ToolError(f"{where}: direction must be one of {list(DIRECTIONS)}")
+        out["direction"] = op.get("direction", "down")
+    elif kind == "filter":
+        if op.get("kind") not in FILTERS:
+            raise ToolError(f"{where}: kind must be one of {list(FILTERS)}")
+        out["kind"] = op["kind"]
+        out["amount"] = _number(op.get("amount", 1), where, 0, 1)
+        if op.get("box") is not None:
+            out["box"] = _box(op["box"], where)
+    elif kind == "copy":
+        out["box"] = _box(op.get("box"), where)
+        out["to"] = _points([op.get("to")], where, 1)[0]
+        out["scale"] = _number(op.get("scale", 1), where, 0.1, 4)
+        out["flip"] = bool(op.get("flip", False))
     return out
 
 
@@ -223,16 +276,25 @@ def checked(tool: Any) -> dict[str, Any]:
             raise ToolError("each param needs a name of lowercase letters, digits and _ (e.g. text)")
         params.append({"name": p["name"], "description": str(p.get("description", ""))[:120],
                        "default": str(p.get("default", ""))[:MAX_TEXT]})
+    description = " ".join(str(tool.get("description", "")).split())[:300]
+    if tool.get("kind") == "python":
+        import cage
+
+        code = str(tool.get("code", "")).replace("\r\n", "\n")
+        wrong = cage.check_code(code)
+        if wrong:
+            raise ToolError(wrong)
+        return {"name": name, "description": description, "params": params, "kind": "python", "code": code}
     ops_in = tool.get("ops")
     if not isinstance(ops_in, list) or not 1 <= len(ops_in) <= MAX_OPS:
         raise ToolError(f"ops must be a list of 1 to {MAX_OPS} steps")
     names = {p["name"] for p in params}
     ops = [_op(op, n, names) for n, op in enumerate(ops_in, 1)]
-    return {"name": name, "description": " ".join(str(tool.get("description", "")).split())[:300], "params": params, "ops": ops}
+    return {"name": name, "description": description, "params": params, "ops": ops}
 
 
 def uses_face(tool: dict[str, Any]) -> bool:
-    return any(op.get("anchor") == "face" for op in tool["ops"])
+    return tool.get("kind") == "python" or any(op.get("anchor") == "face" for op in tool["ops"])
 
 
 # Running
@@ -309,13 +371,89 @@ def _text(img: Image.Image, op: dict[str, Any], place: _Place, values: dict[str,
             hi = size - 1
     size, font, lines = best or (6, _font(op["font"], 6), _wrap(draw, text, _font(op["font"], 6), w))
     stroke = max(1, round(size / 14)) if op["outline"][3] else 0
-    y = y0 + (h - size * 1.15 * len(lines)) / 2
-    for ln in lines:
-        lw = draw.textlength(ln, font=font)
-        x = x0 if op["align"] == "left" else x1 - lw if op["align"] == "right" else x0 + (w - lw) / 2
-        draw.text((x, y), ln, font=font, fill=tuple(op["colour"]), stroke_width=stroke, stroke_fill=tuple(op["outline"]))
-        y += size * 1.15
+    passes = [(max(2, round(size / 12)), (0, 0, 0, 150))] if op.get("shadow") else []
+    for shift, shade in passes + [(0, None)]:
+        y = y0 + (h - size * 1.15 * len(lines)) / 2 + shift
+        for ln in lines:
+            lw = draw.textlength(ln, font=font)
+            x = (x0 if op["align"] == "left" else x1 - lw if op["align"] == "right" else x0 + (w - lw) / 2) + shift
+            draw.text((x, y), ln, font=font, fill=shade or tuple(op["colour"]), stroke_width=stroke,
+                      stroke_fill=shade or tuple(op["outline"]))
+            y += size * 1.15
+    if op.get("angle"):
+        layer = layer.rotate(op["angle"], resample=Image.BICUBIC, center=((x0 + x1) / 2, (y0 + y1) / 2))
     return Image.alpha_composite(img, layer)
+
+
+def _bubble(img: Image.Image, op: dict[str, Any], place: _Place) -> Image.Image:
+    """A speech bubble (an oval with a pointed tail to `tail`) or a thought bubble (a cloud
+    with small circles towards `tail`)."""
+    x0, y0, x1, y1 = place.box(op["box"], op["anchor"])
+    cx, cy, rx, ry = (x0 + x1) / 2, (y0 + y1) / 2, (x1 - x0) / 2, (y1 - y0) / 2
+    width = max(1, round(place.size(op["width"], op["anchor"]))) if op["outline"][3] else 0
+    fill, line = tuple(op["fill"]), tuple(op["outline"])
+    shapes: list[tuple[str, Any]] = []
+    if op["kind"] == "speech":
+        shapes.append(("ellipse", (x0, y0, x1, y1)))
+        if "tail" in op:
+            tx, ty = place.point(*op["tail"], op["anchor"])
+            angle = math.atan2(ty - cy, tx - cx)
+            base = [(cx + rx * 0.8 * math.cos(angle + d), cy + ry * 0.8 * math.sin(angle + d)) for d in (0.25, -0.25)]
+            shapes.append(("polygon", [base[0], (tx, ty), base[1]]))
+    else:
+        for i in range(9):  # bumps round the edge make the cloud
+            a = 2 * math.pi * i / 9
+            bx, by, r = cx + rx * 0.78 * math.cos(a), cy + ry * 0.72 * math.sin(a), min(rx, ry) * 0.42
+            shapes.append(("ellipse", (bx - r * rx / min(rx, ry), by - r, bx + r * rx / min(rx, ry), by + r)))
+        shapes.append(("ellipse", (cx - rx * 0.8, cy - ry * 0.75, cx + rx * 0.8, cy + ry * 0.75)))
+        if "tail" in op:
+            tx, ty = place.point(*op["tail"], op["anchor"])
+            for t, r in ((0.55, 0.12), (0.78, 0.08), (0.95, 0.05)):
+                px, py = cx + (tx - cx) * t, cy + (ty - cy) * t
+                rr = min(rx, ry) * r * 2
+                shapes.append(("ellipse", (px - rr, py - rr, px + rr, py + rr)))
+    # The outline first, all the fills over it: the parts join without lines inside.
+    layer = Image.new("RGBA", img.size, (0, 0, 0, 0))
+    draw = ImageDraw.Draw(layer)
+    for grow, colour_ in ((width, line), (0, fill)) if width else ((0, fill),):
+        for kind, geo in shapes:
+            if kind == "ellipse":
+                a, b, c, d = geo
+                draw.ellipse((a - grow, b - grow, c + grow, d + grow), fill=colour_)
+            else:
+                pts = geo if not grow else _spread(geo, grow)
+                draw.polygon(pts, fill=colour_)
+    return Image.alpha_composite(img, layer)
+
+
+def _spread(points: list[tuple[float, float]], by: float) -> list[tuple[float, float]]:
+    mx = sum(p[0] for p in points) / len(points)
+    my = sum(p[1] for p in points) / len(points)
+    out = []
+    for x, y in points:
+        d = math.hypot(x - mx, y - my) or 1.0
+        out.append((x + (x - mx) / d * by * 1.6, y + (y - my) / d * by * 1.6))
+    return out
+
+
+def _pixel_box(img: Image.Image, box: tuple[float, float, float, float]) -> tuple[int, int, int, int] | None:
+    x0, y0, x1, y1 = (round(v) for v in box)
+    x0, y0, x1, y1 = max(0, x0), max(0, y0), min(img.width, x1), min(img.height, y1)
+    return (x0, y0, x1, y1) if x1 - x0 >= 2 and y1 - y0 >= 2 else None
+
+
+def _filtered(rgb: Image.Image, kind: str) -> Image.Image:
+    if kind == "grayscale":
+        return ImageOps.grayscale(rgb).convert("RGB")
+    if kind == "invert":
+        return ImageOps.invert(rgb)
+    if kind == "posterize":
+        return ImageOps.posterize(rgb, 3)
+    if kind == "sepia":
+        return ImageOps.colorize(ImageOps.grayscale(rgb), (40, 25, 10), (255, 235, 200))
+    if kind == "edges":
+        return ImageOps.invert(rgb.filter(ImageFilter.FIND_EDGES).convert("L")).convert("RGB")
+    return rgb.filter(ImageFilter.EMBOSS)
 
 
 def _shape(img: Image.Image, op: dict[str, Any], place: _Place) -> Image.Image:
@@ -327,6 +465,19 @@ def _shape(img: Image.Image, op: dict[str, Any], place: _Place) -> Image.Image:
     if op["op"] == "line":
         pts = [place.point(x, y, op["anchor"]) for x, y in op["points"]]
         draw.line(pts, fill=tuple(op["colour"]), width=max(1, width), joint="curve")
+        if op.get("arrow"):  # a head at the last point, along the last piece of the line
+            (x0, y0), (x1, y1) = pts[-2], pts[-1]
+            angle = math.atan2(y1 - y0, x1 - x0)
+            size = max(6, width * 4)
+            head = [(x1, y1)] + [(x1 - size * math.cos(angle + s), y1 - size * math.sin(angle + s)) for s in (0.45, -0.45)]
+            draw.polygon(head, fill=tuple(op["colour"]))
+    elif op["kind"] == "star":
+        x0, y0, x1, y1 = place.box(op["box"], op["anchor"])
+        cx, cy, rx, ry = (x0 + x1) / 2, (y0 + y1) / 2, (x1 - x0) / 2, (y1 - y0) / 2
+        n = op["tips"]
+        pts = [(cx + (rx if i % 2 == 0 else rx * 0.45) * math.sin(math.pi * i / n),
+                cy - (ry if i % 2 == 0 else ry * 0.45) * math.cos(math.pi * i / n)) for i in range(2 * n)]
+        draw.polygon(pts, fill=fill, outline=outline, width=width if outline else 0)
     elif op["kind"] == "polygon":
         pts = [place.point(x, y, op["anchor"]) for x, y in op["points"]]
         draw.polygon(pts, fill=fill, outline=outline, width=width if outline else 0)
@@ -349,6 +500,8 @@ def run(image: Image.Image, tool: dict[str, Any], args: dict[str, Any] | None = 
     import numpy as np
 
     tool = checked(tool)
+    if tool.get("kind") == "python":
+        raise ToolError("bu bir Python aracı: bilgisayarda değil, tarayıcıdaki Python kafesinde çalışır")
     values = {p["name"]: str((args or {}).get(p["name"]) or p["default"])[:MAX_TEXT] for p in tool["params"]}
     img = image.convert("RGBA")
     if max(img.size) > effects.MAX_SIDE:
@@ -409,6 +562,47 @@ def run(image: Image.Image, tool: dict[str, Any], args: dict[str, Any] | None = 
             rng = np.random.default_rng(img.width * 7919 + img.height)
             a[..., :3] += rng.normal(0, op["amount"], a.shape[:2])[..., None]
             img = Image.fromarray(np.clip(a, 0, 255).astype(np.uint8), "RGBA")
+        elif kind == "bubble":
+            img = _bubble(img, op, place)
+        elif kind == "pixelate":
+            box = _pixel_box(img, place.box(op["box"], op["anchor"]))
+            if box:
+                part = img.crop(box)
+                cell = max(2, round(place.size(op["size"], op["anchor"])))
+                small = part.resize((max(1, part.width // cell), max(1, part.height // cell)), Image.BILINEAR)
+                img.paste(small.resize(part.size, Image.NEAREST), box[:2])
+        elif kind == "gradient":
+            ramp = {"down": np.linspace(0, 1, img.height)[:, None] * np.ones((1, img.width)),
+                    "up": np.linspace(1, 0, img.height)[:, None] * np.ones((1, img.width)),
+                    "right": np.ones((img.height, 1)) * np.linspace(0, 1, img.width)[None, :],
+                    "left": np.ones((img.height, 1)) * np.linspace(1, 0, img.width)[None, :]}.get(op["direction"])
+            if ramp is None:  # center: from the middle out
+                yy, xx = np.mgrid[0:img.height, 0:img.width]
+                ramp = np.clip(np.hypot((xx - img.width / 2) / (img.width / 2), (yy - img.height / 2) / (img.height / 2)) / 1.2, 0, 1)
+            a = np.asarray(op["colour"], np.float32)
+            b = np.asarray(op["to"], np.float32)
+            layer = a + (b - a) * ramp[..., None].astype(np.float32)
+            layer[..., 3] *= op["amount"]
+            img = Image.alpha_composite(img, Image.fromarray(np.clip(layer, 0, 255).astype(np.uint8), "RGBA"))
+        elif kind == "filter":
+            rgb, alpha = img.convert("RGB"), img.getchannel("A")
+            done = Image.blend(rgb, _filtered(rgb, op["kind"]), op["amount"])
+            if "box" in op:
+                box = _pixel_box(img, place.box(op["box"], op["anchor"]))
+                if box:
+                    rgb.paste(done.crop(box), box[:2])
+                done = rgb
+            img = done.convert("RGBA")
+            img.putalpha(alpha)
+        elif kind == "copy":
+            box = _pixel_box(img, place.box(op["box"], op["anchor"]))
+            if box:
+                part = img.crop(box)
+                part = part.resize((max(1, round(part.width * op["scale"])), max(1, round(part.height * op["scale"]))), Image.LANCZOS)
+                if op["flip"]:
+                    part = ImageOps.mirror(part)
+                tx, ty = place.point(*op["to"], op["anchor"])
+                img.paste(part, (round(tx), round(ty)), part)  # the parts outside the picture are left off
         elif kind == "vignette":
             a = np.asarray(img, dtype=np.float32)
             a[..., :3] = effects._vignette(a[..., :3], op["amount"])

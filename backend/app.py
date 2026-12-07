@@ -24,6 +24,8 @@ Endpoints
                       JSON {"name", "description"?, "params"?, "ops"} saves one; DELETE /api/tools/{id}
 - POST /api/tool      form: image (PNG), name, args? (JSON object of the tool's params), who?
                       -> {"image": base64 PNG}: a saved tool run on the image; no AI model
+- GET  /api/cage      {"ready", "version", "running", "error", "done", "total"} of the Python cage
+                      (cage.py); POST /api/cage/setup downloads it once; /cage/ serves its page
 - GET  /api/update    installed and newest version; POST /api/update installs it and restarts;
                       POST /api/update/token saves the GitHub token for that (backend/.env)
 - POST /api/brain     JSON {"message", "context"?, "history"?} -> {"reply", "steps", "question"}: the
@@ -66,6 +68,7 @@ from PIL import Image, UnidentifiedImageError
 from pydantic import BaseModel, Field
 
 import brain
+import cage
 import drawops
 import effects
 import faces
@@ -123,6 +126,17 @@ async def unexpected(request: Request, e: Exception) -> Any:
     words = re.sub(r"(AIza|AQ\.|sk-|ghp_|github_pat_)[A-Za-z0-9_.\-]{8,}", "***", words)[:300]
     return JSONResponse({"detail": "beklenmedik hata (" + words + ")"}, status_code=500)
 app.add_middleware(CORSMiddleware, allow_origins=ORIGINS, allow_methods=["GET", "POST", "DELETE"], allow_headers=["*"])
+
+
+@app.middleware("http")
+async def no_cage_requests(request: Request, call_next: Callable[[Request], Any]) -> Any:
+    """A page with no origin (the Python cage, cage.py, or any sandboxed page) gets only the
+    Pyodide files: never the API, the settings or the app's pages."""
+    if request.headers.get("origin") == "null" and not request.url.path.startswith("/cage/pyodide/"):
+        from fastapi.responses import JSONResponse
+
+        return JSONResponse({"detail": "not from a page without an origin"}, status_code=403)
+    return await call_next(request)
 
 
 @app.middleware("http")
@@ -477,7 +491,9 @@ class ToolRequest(BaseModel):
     name: str = Field(min_length=2, max_length=40)
     description: str = Field("", max_length=300)
     params: list[dict[str, Any]] = Field(default_factory=list, max_length=drawops.MAX_PARAMS)
-    ops: list[Any] = Field(max_length=drawops.MAX_OPS)
+    ops: list[Any] = Field(default_factory=list, max_length=drawops.MAX_OPS)
+    kind: str = Field("ops", pattern="^(ops|python)$")
+    code: str = Field("", max_length=cage.MAX_CODE)
 
 
 @app.get("/api/tools")
@@ -772,6 +788,42 @@ def local_setup_status() -> dict[str, Any]:
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 PAGES = {"index.html", "meme.html", "service-worker.js"}
 FOLDERS = {"/dist": "dist", "/images": "images", "/src/meme-app": "src/meme-app", "/src/js/libs": "src/js/libs"}
+
+
+CAGE_PAGE = os.path.join(ROOT, "src", "meme-app", "cage")
+
+
+@app.get("/cage/{name}", include_in_schema=False)
+def cage_page(request: Request, name: str) -> FileResponse:
+    """The cage's page and script, with its policy (cage.csp)."""
+    if name not in ("cage.html", "cage.js"):
+        raise HTTPException(404, "not found")
+    return FileResponse(os.path.join(CAGE_PAGE, name), headers={
+        "Content-Security-Policy": cage.csp(request.headers.get("host", "localhost:8787")),
+        "Access-Control-Allow-Origin": "*", "X-Content-Type-Options": "nosniff"})
+
+
+@app.get("/cage/pyodide/{name}", include_in_schema=False)
+def cage_file(name: str) -> FileResponse:
+    """The downloaded Pyodide files, readable by the origin-less cage (the * is for it; they
+    are the same public files as on the npm registry)."""
+    if name not in cage.files() or not os.path.isfile(os.path.join(cage.DIR, name)):
+        raise HTTPException(404, "not found")
+    kind = "application/wasm" if name.endswith(".wasm") else "text/javascript" if name.endswith((".js", ".mjs")) else None
+    return FileResponse(os.path.join(cage.DIR, name), media_type=kind,
+                        headers={"Access-Control-Allow-Origin": "*", "Cache-Control": "max-age=86400"})
+
+
+@app.get("/api/cage")
+def cage_status() -> dict[str, Any]:
+    return cage.status()
+
+
+@app.post("/api/cage/setup")
+def cage_setup(request: Request) -> dict[str, Any]:
+    """Downloads the Python cage's files once (about 10 MB, each checked against its hash)."""
+    check_own_origin(request)
+    return cage.start()
 
 
 @app.get("/", include_in_schema=False)

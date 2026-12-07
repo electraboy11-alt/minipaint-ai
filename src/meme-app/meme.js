@@ -585,15 +585,19 @@ async function submit(chosen = null, planned = null) {
 let brainOn = false;
 /** The recipes (backend /api/recipes): the app's and the user's own. */
 let recipeList = [];
-/** The tools the brain made (backend /api/tools: drawing steps, never code). */
+/** The tools the brain made (backend /api/tools): drawing steps, or Python run in the cage. */
 let toolList = [];
 /** The conversation with the brain so far (text only), for "yazıyı değiştir" and the like. */
 const brainHistory = [];
 /** Set to run a message with the word rules after the brain could not answer it. */
 let skipBrain = false;
 
-async function askBrain(text) {
-	userMessage(text, current);
+/** A Python tool's error in the cage, sent back to the brain once to be fixed. */
+let cageFailure = null;
+
+async function askBrain(text, fixing = false) {
+	if (fixing) say('Araç çalışırken hata verdi; beyin hatayı görüp düzeltiyor…');
+	else userMessage(text, current);
 	busy = true;
 	send.disabled = true;
 	const el = workingMessage('Beyin düşünüyor…');
@@ -634,7 +638,14 @@ async function askBrain(text) {
 	while (brainHistory.length > 20) brainHistory.shift();
 	if ((answer.made || []).length) await loadTools();
 	showPlan(el, answer, steps, text);
+	cageFailure = null;
 	const ok = await runPlan(steps);
+	if (!ok && cageFailure && !fixing) {
+		const failed = cageFailure;
+		cageFailure = null;
+		return askBrain('[Araç hatası] “' + failed.name + '” Python aracı çalışırken hata verdi:\n' + failed.error
+			+ '\nAynı adla make_code_tool ile düzelt, sonra use_tool ile yeniden kullan.', true);
+	}
 	// Several steps that worked: kept as a recipe if the user wants (never on its own).
 	const keepable = steps.length >= 2 && steps.every(({ tool }) => tool && !['undo', 'recipe', 'create'].includes(tool.tool));
 	if (ok && keepable) offerRecipe(el, answer.steps);
@@ -834,15 +845,121 @@ function renderTools() {
 	updateModes();
 }
 
-/** A tool the brain made, run on the photo (backend /api/tool, no AI). */
+/** A tool the brain made, run on the photo: drawing steps by the backend (/api/tool), Python
+ * in the cage. No AI either way. */
 async function useToolRequest(tool) {
 	if (!current) throw new Error('Önce + ile bir fotoğraf ekle.');
+	const key = tool.name.toLocaleLowerCase('tr');
+	const saved = toolList.find((t) => t.id === tool.name || t.name.toLocaleLowerCase('tr') === key);
+	if (saved && saved.kind === 'python') return cageToolRequest(saved, tool);
 	const body = new FormData();
 	body.append('image', await new Promise((res) => current.toBlob(res, 'image/png')), 'image.png');
 	body.append('name', tool.name);
 	body.append('args', JSON.stringify(tool.args || {}));
 	if (tool.who) body.append('who', tool.who);
 	return callBackend('/api/tool', { method: 'POST', body });
+}
+
+/* The Python cage (backend cage.py, cage/cage.js): a sandboxed frame with no origin, which
+ * may fetch only the Pyodide files; the brain's Python runs in a worker inside it. */
+const CAGE_SIDE = 2048;
+let cageFrame = null;
+let cageLoaded = null;
+let cageFontsSent = false;
+let cageJob = 0;
+const cageWaiting = new Map();
+
+function cageReady() {
+	if (cageLoaded) return cageLoaded;
+	cageFrame = document.createElement('iframe');
+	cageFrame.setAttribute('sandbox', 'allow-scripts');
+	cageFrame.setAttribute('aria-hidden', 'true');
+	cageFrame.tabIndex = -1;
+	cageFrame.title = 'Python kafesi';
+	cageFrame.hidden = true;
+	cageFrame.src = backendUrl() + '/cage/cage.html';
+	cageLoaded = new Promise((resolve, reject) => {
+		const timer = setTimeout(() => reject(new Error('Python kafesi yüklenemedi.')), 15000);
+		window.addEventListener('message', (e) => {
+			if (!cageFrame || e.source !== cageFrame.contentWindow || !e.data) return;
+			if (e.data.type === 'loaded') { clearTimeout(timer); resolve(); return; }
+			const done = cageWaiting.get(e.data.id);
+			if (done) { cageWaiting.delete(e.data.id); done(e.data); }
+		});
+	});
+	document.body.appendChild(cageFrame);
+	return cageLoaded;
+}
+
+/** The cage's files on this computer: downloaded once (about 10 MB) when missing. */
+async function cageInstalled() {
+	const status = async () => { try { return await (await fetch(backendUrl() + '/api/cage')).json(); } catch (e) { return null; } };
+	let s = await status();
+	if (!s) throw new Error('Uygulamaya ulaşılamadı.');
+	if (s.ready) return;
+	say('Python kafesi ilk kez kuruluyor (yaklaşık 10 MB, bir kez). Biraz sürebilir…');
+	const r = await fetch(backendUrl() + '/api/cage/setup', { method: 'POST' }).catch(() => null);
+	if (!r || !r.ok) throw new Error('Python kafesi kurulamadı.');
+	for (let i = 0; i < 600; i++) {
+		await new Promise((res) => setTimeout(res, 1000));
+		s = await status();
+		if (s && s.ready) return;
+		if (s && !s.running && s.error) throw new Error(s.error);
+	}
+	throw new Error('Python kafesinin kurulumu çok uzun sürdü; internet bağlantını kontrol et.');
+}
+
+async function cageFonts() {
+	const fonts = {};
+	for (const [name, file] of [['anton', 'Anton-Regular.ttf'], ['bangers', 'Bangers-Regular.ttf'], ['bebas', 'BebasNeue-Regular.ttf']]) {
+		try { fonts[name] = await (await fetch(backendUrl() + '/src/meme-app/fonts/' + file)).arrayBuffer(); } catch (e) { /* no such font in the cage */ }
+	}
+	return fonts;
+}
+
+/** A Python tool run on the photo in the cage; a failure is kept for the brain to fix. */
+async function cageToolRequest(saved, tool) {
+	await cageInstalled();
+	await cageReady();
+	let face = null;
+	try {
+		const faces = await findFaces(current);
+		if (faces.length) {
+			const f = placed(faces, tool.who);
+			face = { x: Math.round(f.x), y: Math.round(f.y), w: Math.round(f.w), h: Math.round(f.h) };
+		}
+	} catch (e) { face = null; }
+	let source = current;
+	const scale = Math.min(1, CAGE_SIDE / Math.max(current.width, current.height));
+	if (scale < 1) {
+		source = document.createElement('canvas');
+		source.width = Math.round(current.width * scale);
+		source.height = Math.round(current.height * scale);
+		source.getContext('2d').drawImage(current, 0, 0, source.width, source.height);
+		if (face) face = { x: Math.round(face.x * scale), y: Math.round(face.y * scale), w: Math.round(face.w * scale), h: Math.round(face.h * scale) };
+	}
+	const pixels = source.getContext('2d').getImageData(0, 0, source.width, source.height).data.buffer;
+	const args = {};
+	for (const p of saved.params || []) args[p.name] = (tool.args && tool.args[p.name]) || p.default || '';
+	const id = ++cageJob;
+	const message = { type: 'run', id, code: saved.code, args, face, width: source.width, height: source.height, pixels };
+	if (!cageFontsSent) { message.fonts = await cageFonts(); cageFontsSent = true; }
+	const answer = await new Promise((resolve) => {
+		cageWaiting.set(id, resolve);
+		cageFrame.contentWindow.postMessage(message, '*', [pixels]);
+	});
+	if (answer.type !== 'result') {
+		cageFailure = { name: saved.name, error: String(answer.error || 'bilinmeyen hata').slice(-1500) };
+		throw new Error('“' + saved.name + '” Python aracı hata verdi: ' + String(answer.error || '').split('\n').filter(Boolean).pop());
+	}
+	const w = answer.width;
+	const h = answer.height;
+	if (!(w > 0 && h > 0 && w <= 4096 && h <= 4096) || answer.pixels.byteLength !== w * h * 4) throw new Error('Python aracı geçersiz bir resim döndürdü.');
+	const out = document.createElement('canvas');
+	out.width = w;
+	out.height = h;
+	out.getContext('2d').putImageData(new ImageData(new Uint8ClampedArray(answer.pixels), w, h), 0, 0);
+	return out;
 }
 
 function renderEffects() {
@@ -923,7 +1040,7 @@ function showPlan(el, answer, steps, asked = '') {
 	for (const t of answer.made || []) {
 		const p = document.createElement('p');
 		p.className = 'note';
-		p.textContent = 'Kendine yeni bir araç yaptı: “' + t.name + '” (+ menüsünde, Araçlar).';
+		p.textContent = 'Kendine yeni bir ' + (t.kind === 'python' ? 'Python aracı yazdı (kafeste çalışır)' : 'araç yaptı') + ': “' + t.name + '” (+ menüsünde, Araçlar).';
 		el.appendChild(p);
 	}
 	if (answer.request) showRequest(el, answer.request, asked);

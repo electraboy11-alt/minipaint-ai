@@ -202,7 +202,7 @@ def test_what_the_tools_cannot_do_becomes_a_request_for_the_developer(env):
     assert len(gemini.sent) == 1  # a request ends the plan
     assert "Kayıtlı tarifler: Önce / Sonra, Pazartesi modu" in json.dumps(gemini.sent[0][2], ensure_ascii=False)
     # The model is told never to write code.
-    assert "asla kod yazma" in gemini.sent[0][2]["systemInstruction"]["parts"][0]["text"]
+    assert "yapmış gibi davranma" in gemini.sent[0][2]["systemInstruction"]["parts"][0]["text"]
 
 
 def test_a_new_key_is_tried_at_once_and_a_wrong_or_shortened_one_is_said(env, state):
@@ -292,7 +292,7 @@ def test_the_brain_makes_a_tool_fixes_its_mistake_and_uses_it_as_a_step(env):
     refused = gemini.sent[1][2]["contents"][-1]["parts"][0]["functionResponse"]["response"]
     assert "op must be one of" in refused["error"]
     assert out["steps"] == [{"tool": "use_tool", "name": "Konuşma balonu", "args": {"text": "Naber"}, "who": "left"}]
-    assert out["made"] == [{"id": "konusma-balonu", "name": "Konuşma balonu"}]
+    assert out["made"] == [{"id": "konusma-balonu", "name": "Konuşma balonu", "kind": "ops"}]
     # Next time the brain is told the tool is there.
     again = Gemini(turn({"text": "Tamam."}))
     plan(env, again, "yine balon", photos=1)
@@ -304,3 +304,18 @@ def test_a_tool_that_is_not_saved_cannot_be_used(env):
     out = plan(env, gemini, "hayalet aracı", photos=1)
     assert out["steps"] == []
     assert "make_tool" in gemini.sent[1][2]["contents"][-1]["parts"][0]["functionResponse"]["response"]["error"]
+
+
+def test_python_the_brain_writes_is_checked_saved_and_used_never_run_here(env):
+    broken = "def run(img, args, face)\n    return img"
+    fixed = "def run(img, args, face):\n    return 255 - img"
+    gemini = Gemini(turn(call("make_code_tool", name="Negatif", code=broken)),
+                    turn(call("make_code_tool", name="Negatif", description="Renkleri ters çevirir", code=fixed)),
+                    turn(call("use_tool", name="Negatif")), turn({"text": "Tamam."}))
+    out = plan(env, gemini, "fotoğrafı negatif yap", photos=1)
+    assert "SyntaxError" in gemini.sent[1][2]["contents"][-1]["parts"][0]["functionResponse"]["response"]["error"]
+    assert out["made"] == [{"id": "negatif", "name": "Negatif", "kind": "python"}]
+    assert out["steps"] == [{"tool": "use_tool", "name": "Negatif", "args": {}}]
+    again = Gemini(turn({"text": "Tamam."}))
+    plan(env, again, "yine", photos=1)
+    assert "Negatif [Python]" in again.sent[0][2]["contents"][-1]["parts"][0]["text"]

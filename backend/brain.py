@@ -11,10 +11,11 @@ Google may use what it is sent to improve its products: the settings say so.
 The model plans with function calling: each call is a step, checked here against its schema
 (an invalid one goes back to the model with what is wrong, so it can fix it), at most
 MAX_STEPS calls. ask_user ends the plan with a question and choices for the user; request_feature
-ends it with a request for the developer, for what the tools cannot do (the brain writes no code).
+ends it with a request for the developer, for what the tools cannot do.
 web_search (at most MAX_SEARCHES a plan) asks Gemini again with Google Search on and gives the model a
 short summary and its sources (shown to the user). make_tool saves a new tool in the drawing language
-of drawops.py (checked ops, never code; its errors go back to the model) and use_tool runs one as a step.
+of drawops.py (checked ops, never code; its errors go back to the model); make_code_tool saves Python
+code (only parsed here; it runs in the browser's Python cage, cage.py); use_tool runs either as a step.
 
 Settings, in backend/.env: GEMINI_API_KEY, BRAIN_MODEL (default DEFAULT_MODEL, a Google alias
 that follows its newest Flash-Lite model), BRAIN=off to turn it off with a key set. Requests
@@ -29,6 +30,7 @@ import os
 import re
 from typing import Any, Callable
 
+import cage
 import drawops
 
 API = "https://generativelanguage.googleapis.com/v1beta/models/{model}:generateContent"
@@ -73,8 +75,9 @@ Görevin: isteği anlamak ve uygulamanın araçlarını doğru sırayla çağır
 - "Önce/sonra", "beklenti/gerçek" gibi iki hâli gösteren memelerde önce değişikliği yap, sonra combine ile ilk fotoğrafla (with=start) yan yana koy ve etiketle.
 - Yüz ve beden güzelleştirme istekleri (kaslı, fit, zayıf, yakışıklı, güzel, bakımlı, genç göster) için body, face, hair ve fix araçlarını kullan; birkaçını sırayla birleştirebilirsin (ör. body muscular, sonra face "well-groomed, clear skin").
 - Güncel bir şey, bir meme'in ne olduğu, bir trend, bir sözün aslı ya da bilmediğin bir bilgi gerekiyorsa web_search ile ara (kısa, net bir sorgu; en fazla 2 arama). Bulduğunu kendi cümlelerinle kullan, bilmediğin şeyi uydurma.
-- Bir istek araçlarla yapılamıyorsa sırayla: 1) araçları birleştirerek yap; 2) olmuyorsa ve iş fotoğrafın üstüne çizmek, yazmak ya da görünümünü değiştirmekse make_tool ile kendine yeni bir araç yap (konuşma balonu, düşünce balonu, çerçeveli etiket, ok, sansür bandı, sticker gibi), sonra use_tool ile kullan. Kayıtlı araçlar sana söylenir; uyan varsa yenisini yapmadan use_tool ile kullan. make_tool hata verirse hatayı düzeltip tekrar dene.
-- make_tool kod değildir, bir çizim tarifidir; asla kod yazma. Araç bunu da yapamıyorsa (video, gerçek zamanlı şeyler, internetten görsel indirmek) yapmış gibi davranma: request_feature ile geliştiriciye kısa bir talep yaz ve kullanıcıya, talebi kopyalayıp Claude'a iletebileceğini söyle.
+- Bir istek araçlarla yapılamıyorsa sırayla: 1) araçları birleştirerek yap; 2) olmuyorsa ve iş fotoğrafın üstüne çizmek, yazmak ya da görünümünü değiştirmekse önce make_tool ile (çizim adımları), o da yetmezse make_code_tool ile (Python) kendine yeni bir araç yap (konuşma balonu, düşünce balonu, çerçeveli etiket, ok, sansür bandı, sticker gibi), sonra use_tool ile kullan. Kayıtlı araçlar sana söylenir; uyan varsa yenisini yapmadan use_tool ile kullan. make_tool hata verirse hatayı düzeltip tekrar dene.
+- make_tool kod değildir, bir çizim tarifidir. Çizim adımları yetmiyorsa (yeni bir piksel efekti, filtre, bükme, renk oyunu, desen) make_code_tool ile Python aracı yaz: tarayıcıdaki kilitli Python kafesinde (numpy ve Pillow) çalışır, internete ve dosyalara erişemez. Kod yalnızca run(img, args, face) fonksiyonudur; kısa, hızlı ve numpy ile yaz. Çalışırken hata verirse hata sana gönderilir: aynı adla düzeltip yeniden use_tool ile kullan.
+- Bunların hiçbiriyle yapılamayanlarda (video, gerçek zamanlı şeyler, internetten görsel indirmek) yapmış gibi davranma: request_feature ile geliştiriciye kısa bir talep yaz ve kullanıcıya, talebi kopyalayıp Claude'a iletebileceğini söyle.
 - Adımlar bitince kullanıcıya ne yapılacağını tek cümleyle söyle.
 İçerik kuralları:
 - Gerçek kişilerin yüzleriyle çıplak veya cinsel içerik üretme; göğüs büyütme gibi cinsel vücut değişiklikleri yapma.
@@ -158,11 +161,25 @@ TOOLS = [
                       "description": "texts the user fills in, as name=default (lowercase name), e.g. text=Merhaba; used as {text} in text ops"},
            "ops": _text('the ops as a JSON list, e.g. [{"op": "shape", "kind": "ellipse", "anchor": "face", "box": [1.1, -0.9, 2.6, 0.1], "fill": "white", "outline": "black"}]')},
           ["name", "ops"]),
-    _tool("use_tool", "Run a saved tool (one made with make_tool) on the photo, by its name.",
+    _tool("make_code_tool", "Write a new tool in Python when even make_tool's drawing ops can't do it (a new pixel effect "
+          "or filter, warping, colour tricks, a pattern). Not a step: then call use_tool. It runs in a locked cage in the "
+          "browser (Pyodide: Python 3.14 compiled to WebAssembly) with numpy and Pillow only; no internet, no files, no "
+          "other packages; at most " + str(cage.TIME_LIMIT) + " seconds. Define def run(img, args, face): img is a numpy uint8 "
+          "array (height, width, 3), RGB; args a dict of the params' texts; face None or {x, y, w, h} in pixels (the face's "
+          "box). Return the new picture: a numpy uint8 array (h, w, 3 or 4) or a PIL Image (it may change size). Already "
+          "there: np, Image, ImageDraw, ImageFilter, ImageEnhance, ImageOps, ImageFont, math, random; fonts for text: "
+          "ImageFont.truetype(FONTS['anton'], size) (also 'bangers', 'bebas'). Use numpy on whole arrays, no Python loops "
+          "over pixels. If it fails when it runs, you are sent the error to fix it.",
+          {"name": _text("a short Turkish name"), "description": _text("what it does, in Turkish"),
+           "params": {"type": "array", "items": {"type": "string"},
+                      "description": "texts the user fills in, as name=default (lowercase name); they arrive in args"},
+           "code": _text("the Python code, defining run(img, args, face)")},
+          ["name", "code"]),
+    _tool("use_tool", "Run a saved tool (one made with make_tool or make_code_tool) on the photo, by its name.",
           {"name": _text("the tool's name"), "args": _text('its params as a JSON object, e.g. {"text": "Selam"}'), "who": WHO},
           ["name"]),
     _tool("request_feature", "When the app's tools can't do what is asked, even combined: write a short request for the "
-          "app's developer (Claude Code) to build it. Ends the plan. Never write code yourself.",
+          "app's developer (Claude Code) to build it. Ends the plan. Only when make_tool and make_code_tool can't do it either.",
           {"title": _text("a short name for the missing tool, in Turkish"), "wanted": _text("what it should do, in Turkish"),
            "why": _text("why the current tools can't do it, in Turkish")}, ["title", "wanted"]),
     _tool("undo", "Take the last change back."),
@@ -189,7 +206,7 @@ def check(name: str, args: Any) -> tuple[dict[str, Any] | None, str]:
         if kind == "string":
             if not isinstance(value, (str, int)) or isinstance(value, bool):
                 return None, f"{key} must be a string"
-            value = str(value).strip()[:12000 if key == "ops" else 300]
+            value = str(value).strip()[:12000 if key in ("ops", "code") else 300]
             if "enum" in rule and value not in rule["enum"]:
                 return None, f"{key} must be one of {rule['enum']}"
         elif kind == "boolean":
@@ -221,15 +238,18 @@ def check(name: str, args: Any) -> tuple[dict[str, Any] | None, str]:
 
 
 def tool_from(step: dict[str, Any]) -> dict[str, Any]:
-    """A make_tool call's arguments as a drawops tool (drawops.checked checks it)."""
-    try:
-        ops = json.loads(step.get("ops") or "")
-    except ValueError as e:
-        raise drawops.ToolError(f"ops is not valid JSON ({e.msg} at character {e.pos})") from None
+    """A make_tool or make_code_tool call's arguments as a drawops tool (drawops.checked
+    checks it)."""
     params = []
     for p in step.get("params") or []:
         name, _, default = str(p).partition("=")
         params.append({"name": name.strip().lower(), "default": default.strip()})
+    if step["tool"] == "make_code_tool":
+        return {"name": step["name"], "description": step.get("description", ""), "params": params, "kind": "python", "code": step["code"]}
+    try:
+        ops = json.loads(step.get("ops") or "")
+    except ValueError as e:
+        raise drawops.ToolError(f"ops is not valid JSON ({e.msg} at character {e.pos})") from None
     return {"name": step["name"], "description": step.get("description", ""), "params": params, "ops": ops}
 
 
@@ -493,9 +513,9 @@ def plan(message: str, context: dict[str, Any] | None = None, history: list[dict
             if name == "web_search":
                 answers.append({"functionResponse": {"name": name, "response": _searched(call.get("args"), searches, url, headers, post, env_path)}})
                 continue
-            if name == "make_tool":
+            if name in ("make_tool", "make_code_tool"):
                 tries += 1
-                answers.append({"functionResponse": {"name": name, "response": _made(call.get("args"), made, tries, env_path)}})
+                answers.append({"functionResponse": {"name": name, "response": _made(name, call.get("args"), made, tries, env_path)}})
                 continue
             calls += 1
             if calls > MAX_STEPS:
@@ -529,12 +549,12 @@ def plan(message: str, context: dict[str, Any] | None = None, history: list[dict
             break
         contents.append({"role": "user", "parts": answers})
     return {"reply": reply, "steps": steps, "question": question, "request": request, "searches": searches,
-            "made": [{"id": t["id"], "name": t["name"]} for t in made]}
+            "made": [{"id": t["id"], "name": t["name"], "kind": t.get("kind", "ops")} for t in made]}
 
 
 def _tool_fact(tool: dict[str, Any]) -> str:
     params = ", ".join(p["name"] for p in tool["params"])
-    return f"{tool['name']}" + (f" ({params})" if params else "") + (f": {tool['description'][:80]}" if tool["description"] else "")
+    return f"{tool['name']}" + (" [Python]" if tool.get("kind") == "python" else "") + (f" ({params})" if params else "") + (f": {tool['description'][:80]}" if tool["description"] else "")
 
 
 def _searched(args: Any, searches: list[dict[str, Any]], url: str, headers: dict[str, str], post: Callable[..., tuple[int, Any]],
@@ -554,17 +574,17 @@ def _searched(args: Any, searches: list[dict[str, Any]], url: str, headers: dict
     return {"summary": found["summary"], "sources": [s["title"] for s in found["sources"]]}
 
 
-def _made(args: Any, made: list[dict[str, Any]], tries: int, env_path: str) -> dict[str, Any]:
+def _made(kind: str, args: Any, made: list[dict[str, Any]], tries: int, env_path: str) -> dict[str, Any]:
     if not env_path:
         return {"error": "tools cannot be saved here"}
     if tries > MAX_MAKE_TRIES or len(made) >= MAX_MADE:
         return {"error": "no more tools in this request; use what you have or request_feature"}
-    step, wrong = check("make_tool", args)
+    step, wrong = check(kind, args)
     if step is None:
         return {"error": wrong}
     try:
         tool = drawops.save(env_path, tool_from(step))
     except drawops.ToolError as e:
-        return {"error": f"{e}; fix it and call make_tool again"}
+        return {"error": f"{e}; fix it and call {kind} again"}
     made.append(tool)
     return {"ok": True, "name": tool["name"], "note": "saved; now call use_tool with this name to put it on the photo"}

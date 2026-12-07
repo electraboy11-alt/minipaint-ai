@@ -8,7 +8,7 @@ import json
 import numpy as np
 import pytest
 from fastapi.testclient import TestClient
-from PIL import Image
+from PIL import Image, ImageDraw
 
 import app as backend
 import drawops
@@ -106,3 +106,62 @@ def test_the_page_keeps_tools_from_its_own_origin_and_runs_them(tmp_path):
     finally:
         backend.app.state._state.clear()
         backend.app.state._state.update(before)
+
+
+def test_a_speech_bubble_stays_in_its_box_and_its_tail_reaches_the_point():
+    before = photo()
+    tool = {"name": "Balon", "ops": [{"op": "bubble", "kind": "speech", "box": [0.5, 0.1, 0.9, 0.4], "tail": [0.3, 0.8]}]}
+    moved = changed(before, drawops.run(before, tool))
+    ys, xs = np.nonzero(moved)
+    assert xs.max() <= 0.9 * 600 + 6 and ys.min() >= 0.1 * 500 - 6
+    assert moved[int(0.8 * 500) - 8:int(0.8 * 500) + 2, int(0.3 * 600) - 8:int(0.3 * 600) + 8].any()  # the tail's tip
+    assert not moved[:, :int(0.25 * 600)].any()
+
+
+def test_pixelate_censors_only_its_box():
+    rng = np.random.default_rng(1)
+    before = Image.fromarray(rng.integers(0, 255, (500, 600, 3), dtype=np.uint8))
+    out = drawops.run(before, {"name": "Sansür", "ops": [{"op": "pixelate", "box": [0.2, 0.2, 0.6, 0.6], "size": 0.05}]})
+    a, b = np.asarray(before), np.asarray(out)
+    inside = b[110:290, 130:350].reshape(-1, 3)
+    assert len(np.unique(inside, axis=0)) < len(np.unique(a[110:290, 130:350].reshape(-1, 3), axis=0)) / 50
+    assert (a[400:, :] == b[400:, :]).all()
+
+
+def test_copy_puts_the_part_where_it_is_sent():
+    before = photo()
+    ImageDraw.Draw(before).rectangle([100, 100, 150, 150], fill=(255, 0, 0))
+    out = drawops.run(before, {"name": "Kopya", "ops": [{"op": "copy", "box": [100 / 600, 100 / 500, 150 / 600, 150 / 500], "to": [0.7, 0.7]}]})
+    assert out.getpixel((round(0.7 * 600) + 20, round(0.7 * 500) + 20))[0] > 200 and out.getpixel((120, 120))[0] > 200
+
+
+@pytest.mark.parametrize("op, says", [
+    ({"op": "bubble", "kind": "scream", "box": [0, 0, 1, 1]}, "speech or thought"),
+    ({"op": "filter", "kind": "os.system"}, "kind must be one of"),
+    ({"op": "gradient", "direction": "sideways"}, "direction"),
+    ({"op": "copy", "box": [0, 0, 1, 1]}, "point"),
+])
+def test_the_new_ops_refuse_what_they_do_not_know(op, says):
+    with pytest.raises(drawops.ToolError, match=says):
+        drawops.checked({"name": "x y", "ops": [op]})
+
+
+@pytest.mark.parametrize("code, says", [
+    ("def run(img, args, face)\n    return img", "SyntaxError at line 1"),
+    ("x = 1", "define def run"),
+    ("def run(img):\n    return img", "exactly three"),
+    ("", "empty"),
+])
+def test_a_python_tool_is_read_never_run_and_its_mistakes_are_said(code, says):
+    with pytest.raises(drawops.ToolError, match=says):
+        drawops.checked({"name": "Kod", "kind": "python", "code": code})
+
+
+def test_a_python_tool_is_kept_but_the_backend_does_not_run_it(tmp_path, monkeypatch):
+    ran = []
+    monkeypatch.setattr("builtins.exec", lambda *a, **k: ran.append(a))
+    tool = drawops.save(str(tmp_path / ".env"), {"name": "Kod", "kind": "python", "code": "def run(img, args, face):\n    return img"})
+    assert tool["kind"] == "python" and "return img" in tool["code"]
+    with pytest.raises(drawops.ToolError, match="kafes"):
+        drawops.run(photo(), tool)
+    assert ran == []

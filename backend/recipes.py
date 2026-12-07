@@ -18,7 +18,7 @@ import brain
 
 MAX_RECIPES = 50
 MAX_STEPS = brain.MAX_STEPS
-NOT_IN_RECIPES = {"ask_user", "make_tool", "recipe", "request_feature", "undo", "web_search"}
+NOT_IN_RECIPES = {"ask_user", "make_code_tool", "make_tool", "recipe", "request_feature", "undo", "web_search"}
 
 BUILTIN = [
     {"id": "once-sonra", "name": "Önce / Sonra", "aliases": ["önce sonra", "once sonra", "before after"],
