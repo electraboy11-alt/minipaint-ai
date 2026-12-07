@@ -5,7 +5,7 @@
  * no cost). Talks to the same Python backend as the editor (backend/), which holds the key.
  */
 import { LINE_HEIGHT, MAX_BOX_SHARE, MAX_SIZE_SHARE, fit_caption } from '../js/libs/meme-fit.js';
-import { route, faceFrom, people, wantsBrain, fromBrain, mergeCaption, recipeIn, EFFECTS } from './router.js';
+import { route, faceFrom, people, wantsBrain, fromBrain, mergeCaption, recipeIn, capitals, EFFECTS } from './router.js';
 
 const BACKEND_KEY = 'ai_backend_url';
 // Served by the backend itself (the desktop launcher): talk to the same address. Served by
@@ -360,13 +360,9 @@ async function aiRequest(text, mask = paintMask, strength = null, lines = false,
 	});
 }
 
-/** Capitals by the browser's language rules, so Turkish i becomes İ. */
+/** Capitals for a caption: Turkish rules, English for plainly English text (router capitals). */
 function upper(text) {
-	try {
-		return text.toLocaleUpperCase(navigator.language || undefined);
-	} catch (e) {
-		return text.toUpperCase();
-	}
+	return capitals(text);
 }
 
 /** `current` with the top | bottom captions drawn on it, as a new canvas. */

@@ -11,6 +11,7 @@ from __future__ import annotations
 
 import io
 import os
+import re
 from typing import Any, Callable
 
 from PIL import Image, ImageDraw, ImageEnhance, ImageFilter, ImageFont, ImageOps
@@ -223,8 +224,22 @@ def _fit(img: Image.Image) -> Image.Image:
     return img
 
 
+# English words that are no Turkish words (the same list as router.js ENGLISH).
+ENGLISH = set(("the you your youre you're when me my mine is are was were and this that these what why how who it its it's "
+               "i i'm im to of be been not with just fine like can can't do does did don't doesn't so get got have has had all but for "
+               "at we they he she him her if or one love life when's will would should could nobody everyone something nothing really "
+               "meanwhile literally bro guys gonna wanna yes yeah okay ok monday friday weekend work school me: him: her: expectation reality "
+               "before after then now always never every day night time people friend friends mom dad").split())
+
+
 def tr_upper(text: str) -> str:
-    """Capitals by Turkish rules: i -> İ, ı -> I (str.upper turns i into I)."""
+    """Capitals by Turkish rules (i -> İ, ı -> I; str.upper turns i into I), unless the text
+    is plainly English (no Turkish letters, mostly English words), as router.js capitals."""
+    words = re.findall(r"[^\W\d_']+(?:'[^\W\d_]+)?:?", text.lower())
+    if words and not re.search("[çğıöşüÇĞİÖŞÜ]", text):
+        share = sum(w in ENGLISH for w in words) / len(words)
+        if share >= (0.34 if len(words) <= 3 else 0.25):
+            return text.upper()
     return text.replace("i", "İ").upper()
 
 

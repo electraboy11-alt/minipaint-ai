@@ -152,3 +152,10 @@ def test_recipe_endpoints_only_change_from_the_apps_own_page(env):
     assert own.delete(f"/api/recipes/{rid}", headers={"origin": "https://evil.example"}).status_code == 403
     assert own.delete(f"/api/recipes/{rid}").status_code == 200
     assert own.post("/api/recipes", json={"name": "X", "steps": [{"tool": "nope"}]}).status_code == 422
+
+
+def test_labels_take_turkish_capitals_and_english_ones_stay_english():
+    assert effects.tr_upper("bir dakika") == "BİR DAKİKA"
+    assert effects.tr_upper("this is fine") == "THIS IS FINE"
+    assert effects.tr_upper("expectation vs reality") == "EXPECTATION VS REALITY"
+    assert effects.tr_upper("monster şart") == "MONSTER ŞART"

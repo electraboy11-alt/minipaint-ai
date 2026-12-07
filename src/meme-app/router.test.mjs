@@ -2,7 +2,7 @@
 // the change it asks for, not for a whole-picture edit.
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { route, faceFrom, wantsBrain, fromBrain, mergeCaption, recipeIn } from './router.js';
+import { route, faceFrom, wantsBrain, fromBrain, mergeCaption, recipeIn, capitals } from './router.js';
 
 test('a face is put on another person in the same photo, by where they stand', () => {
 	assert.deepEqual(pick(route('soldaki adamın yüzünü sağdakine koy')), { tool: 'swap', from: 'left', to: 'right', both: false });
@@ -121,4 +121,15 @@ test('a recipe is run by its name or another name for it', () => {
 	assert.equal(recipeIn('beni önce sonra yap', recipes).name, 'Önce / Sonra');
 	assert.equal(recipeIn('PAZARTESİ MODU', recipes).name, 'Pazartesi modu');
 	assert.equal(recipeIn('önce kaslı yap sonra yaz', recipes), null);
+});
+
+test('captions take Turkish capitals whatever the browser language, English ones stay English', () => {
+	assert.equal(capitals('iyi akşamlar, bugün de mi pazartesi'), 'İYİ AKŞAMLAR, BUGÜN DE Mİ PAZARTESİ');
+	assert.equal(capitals('izmir ılık'), 'İZMİR ILIK');
+	assert.equal(capitals('bilgisayar mühendisi'), 'BİLGİSAYAR MÜHENDİSİ');
+	assert.equal(capitals('this is fine'), 'THIS IS FINE');
+	assert.equal(capitals('when the exam is tomorrow'), 'WHEN THE EXAM IS TOMORROW');
+	assert.equal(capitals('expectation vs reality'), 'EXPECTATION VS REALITY');
+	assert.equal(capitals('monster şart'), 'MONSTER ŞART');
+	assert.equal(capitals('bir dakika'), 'BİR DAKİKA');
 });

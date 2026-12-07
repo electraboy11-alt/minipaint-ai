@@ -389,3 +389,21 @@ export function recipeIn(text, recipes) {
 	const hit = names.find(([n]) => t.includes(n));
 	return hit ? hit[1] : null;
 }
+
+/* English words that are no Turkish words: a caption made mostly of them is English. */
+const ENGLISH = new Set(('the you your youre you\'re when me my mine is are was were and this that these what why how who it its it\'s '
+	+ 'i i\'m im to of be been not with just fine like can can\'t do does did don\'t doesn\'t so get got have has had all but for '
+	+ 'at we they he she him her if or one love life when\'s will would should could nobody everyone something nothing really '
+	+ 'meanwhile literally bro guys gonna wanna yes yeah okay ok monday friday weekend work school me: him: her: expectation reality '
+	+ 'before after then now always never every day night time people friend friends mom dad').split(' '));
+
+/** Capitals for a caption: by Turkish rules (i -> İ, ı -> I), the app's language, unless the
+ * text is plainly English (no Turkish letters and mostly English words: "this is fine" stays
+ * THIS IS FINE). Not by the browser's language, which is often English on a Turkish user's
+ * computer. */
+export function capitals(text) {
+	const words = text.toLowerCase().match(/[\p{L}']+:?/gu) || [];
+	const english = !/[çğıöşüÇĞİÖŞÜ]/.test(text) && words.length > 0
+		&& words.filter((w) => ENGLISH.has(w)).length / words.length >= (words.length <= 3 ? 0.34 : 0.25);
+	return text.toLocaleUpperCase(english ? 'en' : 'tr');
+}
