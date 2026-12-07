@@ -1032,7 +1032,13 @@ def _redraw_heads(picture: Image.Image, heads: list[Any], hair: str = "", glasse
     without, glasses are kept off the head drawn (the old face's own may linger otherwise)."""
     import faceswap
 
-    if not heads or not _inpaint()[1] or not _face_id_on(_inpaint()[0]):
+    if not heads:
+        return None
+    if not _inpaint()[1]:
+        _redraw_missed("yüz doldurma (inpainting) modeli yok (no inpainting model)")
+        return None
+    if not _face_id_on(_inpaint()[0]):
+        _redraw_missed("yüz kimliği modeli (IP-Adapter FaceID) yüklenemedi; internet açıkken bir kez daha dene")
         return None
     _face_id_off(_inpaint()[0])  # it can be had: loaded for each head below
     _note(f"drawing {len(heads)} head(s) again with the new identity")
@@ -1067,8 +1073,16 @@ def _redraw_heads(picture: Image.Image, heads: list[Any], hair: str = "", glasse
             picture = best
     except Exception as e:  # out of memory, hidden by the safety checker...: the swapper's face stays
         _note(f"the head could not be drawn again, the swapped face is kept: {type(e).__name__}: {e}")
+        _redraw_missed(f"{type(e).__name__}: {str(e)[:200]}")
         return None
     return picture
+
+
+def _redraw_missed(why: str) -> None:
+    """Says under the result that only the rough swap was done (the head was not drawn
+    again, the step that makes the face, hair and skin fit) and why: not shown as a full result."""
+    advice.append("Yüz yalnızca kaba haliyle değiştirildi: kafayı yeniden çizme adımı çalışmadı, o yüzden saç, "
+                  f"ten ve gözler tutmayabilir. Neden: {why}")
 
 
 def swap(image: Image.Image, face: Image.Image | None, everyone: bool = False, mode: str = "swap",

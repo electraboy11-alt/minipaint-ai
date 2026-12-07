@@ -832,3 +832,24 @@ def test_a_feathered_area_stays_inside_and_fades_out_gradually():
     assert soft[100, 100] == 255  # the middle kept
     across = soft[100, 40:100]
     assert ((across > 20) & (across < 235)).sum() >= 4  # a fade, not a step
+
+
+def test_a_head_not_drawn_again_is_said_under_the_result(monkeypatch):
+    """When the redraw step fails, the rough swap is kept and the user is told why."""
+    class Head:
+        area = Image.new("L", (8, 8), 255)
+        points = None
+        who = None
+
+    monkeypatch.setattr(local_ai, "_inpaint", lambda: (object(), True))
+    monkeypatch.setattr(local_ai, "_face_id_on", lambda pipe: True)
+    monkeypatch.setattr(local_ai, "_face_id_off", lambda pipe: None)
+    monkeypatch.setattr(local_ai, "_note", lambda line: None)
+
+    def fail(make, drawn=None):
+        raise RuntimeError("CUDA out of memory")
+
+    monkeypatch.setattr(local_ai, "_checked", fail)
+    monkeypatch.setattr(local_ai, "advice", [])
+    assert local_ai._redraw_heads(picture(10), [Head()]) is None
+    assert any("out of memory" in a for a in local_ai.advice)
