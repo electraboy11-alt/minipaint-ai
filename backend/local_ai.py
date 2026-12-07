@@ -60,6 +60,10 @@ _device: str | None = None
 _inpaint_missing = False
 _controls_missing: set[str] = set()
 _face_id_missing = False
+# The largest side a fill is drawn at after the graphics card ran out of memory (see
+# _checked): kept until the app restarts, so the next pictures don't run out again. None: no cap.
+_side_cap: int | None = None
+OOM_SIDES = (512, 384)  # tried in turn after running out of memory, each smaller than before
 # The inpainting model's safety checker, run by _flagged instead of by the pipeline, which
 # would black the picture out before it can be looked at.
 _checker: tuple[Any, Any] | None = None  # the line-keeping ControlNet could not be had this run
@@ -654,16 +658,59 @@ def is_black(img: Image.Image) -> bool:
     return max(hi for _, hi in img.convert("RGB").getextrema()) <= 4
 
 
+def work_side() -> int:
+    """The longest side a fill is drawn at: by the device, the speed and _side_cap."""
+    # A 4 GB card manages 640 with attention slicing; more detail where the photo is sharp.
+    side = 512 if device() == "cpu" else 640 if gpu()[1] < 6 else 768
+    chosen = SPEEDS[speed()]
+    if chosen["side"]:
+        side = min(side, chosen["side"])
+    return min(side, _side_cap) if _side_cap else side
+
+
+def out_of_memory(e: BaseException) -> bool:
+    """e says the graphics card's (or the computer's) memory ran out."""
+    words = f"{type(e).__name__} {e}".lower()
+    return any(w in words for w in ("outofmemory", "out of memory", "not enough memory", "alloc_failed", "failed to allocate"))
+
+
+def _make(make: Any) -> Any:
+    """make(), and after running out of memory: the memory freed (the models unloaded) and
+    make() once more at each smaller size of OOM_SIDES; then a clear error."""
+    global _side_cap
+    try:
+        return make()
+    except Exception as e:
+        if not out_of_memory(e):
+            raise
+        first = e
+    for side in OOM_SIDES:
+        if side >= work_side():
+            continue
+        _note(f"out of memory ({type(first).__name__}); freeing memory and drawing again at {side} px")
+        unload()
+        _side_cap = side
+        try:
+            return make()
+        except Exception as e:
+            if not out_of_memory(e):
+                raise
+    unload()
+    raise RuntimeError("ekran kartının belleği yetmedi, küçük boyutta da olmadı: Hız'ı 'Hızlı' yap, tarayıcıdaki "
+                       f"diğer sekmeleri ve oyunları kapatıp yeniden dene ({type(first).__name__}: {str(first)[:120]})") from first
+
+
 def _checked(make: Any, drawn: Any = lambda out: out) -> Any:
-    """Runs make() (which fetches its pipeline itself) and handles a black result: once more
-    in full precision, then an error. drawn(out) is the part the model drew."""
+    """Runs make() (which fetches its pipeline itself; see _make for running out of memory)
+    and handles a black result: once more in full precision, then an error. drawn(out) is
+    the part the model drew."""
     _note("making a picture")
-    out = make()
+    out = _make(make)
     _note(f"picture made (free RAM {free_ram_gb():.1f} GB)")
     if is_black(drawn(out)) and device() == "cuda" and not full_precision():
         remember_full_precision("a black picture in fp16")
         unload()
-        out = make()
+        out = _make(make)
     if is_black(drawn(out)):
         _note("black picture also in full precision")
         raise RuntimeError(
@@ -777,11 +824,8 @@ def _fill(prompt: str, rgb: Image.Image, mask: Image.Image, strength: float | No
     if box is None:
         raise RuntimeError("değişecek yer boyanmamış (the mask is empty)")
     crop, crop_area = rgb.crop(box), area.crop(box)
-    # A 4 GB card manages 640 with attention slicing; more detail where the photo is sharp.
-    long_side = 512 if device() == "cpu" else 640 if gpu()[1] < 6 else 768
+    long_side = work_side()
     chosen = SPEEDS[speed()]
-    if chosen["side"]:
-        long_side = min(long_side, chosen["side"])
     w, h = work_size(*crop.size, long_side=long_side)
     scale = long_side / max(crop.size)
     if scale > 1:  # a small area: enlarge it, the model draws detail at its own size

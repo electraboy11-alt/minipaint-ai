@@ -853,3 +853,35 @@ def test_a_head_not_drawn_again_is_said_under_the_result(monkeypatch):
     monkeypatch.setattr(local_ai, "advice", [])
     assert local_ai._redraw_heads(picture(10), [Head()]) is None
     assert any("out of memory" in a for a in local_ai.advice)
+
+
+def test_running_out_of_memory_draws_again_smaller_then_says_so(card, monkeypatch):
+    card("NVIDIA GeForce GTX 1650", 4.0)
+    monkeypatch.setattr(local_ai, "_side_cap", None)
+    monkeypatch.setattr(local_ai, "_note", lambda line: None)
+    first = local_ai.work_side()
+    sides = []
+
+    def make():
+        sides.append(local_ai.work_side())
+        if len(sides) == 1:
+            raise RuntimeError("CUDA out of memory. Tried to allocate 20.00 MiB")
+        return picture(200)
+
+    assert local_ai._checked(make) is not None
+    assert sides[1] < first  # drawn again at a smaller size
+    assert local_ai.work_side() == sides[1]  # and kept smaller for the next pictures
+
+    monkeypatch.setattr(local_ai, "_side_cap", None)
+
+    def never():
+        raise RuntimeError("CUDA out of memory")
+
+    with pytest.raises(RuntimeError, match="belleği yetmedi"):
+        local_ai._checked(never)
+
+    def broken():
+        raise ValueError("a broken file")
+
+    with pytest.raises(ValueError):  # other failures are not taken for memory
+        local_ai._checked(broken)
