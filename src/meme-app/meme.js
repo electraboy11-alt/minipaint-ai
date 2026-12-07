@@ -670,7 +670,7 @@ function offerRecipe(el, steps) {
 				if (!r.ok) throw new Error(j && j.detail ? (typeof j.detail === 'string' ? j.detail : 'geçersiz') : 'HTTP ' + r.status);
 				await loadRecipes();
 				actions.remove();
-				say('“' + j.recipe.name + '” tarifi kaydedildi. Bundan sonra adını yazman ya da aşağıdaki Tarifler düğmesine basman yeter; beyin ve internet gerekmez.');
+				say('“' + j.recipe.name + '” tarifi kaydedildi. Bundan sonra adını yazman ya da + menüsündeki Tariflerden seçmen yeter; beyin ve internet gerekmez.');
 			} catch (e) {
 				save.disabled = false;
 				say('Tarif kaydedilemedi: ' + e.message);
@@ -1019,7 +1019,33 @@ prompt.addEventListener('keydown', (e) => {
 	}
 });
 prompt.addEventListener('input', autoGrow);
-$('add').addEventListener('click', () => file.click());
+/* "+": with no photo it picks one; with a photo it opens the menu of what can be done
+ * (looks, effects, recipes, characters) and "+ Fotoğraf ekle". */
+const plusMenu = $('plus-menu');
+function openMenu(open) {
+	plusMenu.hidden = !open;
+	$('add').setAttribute('aria-expanded', open ? 'true' : 'false');
+}
+$('add').addEventListener('click', () => {
+	if (!current || captionMode) { openMenu(false); file.click(); return; }
+	openMenu(plusMenu.hidden);
+	if (!plusMenu.hidden) $('menu-add').focus();
+});
+$('menu-add').addEventListener('click', () => { openMenu(false); file.click(); });
+// A choice closes the menu (not deleting one, nor adding a mode: its dialog returns here).
+plusMenu.addEventListener('click', (e) => {
+	const b = e.target.closest('button');
+	if (b && b.classList.contains('chip-btn') && b.id !== 'mode-new' && b.id !== 'menu-add') { openMenu(false); prompt.focus(); }
+});
+plusMenu.addEventListener('keydown', (e) => {
+	if (e.key === 'Escape') { e.preventDefault(); openMenu(false); $('add').focus(); }
+});
+plusMenu.addEventListener('focusout', (e) => {
+	if (e.relatedTarget && !plusMenu.contains(e.relatedTarget) && e.relatedTarget !== $('add') && !e.relatedTarget.closest('dialog')) openMenu(false);
+});
+document.addEventListener('pointerdown', (e) => {
+	if (!plusMenu.hidden && !plusMenu.contains(e.target) && !$('add').contains(e.target) && !e.target.closest('dialog')) openMenu(false);
+});
 file.addEventListener('change', async () => {
 	const files = Array.from(file.files);
 	file.value = '';
@@ -1962,6 +1988,7 @@ async function modeRequest(mode, text) {
 }
 
 function updateModes() {
+	if (!current || captionMode) openMenu(false);
 	$('modes').hidden = !current || captionMode;
 	$('looks').hidden = !current || captionMode;
 	$('effects').hidden = !current || captionMode;
