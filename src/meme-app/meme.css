@@ -283,3 +283,13 @@ textarea:focus { outline: none; }
 .tune-images { display: flex; gap: 6px; overflow-x: auto; margin-bottom: 6px; }
 .tune-images img { height: 140px; border-radius: 6px; }
 .field[hidden] { display: none; }
+
+.exam-report {
+	max-height: 14rem;
+	overflow: auto;
+	white-space: pre-wrap;
+	font-size: 0.8rem;
+	padding: 0.5rem;
+	border: 1px solid var(--border, #555);
+	border-radius: 6px;
+}

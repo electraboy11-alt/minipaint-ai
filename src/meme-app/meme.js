@@ -2486,7 +2486,48 @@ loadTools();
 		text.textContent = 'Bakılıyor…';
 		renderRequests();
 		dialog.showModal();
-		render(await load());
+		const s = await load();
+		render(s);
+		refreshExam(s);
+	});
+
+	/* Beyni sına (backend /api/exam, exam.py): the fixed requests planned and graded; the
+	 * report is text to copy and send to Claude. */
+	let examPoll = null;
+	async function refreshExam(settings) {
+		let s = null;
+		try {
+			const r = await fetch(backendUrl() + '/api/exam');
+			s = r.ok ? await r.json() : null;
+		} catch (e) { s = null; }
+		$('exam-box').hidden = !s;  // an older backend: no exam
+		if (!s) return;
+		const t = $('exam-text');
+		$('exam-start').disabled = s.running || (settings && !settings.enabled);
+		if (s.running) t.textContent = 'Sınav sürüyor: ' + s.done + '/' + s.of + ' soru…';
+		else if (s.error) t.textContent = s.error;
+		else if (settings && !settings.enabled) t.textContent = 'Sınav için önce beyni aç.';
+		else t.textContent = s.report ? 'Son sınav: %' + s.report.score + ' (' + s.report.passed + '/' + s.report.total + ')' : 'Henüz sınav yapılmadı.';
+		$('exam-report').hidden = !s.text;
+		$('exam-report').textContent = s.text || '';
+		$('exam-copy').hidden = !s.text;
+		clearTimeout(examPoll);
+		if (s.running && dialog.open) examPoll = setTimeout(() => refreshExam(settings), 3000);
+	}
+	$('exam-copy').addEventListener('click', (e) => copyText($('exam-report').textContent, e.currentTarget));
+	$('exam-start').addEventListener('click', async () => {
+		const t = $('exam-text');
+		t.textContent = 'Başlatılıyor…';
+		try {
+			const r = await fetch(backendUrl() + '/api/exam', { method: 'POST' });
+			const j = await r.json().catch(() => null);
+			if (!r.ok) throw new Error(j && j.detail ? (typeof j.detail === 'string' ? j.detail : JSON.stringify(j.detail)) : 'HTTP ' + r.status);
+			if (j && j.of) $('exam-count').textContent = j.of;
+		} catch (e) {
+			t.textContent = 'Sınav başlamadı: ' + e.message;
+			return;
+		}
+		refreshExam(await load());
 	});
 	$('brain-cancel').addEventListener('click', () => { dialog.close(); button.focus(); });
 	// Enter in a box would close the dialog (a form in a dialog) without saving: save instead.

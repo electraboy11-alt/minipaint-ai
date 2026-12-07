@@ -454,10 +454,12 @@ def _error(status: int, answer: Any) -> BrainError:
 
 
 def plan(message: str, context: dict[str, Any] | None = None, history: list[dict[str, Any]] | None = None,
-         env_path: str = "", post: Callable[[str, dict[str, str], dict[str, Any]], tuple[int, Any]] = default_post) -> dict[str, Any]:
+         env_path: str = "", post: Callable[[str, dict[str, str], dict[str, Any]], tuple[int, Any]] = default_post,
+         keep: bool = True) -> dict[str, Any]:
     """{"reply": text for the user, "steps": [{"tool", ...args}], "question": {"text",
     "options"} or None, "request": {"title", "wanted", "why"} or None (a tool the app lacks,
-    for its developer)} for `message`. Raises BrainError."""
+    for its developer)} for `message`. keep=False (the exam, exam.py): the user's saved tools
+    are not told and tools made are checked but not saved. Raises BrainError."""
     env = _env(env_path)
     key = (env.get("GEMINI_API_KEY") or "").strip()
     if not key:
@@ -467,7 +469,7 @@ def plan(message: str, context: dict[str, Any] | None = None, history: list[dict
     model = (env.get("BRAIN_MODEL") or "").strip() or DEFAULT_MODEL
     url = API.format(model=model)
     headers = {"x-goog-api-key": key, "Content-Type": "application/json"}
-    saved = drawops.all_tools(env_path) if env_path else []
+    saved = drawops.all_tools(env_path) if env_path and keep else []
     context = {**(context or {}), "tools": [_tool_fact(t) for t in saved]}
     contents = _contents(message.strip(), history or [], context)
     searches: list[dict[str, Any]] = []
@@ -515,7 +517,7 @@ def plan(message: str, context: dict[str, Any] | None = None, history: list[dict
                 continue
             if name in ("make_tool", "make_code_tool"):
                 tries += 1
-                answers.append({"functionResponse": {"name": name, "response": _made(name, call.get("args"), made, tries, env_path)}})
+                answers.append({"functionResponse": {"name": name, "response": _made(name, call.get("args"), made, tries, env_path if keep else "")}})
                 continue
             calls += 1
             if calls > MAX_STEPS:
@@ -524,7 +526,8 @@ def plan(message: str, context: dict[str, Any] | None = None, history: list[dict
                 continue
             step, wrong = check(name, call.get("args"))
             if step is not None and name == "use_tool":
-                found = drawops.find(env_path, step["name"]) if env_path else None
+                found = (drawops.find(env_path, step["name"]) if env_path and keep else None) or next(
+                    (t for t in made if t["name"].casefold() == step["name"].casefold()), None)
                 if found is None:
                     step, wrong = None, f"no saved tool named {step['name']!r}; saved: {[t['name'] for t in saved + made] or 'none'}; make it with make_tool first"
                 else:
@@ -575,15 +578,15 @@ def _searched(args: Any, searches: list[dict[str, Any]], url: str, headers: dict
 
 
 def _made(kind: str, args: Any, made: list[dict[str, Any]], tries: int, env_path: str) -> dict[str, Any]:
-    if not env_path:
-        return {"error": "tools cannot be saved here"}
+    """Checks and saves a tool the brain makes (in backend/tools.json); with no env_path (the
+    exam) it is only checked and kept for this plan."""
     if tries > MAX_MAKE_TRIES or len(made) >= MAX_MADE:
         return {"error": "no more tools in this request; use what you have or request_feature"}
     step, wrong = check(kind, args)
     if step is None:
         return {"error": wrong}
     try:
-        tool = drawops.save(env_path, tool_from(step))
+        tool = drawops.save(env_path, tool_from(step)) if env_path else {"id": "", **drawops.checked(tool_from(step))}
     except drawops.ToolError as e:
         return {"error": f"{e}; fix it and call {kind} again"}
     made.append(tool)

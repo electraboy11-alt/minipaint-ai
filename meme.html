@@ -229,6 +229,13 @@
 			</div>
 			<label class="field">Model <input id="brain-model" type="text" autocomplete="off" spellcheck="false" placeholder="gemini-flash-lite-latest"></label>
 			<label class="check"><input id="brain-on" type="checkbox"> Beyin açık</label>
+			<div id="exam-box" hidden>
+				<p class="painter-help"><b>Beyni sına:</b> beyne hazır <span id="exam-count">54</span> istek sorulur (“kaslı yap”, “gözlerine sansür bandı çek”…) ve her planı doğru mu diye puanlanır. Resim çizilmez, fotoğraf gönderilmez; yaklaşık 10 dakika sürer ve günlük ücretsiz haktan 100-150 istek harcar. Raporu kopyalayıp Claude'a gönderirsen beynin talimatları düzeltilir, sonra tekrar sınarsın.</p>
+				<p class="painter-help" id="exam-text" role="status" aria-live="polite"></p>
+				<pre class="exam-report" id="exam-report" tabindex="0" aria-label="Sınav raporu" hidden></pre>
+				<button type="button" id="exam-start">Beyni sına</button>
+				<button type="button" id="exam-copy" hidden>Raporu kopyala</button>
+			</div>
 			<div id="requests-box" hidden>
 				<p class="painter-help" id="requests-text"></p>
 				<button type="button" id="requests-copy">Hepsini kopyala</button>

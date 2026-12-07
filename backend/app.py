@@ -24,6 +24,8 @@ Endpoints
                       JSON {"name", "description"?, "params"?, "ops"} saves one; DELETE /api/tools/{id}
 - POST /api/tool      form: image (PNG), name, args? (JSON object of the tool's params), who?
                       -> {"image": base64 PNG}: a saved tool run on the image; no AI model
+- POST /api/exam      starts the brain's exam (exam.py, exam.json); GET /api/exam follows it
+                      -> {"running", "done", "of", "error", "report", "text"} (the last report)
 - POST /api/tune      form: mode (swap|expression), trials, images[] (PNG), targets[]?, face?, more[]?,
                       expression?, level?, person? -> starts training (tuning.py); GET /api/tune
                       follows it; POST /api/tune/choose JSON {"mode", "index"} keeps a result
@@ -74,6 +76,7 @@ import brain
 import cage
 import drawops
 import effects
+import exam
 import faces
 import faceswap
 import local_ai
@@ -713,6 +716,50 @@ def brain_plan(request: Request, body: BrainRequest) -> dict[str, Any]:
                           app.state.brain_post)
     except brain.BrainError as e:
         raise HTTPException(503, {"kind": e.kind, "message": str(e)}) from e
+
+
+# The brain's exam (exam.py): run in the background, followed by GET /api/exam.
+app.state.exam_path = exam.REPORT
+app.state.exam_pace = exam.PACE
+app.state.exam = {"running": False, "done": 0, "of": 0, "error": None}
+
+
+@app.post("/api/exam")
+def exam_start(request: Request) -> dict[str, Any]:
+    """Starts the brain's exam: every request in exam.json planned (nothing drawn, no tool
+    saved) and graded; GET /api/exam follows it and gives the last report."""
+    check_own_origin(request)
+    state = app.state.exam
+    if state["running"]:
+        raise HTTPException(409, "sınav zaten sürüyor")
+    env_path = app.state.env_path or os.path.join(HERE, ".env")
+    if not brain.settings(env_path)["enabled"]:
+        raise HTTPException(422, "sınav için beyin açık olmalı (Gemini anahtarı kayıtlı ve Beyin açık)")
+    state.update(running=True, done=0, of=len(exam.cases()), error=None)
+
+    def progress(n: int, of: int) -> None:
+        state.update(done=n, of=of)
+
+    def work() -> None:
+        try:
+            report = exam.run(env_path, app.state.brain_post, progress, app.state.exam_pace)
+            exam.save(report, app.state.exam_path)
+        except Exception as e:  # shown to the user; the trace goes to the console
+            traceback.print_exception(type(e), e, e.__traceback__)
+            state["error"] = f"sınav yarıda kaldı: {e}"
+        finally:
+            state["running"] = False
+
+    import threading
+
+    threading.Thread(target=work, daemon=True).start()
+    return {"started": True, "of": state["of"]}
+
+
+@app.get("/api/exam")
+def exam_status() -> dict[str, Any]:
+    report = exam.last(app.state.exam_path)
+    return {**app.state.exam, "report": report, "text": exam.text(report) if report else ""}
 
 
 @app.get("/api/brain")

@@ -39,3 +39,4 @@ backend/recipes.json
 backend/tools.json
 backend/models/pyodide/
 backend/tuned.json
+backend/exam-report.json
