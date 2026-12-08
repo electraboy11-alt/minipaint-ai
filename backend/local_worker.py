@@ -8,6 +8,8 @@ per line on stdout, both JSON:
     {"op": "edit", "prompt": "...", "image": "<base64 PNG>", "mask": "<base64 PNG>" | null,
      "strength": 0.8 | null, "lines": "person" | "photo" | false, "keep_print": bool}
     {"op": "sharpen", "image": "<base64 PNG>"}
+    {"op": "erase", "image": "<base64 PNG>", "mask": "<base64 PNG>" | null, "where": "top" | "bottom" | "all"}
+    (the mask's painted part, or with no mask the caption found in "where", erased: erase.py)
     {"op": "tune", "mode": "swap" | "expression", "trials": n, "examples": [{"image", "face"?, "target"?, ...}]}
     -> {"trial": i, "of": n, "best": score} lines, then {"ok": true, "baseline", "results"} (tuning.run)
     {"op": "expression", "image": "<base64 PNG>", "expression": local_ai.EXPRESSIONS key, "person", "level"}
@@ -81,6 +83,17 @@ def main() -> int:
                                            str(req.get("level") or ""))
             elif req.get("op") == "sharpen":
                 png = local_ai.sharpen(picture(req["image"]))
+            elif req.get("op") == "erase":
+                import erase
+
+                if not os.path.isfile(erase.path()) and local_ai.on_stage:
+                    local_ai.on_stage("load", "silme modeli")  # fetched once (208 MB)
+                image, mask = picture(req["image"]), picture(req.get("mask"))
+                try:
+                    out = erase.erase(image, mask) if mask is not None else erase.erase_text(image, str(req.get("where") or "all"))
+                except erase.EraseError as e:
+                    raise local_ai.Blocked(str(e)) from e  # shown to the user as it is
+                png = local_ai._png(out)
             elif req.get("op") == "edit":
                 png = local_ai.edit(prompt, picture(req["image"]), picture(req.get("mask")), req.get("strength"), req.get("lines") or False,
                                      bool(req.get("keep_print")))

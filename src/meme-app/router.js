@@ -203,6 +203,21 @@ const effectStrength = (level) => ({ less: 3, more: 9 })[level] || 6;
 const QUOTED = /["“”«»]([^"“”«»]+)["“”«»]/;
 const WRITE = has(['yaz', 'ekle', 'write', 'caption']);
 const BOTTOM = has(['alt', 'alta', 'altina', 'asagi', 'bottom']);
+// "Yazıyı sil, yerine X yaz": the brain does both (a caption after the erase).
+const WRITE_NEW = has(['yerine', 'yaz\\b', 'yazsana', 'yazar misin']);
+
+// "Üstteki yazıyı sil": the caption taken off (backend erase.py); "sil" over a painted part
+// takes that part away (see wantsErase). "Kaldır" and "temizle" mean it only with the text.
+const ERASE = has(['sil\\b', 'silin', 'silse', 'siler', 'silebilir', 'silip', 'yok et', 'temizle', 'kaldir', 'remove', 'erase', 'delete', 'get rid']);
+const ERASE_ALONE = has(['sil\\b', 'silin', 'silse', 'siler', 'silebilir', 'silip', 'yok et', 'remove', 'erase', 'delete', 'get rid']);
+const TEXT = has(['yazi', 'text', 'caption', 'harfler']);
+const TOP = has(['ust', 'yukari', 'top']);
+const erased = (where) => ({ tool: 'erase', where, label: { top: 'Üstteki yazı siliniyor', bottom: 'Alttaki yazı siliniyor' }[where] || 'Yazılar siliniyor' });
+
+/** Whether `text` asks for a painted part to be taken away ("bunu sil", "kaldır şunu" does not). */
+export function wantsErase(text) {
+	return ERASE_ALONE.test(heard(text));
+}
 
 const PHOTO = ', photorealistic, natural lighting, sharp focus';
 // People in one photo, by where they stand: "soldaki", "ortadaki", "sağdaki", "2. kişi".
@@ -285,6 +300,10 @@ export function route(text) {
 	if (quoted && WRITE.test(t)) {
 		const words = quoted[1].trim();
 		return { tool: 'caption', caption: BOTTOM.test(t) ? ' | ' + words : words, label: 'Yazı ekleniyor' };
+	}
+	if (ERASE.test(t) && TEXT.test(t) && !WRITE_NEW.test(t)) {
+		const top = TOP.test(t), bottom = BOTTOM.test(t);
+		return erased(top && !bottom ? 'top' : bottom && !top ? 'bottom' : 'all');
 	}
 	if (SWAP.test(t) || PUT_FACE.test(t) || BOTH.test(t)) {
 		const who = people(text);
@@ -412,6 +431,8 @@ function planned(step) {
 			};
 		case 'sharpen':
 			return { tool: 'sharpen', label: 'Netleştiriliyor' };
+		case 'erase':
+			return erased(['top', 'bottom'].includes(step.where) ? step.where : 'all');
 		case 'fix':
 			return { tool: 'fix', area: 'muscles', strength: 0.35, prompt: 'high quality photo, natural skin texture, correct anatomy, natural proportions' + PHOTO, label: 'Rötuş yapılıyor' };
 		case 'edit':

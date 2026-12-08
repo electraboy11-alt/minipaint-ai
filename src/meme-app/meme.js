@@ -5,7 +5,7 @@
  * no cost). Talks to the same Python backend as the editor (backend/), which holds the key.
  */
 import { LINE_HEIGHT, MAX_BOX_SHARE, MAX_SIZE_SHARE, fit_caption } from '../js/libs/meme-fit.js';
-import { route, faceFrom, people, swapSays, wantsBrain, fromBrain, mergeCaption, recipeIn, capitals, EFFECTS, EXPRESSIONS } from './router.js';
+import { route, faceFrom, people, swapSays, wantsBrain, wantsErase, fromBrain, mergeCaption, recipeIn, capitals, EFFECTS, EXPRESSIONS } from './router.js';
 
 const BACKEND_KEY = 'ai_backend_url';
 // Served by the backend itself (the desktop launcher): talk to the same address. Served by
@@ -334,6 +334,16 @@ async function sharpenRequest() {
 	return callBackend('/api/sharpen', { method: 'POST', body });
 }
 
+/** The caption (tool.where) or the painted part (tool.painted) taken away and filled in. */
+async function eraseRequest(tool) {
+	if (!current) throw new Error('Önce + ile bir fotoğraf ekle.');
+	const body = new FormData();
+	body.append('image', await new Promise((res) => current.toBlob(res, 'image/png')), 'image.png');
+	if (tool.painted && paintMask) body.append('mask', await new Promise((res) => maskForBackend(paintMask).toBlob(res, 'image/png')), 'mask.png');
+	else body.append('where', tool.where || 'all');
+	return callBackend('/api/erase', { method: 'POST', body });
+}
+
 /* One rule for every tool: it changes only its own area, and what it doesn't change keeps its
  * lines. lines: what the line-keeping model follows while the area is repainted:
  *   'photo'   a look (body, clothes, retouch): the person's lines and the room's, so nothing is
@@ -506,6 +516,8 @@ async function submit(chosen = null, planned = null) {
 	// A photo and free text: pick the tool for it (background, hair, body, a caption, ...).
 	const routed = planned || (!captionMode && !mode && current ? route(text) : null);
 	const tool = planned ? (['edit', 'create'].includes(planned.tool) ? null : planned)
+		// "Sil" over a painted part: that part taken away and filled in, not drawn anew.
+		: !mode && paintMask && current && wantsErase(text) ? { tool: 'erase', painted: true, label: 'Boyanan yer siliniyor, yeri arkasındaki gibi doldurulur' }
 		: routed && (routed.tool === 'caption' || (!paintMask && routed.tool !== 'edit')) ? routed : null;
 	// What the request was taken for, so a misunderstanding shows at once.
 	const shown = planned ? text
@@ -1747,6 +1759,7 @@ async function toolRequest(tool) {
 	const noFace = 'Fotoğrafta yüz bulamadım. “Değişecek yeri boya” ile değişecek yeri boyayıp aynı isteği yeniden yaz.';
 	if (tool.tool === 'use_tool') return useToolRequest(tool);
 	if (tool.tool === 'sharpen') return sharpenRequest();
+	if (tool.tool === 'erase') return eraseRequest(tool);
 	if (tool.tool === 'expression') return expressionRequest(tool);
 	let area;
 	let found = null;

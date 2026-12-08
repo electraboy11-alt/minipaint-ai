@@ -2,7 +2,7 @@
 // the change it asks for, not for a whole-picture edit.
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { route, faceFrom, swapSays, heard, wantsBrain, fromBrain, mergeCaption, recipeIn, capitals } from './router.js';
+import { route, faceFrom, swapSays, heard, wantsBrain, wantsErase, fromBrain, mergeCaption, recipeIn, capitals } from './router.js';
 
 test('a face is put on another person in the same photo, by where they stand', () => {
 	assert.deepEqual(pick(route('soldaki adamın yüzünü sağdakine koy')), { tool: 'swap', from: 'left', to: 'right', both: false });
@@ -151,4 +151,15 @@ test('a face swap says whose face goes where before it runs', () => {
 	assert.equal(swapSays({ mode: 'swap' }, 1, 2, 2), '1. fotoğraftaki (soldaki) kişinin yüzü 2. fotoğraftaki (sağdaki) kişiye konuyor');
 	assert.match(swapSays({ mode: 'head', person: 'middle' }, 3, 1, 3), /^3\. fotoğraftaki kişinin kafası 1\. fotoğrafta ortadakine/);
 	assert.equal(swapSays({ mode: 'swap', samePhoto: true, sourcePerson: 'right', person: 'left' }), 'bu fotoğrafta sağdakinin yüzü soldakine konuyor');
+});
+
+test('the caption is erased where it is asked for; other things are erased only where painted', () => {
+	assert.deepEqual([route('üstteki yazıyı sil').tool, route('üstteki yazıyı sil').where], ['erase', 'top']);
+	assert.equal(route('alttaki yazıyı kaldır').where, 'bottom');
+	assert.equal(route('yazıları temizle').where, 'all');
+	assert.notEqual(route("yazıyı sil yerine 'tatil' yaz").tool, 'erase');  // both: the brain plans it
+	assert.notEqual(route('kolunu kaldır').tool, 'erase');
+	assert.equal(fromBrain({ tool: 'erase', where: 'bottom' }).where, 'bottom');
+	assert.ok(wantsErase('bunu sil') && wantsErase('şunu silsene'));
+	assert.ok(!wantsErase('kolunu kaldır') && !wantsErase('silah ekle'));
 });

@@ -1,6 +1,6 @@
 {
  "about": "Beyin sınavı (exam.py): beynin her istekte doğru aracı, doğru sırayla ve doğru ayarla seçip seçmediği. Yalnızca plan sınanır, resim çizilmez. Her sorunun 'expect' kısmı exam.py'de anlatılır.",
- "version": 1,
+ "version": 2,
  "cases": [
   {"id": "yazi-ust", "group": "yazı", "message": "üstüne 'pazartesi sabahı ben' yaz", "context": {"photos": 1},
    "expect": {"steps": [{"tool": "caption", "text~": ["pazartesi"]}]}},
@@ -9,6 +9,10 @@
   {"id": "yazi-degistir", "group": "yazı", "message": "yazıyı 'cuma akşamı ben' yap", "context": {"photos": 1},
    "history": [{"role": "user", "text": "üstüne pazartesi sabahı ben yaz"}, {"role": "model", "text": "Üstüne yazıyorum."}],
    "expect": {"steps": [{"tool": "caption", "text~": ["cuma"]}], "none": ["undo"]}},
+  {"id": "yazi-sil", "group": "yazı", "message": "üstteki yazıyı sil", "context": {"photos": 1},
+   "expect": {"steps": [{"tool": "erase", "where": ["top", "all", null]}], "none": ["edit", "caption"]}},
+  {"id": "yazi-sil-yeni", "group": "yazı", "message": "fotoğraftaki yazıları sil, yerine 'ben tatildeyken' yaz", "context": {"photos": 1},
+   "expect": {"steps": [{"tool": "erase"}, {"tool": "caption", "text~": ["tatil"]}], "none": ["edit"]}},
   {"id": "arka-plaj", "group": "değiştirme", "message": "arka planı plaj yap", "context": {"photos": 1},
    "expect": {"steps": [{"tool": "background", "description~": ["beach"]}]}},
   {"id": "arka-uzay", "group": "değiştirme", "message": "arkasını uzay yap", "context": {"photos": 1},

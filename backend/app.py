@@ -76,6 +76,7 @@ import brain
 import cage
 import drawops
 import effects
+import erase
 import exam
 import faces
 import faceswap
@@ -331,6 +332,29 @@ async def sharpen(image: UploadFile = File(...)) -> dict[str, str]:
         raise HTTPException(400, "netleştirme sadece bilgisayarındaki yapay zekâyla çalışır (sharpening needs AI_PROVIDER=local)")
     engine = local_engine()
     return await run_in_threadpool(local_call, lambda: engine.sharpen(img))
+
+
+@app.post("/api/erase")
+async def erase_part(request: Request, image: UploadFile = File(...), mask: UploadFile | None = File(None),
+                     where: str = Form("all")) -> dict[str, str]:
+    """A part of the photo taken away and filled in as if it had never been there (erase.py):
+    the painted part of mask (transparent = erase, as for /api/edit), or with no mask the meme
+    caption found at the top, the bottom or anywhere. Local mode only."""
+    check_own_origin(request)
+    if where not in erase.WHERE:
+        raise HTTPException(422, "where must be top, bottom or all")
+    _, image_size, img = await read_png(image, "image")
+    mask_img = None
+    if mask is not None:
+        _, mask_size, mask_img = await read_png(mask, "mask")
+        if mask_size != image_size:
+            raise HTTPException(422, f"mask is {mask_size[0]}x{mask_size[1]} but image is {image_size[0]}x{image_size[1]}")
+        if "A" not in mask_img.getbands():
+            raise HTTPException(422, "mask needs an alpha channel (transparent = area to erase)")
+    if provider() != "local":
+        raise HTTPException(400, "silme sadece bilgisayarındaki yapay zekâyla çalışır (erasing needs AI_PROVIDER=local)")
+    engine = local_engine()
+    return await run_in_threadpool(local_call, lambda: engine.erase(img, mask_img, where))
 
 
 @app.post("/api/expression")

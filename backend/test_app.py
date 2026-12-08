@@ -140,6 +140,10 @@ class FakeLocal:
         self.calls.append(("expression", image.size, expression, person, level))
         return png(*image.size)
 
+    def erase(self, image, mask, where="all"):
+        self.calls.append(("erase", image.size, mask is not None, where))
+        return png(*image.size)
+
     def sharpen(self, image):
         self.calls.append(("sharpen", image.size))
         return png(image.width * 2, image.height * 2)
@@ -337,6 +341,15 @@ def test_sharpening_runs_on_this_computer_only(local, fake, monkeypatch):
     monkeypatch.setenv("AI_PROVIDER", "openai")
     r = client.post("/api/sharpen", files={"image": ("i.png", png(8, 6), "image/png")})
     assert r.status_code == 400 and not fake.calls
+
+
+def test_erasing_takes_the_painted_part_or_the_caption_where_asked(local, fake):
+    image = ("i.png", png(8, 6), "image/png")
+    assert client.post("/api/erase", files={"image": image}, data={"where": "top"}).status_code == 200
+    assert client.post("/api/erase", files={"image": image, "mask": ("m.png", png(8, 6), "image/png")}).status_code == 200
+    assert client.post("/api/erase", files={"image": image}, data={"where": "middle"}).status_code == 422
+    assert client.post("/api/erase", files={"image": image, "mask": ("m.png", png(4, 4), "image/png")}).status_code == 422
+    assert local.calls == [("erase", (8, 6), False, "top"), ("erase", (8, 6), True, "all")]
 
 
 def test_a_face_swap_runs_on_this_computer_and_says_plainly_when_there_is_no_face(local, fake, monkeypatch):

@@ -40,3 +40,4 @@ backend/tools.json
 backend/models/pyodide/
 backend/tuned.json
 backend/exam-report.json
+backend/models/lama_fp32.onnx

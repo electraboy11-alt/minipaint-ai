@@ -109,10 +109,12 @@ def after_request() -> None:
     free = free_ram_gb()
     if _pipes and 0 < free < LOW_RAM_GB:
         _note(f"only {free:.1f} GB free memory ({memory()}): letting the models go until the next request")
+        import erase
         import faceswap
 
         unload()
         faceswap.unload()
+        erase.unload()
 
 
 def _pause() -> float:

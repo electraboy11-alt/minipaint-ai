@@ -71,6 +71,7 @@ Görevin: isteği anlamak ve uygulamanın araçlarını doğru sırayla çağır
 - Emin olmadığın bir şey varsa (hangi kişi, hangi yazı) ask_user ile sor.
 - Fotoğraf yoksa ve bir görsel isteniyorsa create kullan. Fotoğraf varken create kullanma.
 - Yüz değiştirmek (swap) için bir yüz fotoğrafı gerekir; yoksa ve aynı fotoğraftaki kişiler değil de başka biri isteniyorsa önce bunu söyle, uygulama yüz fotoğrafını kullanıcıdan ister.
+- Fotoğraftaki yazıyı silmek için erase kullan (üstteki: top, alttaki: bottom, belirtilmemişse all); yeni yazı istenirse sonra caption ile yaz. Yazı dışında bir şey (kişi, nesne) silinecekse kullanıcıya o yeri "Değişecek yeri boya" ile boyayıp "sil" yazmasını söyle.
 - Kayıtlı tarifler (adı verilen adım listeleri) sana söylenir; istek birine uyuyorsa recipe ile çalıştır.
 - "Önce/sonra", "beklenti/gerçek" gibi iki hâli gösteren memelerde önce değişikliği yap, sonra combine ile ilk fotoğrafla (with=start) yan yana koy ve etiketle.
 - Yüz ve beden güzelleştirme istekleri (kaslı, fit, zayıf, yakışıklı, güzel, bakımlı, genç göster) için body, face, hair ve fix araçlarını kullan; birkaçını sırayla birleştirebilirsin (ör. body muscular, sonra face "well-groomed, clear skin").
@@ -129,6 +130,9 @@ TOOLS = [
           {"mode": {"type": "string", "enum": ["swap", "paste", "head"]}, "everyone": {"type": "boolean"},
            "both": {"type": "boolean"}, "from_who": WHO, "to_who": WHO}),
     _tool("sharpen", "Make the whole photo sharper and more detailed."),
+    _tool("erase", "Take the meme text off the photo and fill its place as if it had never been there (the text found "
+          "by its look: letters with an outline). where: top, bottom or all. To write new text instead, use caption.",
+          {"where": {"type": "string", "enum": ["top", "bottom", "all"]}}),
     _tool("fix", "Lightly retouch a body: straighten crooked or melted parts."),
     _tool("edit", "Change the whole picture by an instruction (season, style, light), when no other tool fits.",
           {"description": _text("the change, in English")}, ["description"]),

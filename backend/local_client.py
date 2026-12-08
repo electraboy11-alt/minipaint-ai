@@ -197,6 +197,12 @@ def sharpen(image: Image.Image) -> tuple[bytes, str]:
     return _ask({"op": "sharpen", "image": _b64png(image)})
 
 
+def erase(image: Image.Image, mask: Image.Image | None, where: str = "all") -> tuple[bytes, str]:
+    """image with the mask's painted part, or with no mask its caption (in `where`), erased
+    and filled in (see erase.py)."""
+    return _ask({"op": "erase", "image": _b64png(image), "mask": _b64png(mask) if mask is not None else None, "where": where})
+
+
 def express(image: Image.Image, expression: str, person: str | None = None, level: str = "") -> tuple[bytes, str]:
     """image with a face given another expression (see local_ai.express)."""
     return _ask({"op": "expression", "image": _b64png(image), "expression": expression, "person": person, "level": level})
