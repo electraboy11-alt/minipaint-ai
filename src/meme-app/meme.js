@@ -6,6 +6,7 @@
  */
 import { LINE_HEIGHT, MAX_BOX_SHARE, MAX_SIZE_SHARE, fit_caption } from '../js/libs/meme-fit.js';
 import { route, faceFrom, people, swapSays, wantsBrain, wantsErase, fromBrain, mergeCaption, recipeIn, capitals, EFFECTS, EXPRESSIONS } from './router.js';
+import { readZip, sortPack } from './pack.js';
 
 const BACKEND_KEY = 'ai_backend_url';
 // Served by the backend itself (the desktop launcher): talk to the same address. Served by
@@ -2816,6 +2817,43 @@ async function chooseTuning(mode, index) {
 	if (r && r.ok) $('tune-reset').disabled = index === null;
 }
 
+const PACK_TYPES = { png: 'image/png', webp: 'image/webp', bmp: 'image/bmp', gif: 'image/gif', avif: 'image/avif' };
+
+/** Fills the training boxes from a test pack (.zip with ornekler/, hedefler/, yuz/). */
+async function loadPack(file) {
+	const text = $('tune-pack-text');
+	try {
+		text.textContent = 'Paket açılıyor…';
+		const pack = sortPack(await readZip(await file.arrayBuffer()));
+		if (!pack.images.length) throw new Error('Pakette "ornekler" klasörü yok ya da içinde fotoğraf yok.');
+		const fill = (id, list) => {
+			const box = new DataTransfer();
+			for (const f of list.slice(0, 5)) {
+				const ext = f.name.split('.').pop().toLowerCase();
+				box.items.add(new File([f.bytes], f.name, { type: PACK_TYPES[ext] || 'image/jpeg' }));
+			}
+			$(id).files = box.files;
+		};
+		const s = pack.settings;
+		if (s.mode === 'swap' || s.mode === 'expression') $('tune-mode').value = s.mode;
+		if (s.expression && [...$('tune-expression').options].some((o) => o.value === s.expression)) $('tune-expression').value = s.expression;
+		if (Number.isFinite(s.trials)) $('tune-trials').value = String(Math.max(1, Math.min(40, Math.round(s.trials))));
+		$('tune-mode').dispatchEvent(new Event('change'));
+		fill('tune-images', pack.images);
+		fill('tune-targets', pack.targets);
+		fill('tune-face', pack.faces);
+		showPairs();
+		const over = ['images', 'targets', 'faces'].filter((k) => pack[k].length > 5);
+		text.textContent = 'Paket yüklendi: ' + Math.min(5, pack.images.length) + ' örnek, ' + Math.min(5, pack.targets.length) + ' hedef, '
+			+ Math.min(5, pack.faces.length) + ' yüz fotoğrafı.'
+			+ (over.length ? ' Her kutuya en çok 5 dosya alındı, fazlası atlandı.' : '')
+			+ (pack.skipped.length ? ' Atlanan dosyalar (klasörü ya da biçimi tanınmadı; HEIC okunamaz, JPG kullan): ' + pack.skipped.slice(0, 5).join(', ') + (pack.skipped.length > 5 ? '…' : '') : '')
+			+ ($('tune-mode').value === 'swap' && !pack.faces.length ? ' Uyarı: yüz değiştirme için "yuz" klasöründe selfie yok.' : '');
+	} catch (e) {
+		text.textContent = 'Paket yüklenemedi: ' + e.message;
+	}
+}
+
 /** The chosen files, by name (so examples and targets pair up), as PNG blobs. */
 async function pngFiles(input, most) {
 	const files = [...input.files].sort((a, b) => a.name.localeCompare(b.name, 'tr', { numeric: true })).slice(0, most);
@@ -2855,6 +2893,7 @@ function showPairs() {
 	};
 	$('tune-mode').addEventListener('change', async () => { modeChanged(); const s = await tuneStatus(); if (s) renderTuning(s); });
 	for (const id of ['tune-images', 'tune-targets', 'tune-trials']) $(id).addEventListener('change', showPairs);
+	$('tune-pack').addEventListener('change', () => { const f = $('tune-pack').files[0]; if (f) loadPack(f); });
 	$('tune').addEventListener('click', async () => {
 		modeChanged();
 		dialog.showModal();
