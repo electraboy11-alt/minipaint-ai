@@ -2825,8 +2825,9 @@ async function loadPack(file) {
 	try {
 		text.textContent = 'Paket açılıyor…';
 		const pack = sortPack(await readZip(await file.arrayBuffer()));
-		if (!pack.images.length) throw new Error('Pakette "ornekler" klasörü yok ya da içinde fotoğraf yok.');
+		if (!pack.images.length && !pack.faces.length) throw new Error('Pakette "ornekler" ya da "yuz" klasörü yok ya da içlerinde fotoğraf yok.');
 		const fill = (id, list) => {
+			if (!list.length) return; // an empty folder keeps what the box already has
 			const box = new DataTransfer();
 			for (const f of list.slice(0, 5)) {
 				const ext = f.name.split('.').pop().toLowerCase();
@@ -2848,6 +2849,7 @@ async function loadPack(file) {
 			+ Math.min(5, pack.faces.length) + ' yüz fotoğrafı.'
 			+ (over.length ? ' Her kutuya en çok 5 dosya alındı, fazlası atlandı.' : '')
 			+ (pack.skipped.length ? ' Atlanan dosyalar (klasörü ya da biçimi tanınmadı; HEIC okunamaz, JPG kullan): ' + pack.skipped.slice(0, 5).join(', ') + (pack.skipped.length > 5 ? '…' : '') : '')
+			+ (!pack.images.length ? ' Pakette örnek yok: değişecek fotoğrafları "Örnek fotoğraflar" kutusundan seç.' : '')
 			+ ($('tune-mode').value === 'swap' && !pack.faces.length ? ' Uyarı: yüz değiştirme için "yuz" klasöründe selfie yok.' : '');
 	} catch (e) {
 		text.textContent = 'Paket yüklenemedi: ' + e.message;
