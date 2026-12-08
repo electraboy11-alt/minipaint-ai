@@ -98,6 +98,8 @@ def test_the_page_starts_training_follows_it_and_keeps_a_chosen_result(tmp_path,
     env.write_text("AI_PROVIDER=local\n", encoding="utf-8")
     backend.app.state.env_path = str(env)
     backend.app.state.tuned_path = str(tmp_path / "tuned.json")
+    kept = str(tmp_path / "tune-results.json")
+    backend.app.state.tune_results_path = kept
     backend.app.state.tuning = {"running": False, "mode": None, "error": None, "baseline": None, "results": []}
     asked = []
 
@@ -124,6 +126,10 @@ def test_the_page_starts_training_follows_it_and_keeps_a_chosen_result(tmp_path,
             time.sleep(0.05)
         status = own.get("/api/tune").json()
         assert asked == [("expression", 1, 5, True)] and status["results"][0]["score"] == 0.7
+        # a restart (or an update) before choosing finds the same results again
+        again = backend._last_tuning(kept)
+        assert again["mode"] == "expression" and again["results"] == status["results"] and not again["running"]
+        assert backend._last_tuning(str(tmp_path / "none.json"))["results"] == []
         assert own.post("/api/tune/choose", json={"mode": "expression", "index": 3}).status_code == 422
         assert own.post("/api/tune/choose", json={"mode": "expression", "index": 0}).json()["saved"] == {"strength": 0.9}
         assert own.post("/api/tune/choose", json={"mode": "expression"}).json()["saved"] == {}

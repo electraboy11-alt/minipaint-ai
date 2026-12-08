@@ -445,6 +445,16 @@ def test_an_installed_update_restarts_the_app(monkeypatch):
         backend.app.state.restart = None
 
 
+def test_an_update_waits_for_a_running_training(monkeypatch):
+    import updater
+
+    installed = []
+    monkeypatch.setattr(updater, "install", lambda: installed.append(1) or {"installed": 1, "sha": "d" * 40, "message": "x"})
+    monkeypatch.setitem(backend.app.state.tuning, "running", True)
+    r = client.post("/api/update")
+    assert r.status_code == 409 and "eğitim" in r.json()["detail"] and not installed
+
+
 def test_the_speed_is_chosen_from_the_app_only(monkeypatch, tmp_path):
     monkeypatch.setattr(backend.local_ai, "STATE", str(tmp_path / "state.json"))
     assert client.get("/api/speed").json()["speed"] == "balanced"

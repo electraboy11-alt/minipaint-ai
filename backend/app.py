@@ -476,6 +476,9 @@ def update_install(request: Request) -> dict[str, Any]:
     """Downloads the newest version over this folder, then restarts the app (when it was
     started from its icon), so the new code runs."""
     check_own_origin(request)
+    if app.state.tuning["running"]:
+        raise HTTPException(409, "eğitim sürüyor; güncelleme uygulamayı yeniden başlatır ve eğitimi yarıda keser. "
+                                 "Eğitim bitince güncelle (sonuçlar saklanır).")
     try:
         done = updater.install()
     except updater.UpdateError as e:
@@ -536,7 +539,24 @@ async def effect(image: UploadFile = File(...), effect: str = Form(...), strengt
 # Training mode (tuning.py): one at a time, in the model process; its results kept here
 # until the user picks one.
 app.state.tuned_path = tuning.TUNED
-app.state.tuning = {"running": False, "mode": None, "error": None, "baseline": None, "results": []}
+app.state.tune_results_path = os.path.join(os.path.dirname(os.path.abspath(__file__)), "tune-results.json")
+
+
+def _last_tuning(path: str) -> dict[str, Any]:
+    """The last finished training's results, kept on disk so a restart or an update does not
+    lose them before one is chosen; a fresh state when there are none (or they can't be read)."""
+    fresh = {"running": False, "mode": None, "error": None, "baseline": None, "results": []}
+    try:
+        with open(path, encoding="utf-8") as f:
+            kept = json.load(f)
+        if kept.get("mode") in tuning.SPACES and isinstance(kept.get("results"), list):
+            return {**fresh, "mode": kept["mode"], "baseline": kept.get("baseline"), "results": kept["results"]}
+    except (OSError, ValueError, AttributeError):
+        pass
+    return fresh
+
+
+app.state.tuning = _last_tuning(app.state.tune_results_path)
 
 
 @app.post("/api/tune")
@@ -576,6 +596,11 @@ async def tune_start(request: Request, mode: str = Form(...), trials: int = Form
         try:
             found = app.state.local.tune(mode, examples, trials)
             state.update(baseline=found["baseline"], results=found["results"])
+            try:
+                with open(app.state.tune_results_path, "w", encoding="utf-8") as f:
+                    json.dump({"mode": mode, "baseline": found["baseline"], "results": found["results"]}, f)
+            except OSError as e:  # the results still show until the app closes
+                print("tune results not kept:", e)
         except Exception as e:  # shown to the user; the trace goes to the console
             traceback.print_exception(type(e), e, e.__traceback__)
             state["error"] = f"eğitim yarıda kaldı: {e}"
