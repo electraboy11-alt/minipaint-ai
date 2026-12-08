@@ -600,10 +600,14 @@ class Head(NamedTuple):
     below: Image.Image  # the face below the brows, soft edged (see settle_heads)
     points: Any | None  # the 68 points of the face it replaces (face_points), or None
     source: Any = None  # the face's own photo (RGB) and its 68 points, for its skin (_texture)
+    guide: Any = None  # the points the head is drawn by: `points` with the person's own jaw line (jaw_guide)
 
 
 HAIR_ROOM = 0.35  # short hair: how far past the old head's outline (eye distances) the new hair may go
-CHIN_ROOM = 0.15  # how far below the old chin (in eye distances) the head is drawn again
+# How far below the old chin (in eye distances) the head is drawn again: above it (negative),
+# so the jaw's lower edge is the swapped face's. Down to the chin or below, the model drew the
+# photo's white shirt up over the jaw as a turtleneck (3 runs in 4 on a blurry meme).
+CHIN_ROOM = -0.3
 
 
 def heads(target: Image.Image, source: Image.Image, everyone: bool = False, person: str | None = None,
@@ -654,6 +658,7 @@ def heads(target: Image.Image, source: Image.Image, everyone: bool = False, pers
             near = cv2.dilate(old_person.astype(np.uint8), cv2.getStructuringElement(cv2.MORPH_ELLIPSE, (reach, reach)))
             mask = mask & (near * 255)
         points = face_points(np.asarray((photo or target).convert("RGB")), face)
+        guide = jaw_guide(points, src_points, face.get("kps"), src_face.get("kps"))
         if points is not None:
             # The old face itself, its chin too (lower when the mouth is open), and some room.
             hull = np.zeros_like(mask)
@@ -662,12 +667,50 @@ def heads(target: Image.Image, source: Image.Image, everyone: bool = False, pers
         yy, xx = np.mgrid[:target.height, :target.width]
         above_eyes = (xx - eyes[0]) * up[0] + (yy - eyes[1]) * up[1]
         if points is not None:
-            # Not below the chin: there the model has only a strip of neck to fill and draws a
-            # white collar round it (a turtleneck over the shirt). The photo's neck and collar stay.
-            chin = float(max(-((points[i] - eyes) @ up) for i in range(5, 12)))
+            # Not down to the chin (CHIN_ROOM): there the model draws a white collar round the
+            # neck (a turtleneck over the shirt). The swapped jaw, the photo's neck and collar stay.
+            chin = float(max(-((p[i] - eyes) @ up) for p in (points, guide if guide is not None else points) for i in range(5, 12)))
             mask[-above_eyes > chin + span * CHIN_ROOM] = 0
         below = np.clip((span * 0.45 - above_eyes) / (span * 0.3), 0, 1) * (mask > 0)
-        out.append(Head(identity_of, Image.fromarray(mask), Image.fromarray((below * 255).astype(np.uint8)), points, own))
+        out.append(Head(identity_of, Image.fromarray(mask), Image.fromarray((below * 255).astype(np.uint8)), points, own, guide))
+    return out
+
+
+JAW = range(2, 15)  # the jaw line below the ears (the ears' points 0, 1, 15, 16 stay)
+JAW_PULL = 0.6  # how far the old jaw line goes to the person's own shape
+JAW_MOVE = 0.06  # at most this share of the face's width each point moves
+FRONTAL = 0.25  # faces turned more than this (eye distances, see turn) are not measured
+
+
+def jaw_guide(points: Any, own: Any, kps: Any, own_kps: Any) -> Any | None:
+    """The old face's 68 points (`points`) with its jaw line moved part of the way to the
+    shape of the person's own (`own`, from their photo): the head drawn by them gets their
+    chin and jaw, not the old face's ("this isn't me" comes most from the outline). In the
+    frame of each face's ears (points 0 and 16), so size, turn and tilt don't count, and only
+    when both faces look near the camera (a turned face's outline is not its shape); None
+    otherwise. Bounded (JAW_MOVE), so the head still sits on the neck."""
+    import numpy as np
+
+    if points is None or own is None or kps is None or own_kps is None:
+        return None
+    if abs(turn(np.asarray(kps))) > FRONTAL or abs(turn(np.asarray(own_kps))) > FRONTAL:
+        return None
+
+    def frame(p: Any) -> tuple[Any, Any, float]:
+        a, b = np.asarray(p[0], np.float64), np.asarray(p[16], np.float64)
+        width = float(np.linalg.norm(b - a))
+        x = (b - a) / max(width, 1e-6)
+        return a, np.stack([x, np.array([-x[1], x[0]])]), max(width, 1e-6)
+
+    a, axes, width = frame(points)
+    oa, oaxes, owidth = frame(own)
+    out = np.asarray(points, np.float64).copy()
+    for i in JAW:
+        here = (out[i] - a) @ axes.T / width
+        theirs = (np.asarray(own[i], np.float64) - oa) @ oaxes.T / owidth
+        move = JAW_PULL * (theirs - here)
+        move *= min(1.0, JAW_MOVE / max(float(np.linalg.norm(move)), 1e-9))
+        out[i] = a + (here + move) @ axes * width
     return out
 
 
@@ -863,14 +906,44 @@ def _texture(out: Any, head: Head, points: Any) -> Any:
 SHARP_OVER = 1.6
 
 
+def _feature_weight(shape: tuple[int, int], points: Any) -> Any:
+    """How much of the softening each place of the face takes (SOFTEN_FEATURES): less on the
+    eyes and brows and on the nose and mouth, which carry who the person is, all of it on the
+    skin and the edge. Soft edged; 1 everywhere without the face's points."""
+    import cv2
+    import numpy as np
+
+    weight = np.ones(shape, dtype=np.float32)
+    if points is None:
+        return weight
+    span = float(np.linalg.norm(points[45] - points[36])) or 10.0
+    grow = 2 * max(1, round(span * 0.12)) + 1
+    for parts, amount in SOFTEN_FEATURES:
+        place = np.zeros(shape, dtype=np.uint8)
+        for part in parts:
+            cv2.fillConvexPoly(place, cv2.convexHull(np.round(points[list(part)]).astype(np.int32)), 255)
+        place = cv2.dilate(place, cv2.getStructuringElement(cv2.MORPH_ELLIPSE, (grow, grow))) > 0
+        weight = np.where(place, np.minimum(weight, amount), weight)
+    return cv2.GaussianBlur(weight, (0, 0), span * 0.15)
+
+
+# Bölgesel bozma: the share of the softening the eyes and brows, and the nose and mouth take
+# (the rest of the face all of it). A blurry meme's own eyes are blurry too, but a new face
+# softened evenly loses its identity first there (ArcFace reads the eyes, brows and mouth).
+SOFTEN_FEATURES = (((range(17, 22), range(22, 27), range(36, 42), range(42, 48)), 0.5),
+                   ((range(27, 36), range(48, 68)), 0.7))
+
+
 def settle_heads(drawn: Image.Image, swapped: Image.Image, changed: Image.Image, photo: Image.Image,
-                 found: list[Head]) -> Image.Image:
+                 found: list[Head], over: float | None = None) -> Image.Image:
     """The heads drawn again (`drawn`, see heads) and then swapped once more (`swapped`, changed
     where `changed` is white) put together: the swapped face only below the brows (above
     them the swapper draws the new fringe again, as a dark band), the heads blurred to a
     little sharper than the photo (SHARP_OVER; fully as blurry as a blurry meme they look
-    smeared, as sharp as drawn they look cut out), and round the new head the photo's own background
-    (the model draws it again too, smoother: an oval shows)."""
+    smeared, as sharp as drawn they look cut out; the eyes, brows, nose and mouth less,
+    SOFTEN_FEATURES), and round the new head the photo's own background (the model draws it
+    again too, smoother: an oval shows). over: how much sharper than the photo the heads may
+    stay (SHARP_OVER when None; see settle_keeping)."""
     import cv2
     import numpy as np
 
@@ -884,8 +957,11 @@ def settle_heads(drawn: Image.Image, swapped: Image.Image, changed: Image.Image,
     keep = (np.asarray(changed.convert("L"), dtype=np.float32) / 255 * below)[..., None]
     out = np.asarray(drawn.convert("RGB"), dtype=np.float32) * (1 - keep) + np.asarray(swapped.convert("RGB"), dtype=np.float32) * keep
     out = np.clip(out, 0, 255).astype(np.uint8)
-    soft = _match_sharpness(out, np.asarray(photo.convert("RGB")), head.astype(np.uint8), SHARP_OVER)
-    blend = cv2.GaussianBlur(head / 255, (0, 0), 6)[..., None]
+    soft = _match_sharpness(out, np.asarray(photo.convert("RGB")), head.astype(np.uint8), over or SHARP_OVER)
+    blend = cv2.GaussianBlur(head / 255, (0, 0), 6)
+    for one in found:
+        blend = blend * _feature_weight(blend.shape, _new_points(out, one))
+    blend = blend[..., None]
     out = out.astype(np.float32) * (1 - blend) + soft.astype(np.float32) * blend
     for one in found:
         rgb = np.clip(out, 0, 255).astype(np.uint8)
@@ -900,6 +976,30 @@ def settle_heads(drawn: Image.Image, swapped: Image.Image, changed: Image.Image,
     background = cv2.GaussianBlur((head / 255) * (1 - person) * (1 - old), (0, 0), span / 2)[..., None]
     out = out * (1 - background) + np.asarray(photo.convert("RGB"), dtype=np.float32) * background
     return Image.fromarray(np.clip(out, 0, 255).round().astype(np.uint8))
+
+
+# The settled head at least this alike to the person (ArcFace) as before it was softened.
+# ArcFace reads any blurry face as less alike, so not much more: on a blurry meme even
+# softening kept 0.86 of it (0.89 -> 0.77), regional 0.90 (-> 0.80), and with 0.9 asked the
+# head stayed sharp, pasted on again.
+KEEP_IDENTITY = 0.85
+SOFTER = (2.5, 4.0)  # then softened less: allowed this many times as sharp as the photo
+
+
+def settle_keeping(drawn: Image.Image, swapped: Image.Image, changed: Image.Image, photo: Image.Image,
+                   found: list[Head]) -> tuple[Image.Image, float, float]:
+    """settle_heads, softened less (SOFTER) when the softening took away too much of who the
+    person is: the result, and how alike to the person (ArcFace) the face was before it was
+    settled and is after. Softened to the photo the face fits the meme; but not at the cost of
+    looking like someone else (kimlik_temiz, kimlik_son)."""
+    clean = min((likeness(swapped, one.who, one.area) for one in found), default=-1.0)
+    out, kept = swapped, clean
+    for over in (None, *SOFTER):
+        out = settle_heads(drawn, swapped, changed, photo, found, over)
+        kept = min((likeness(out, one.who, one.area) for one in found), default=-1.0)
+        if clean <= 0 or kept >= KEEP_IDENTITY * clean:
+            break
+    return out, clean, kept
 
 
 def _match_colour(face: Any, photo: Any, face_mask: Any, photo_mask: Any, amount: float = 0.8) -> Any:

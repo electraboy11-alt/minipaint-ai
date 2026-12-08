@@ -290,7 +290,7 @@ def test_a_head_to_draw_again_reaches_above_the_face_and_the_swapped_face_stays_
     photo = Image.new("RGB", (600, 400), (30, 90, 40))
     face = face_at(250, 120, 112)
     monkeypatch.setattr(faces, "find", lambda img: [face] if img.size == photo.size else [face_at(10, 10, 60)])
-    [(who, head, below, points, _)] = faceswap.heads(photo, Image.new("RGB", (100, 100)))
+    [(who, head, below, points, _, _)] = faceswap.heads(photo, Image.new("RGB", (100, 100)))
     assert points is None  # without the 68-point model
     assert who.shape == (512,) and abs(float(np.linalg.norm(who)) - 1) < 1e-5
     eyes_y, mouth_y = face["kps"][0][1], face["kps"][3][1]
@@ -489,3 +489,38 @@ def test_short_hair_is_drawn_near_the_old_head_long_hair_in_the_whole_oval(model
     side = next(x for x in range(150, 300) if long.area.getpixel((x, eyes_y)) == 255)
     assert short.area.getpixel((side, eyes_y)) == 0  # far past the old head: not drawn for short hair
     assert short.area.getpixel((306, eyes_y)) == 255  # the face itself still is
+
+
+def test_the_jaw_drawn_moves_toward_the_persons_own_but_only_a_little_and_only_facing_the_camera():
+    # A round old face and the person's longer one: points 0..16 on an ellipse, 0 and 16 the ears.
+    def face(width, depth, x0=100.0, y0=100.0):
+        angles = np.linspace(np.pi, 0, 17)
+        jaw = np.stack([x0 + width / 2 * (1 + np.cos(angles)), y0 + depth * np.sin(angles)], axis=1)
+        return np.concatenate([jaw, np.full((51, 2), [x0 + width / 2, y0 - 20])])
+
+    old, own = face(100, 60), face(50, 45, 400, 50)  # the person's face: smaller photo, longer chin
+    kps = [[0, 0], [10, 0], [5, 3], [2, 8], [8, 8]]  # looking at the camera (nose in the middle)
+    guide = faceswap.jaw_guide(old, own, kps, kps)
+    assert guide[8][1] > old[8][1]  # the chin lower, as the person's is
+    assert np.abs(guide - old).max() <= faceswap.JAW_MOVE * 100 + 1e-6  # but not far
+    assert np.allclose(guide[[0, 1, 15, 16]], old[[0, 1, 15, 16]]) and np.allclose(guide[17:], old[17:])
+    turned = [[0, 0], [10, 0], [9, 3], [2, 8], [8, 8]]
+    assert faceswap.jaw_guide(old, own, kps, turned) is None
+
+
+def test_a_head_softened_into_someone_else_is_softened_less(monkeypatch):
+    picture = Image.new("RGB", (40, 40))
+    tried = []
+
+    def settle(drawn, swapped, changed, photo, found, over=None):
+        tried.append(over)
+        return Image.new("RGB", (40, 40), (len(tried), 0, 0))
+
+    # As swapped 0.9 alike; softened fully 0.5 (someone else), less 0.7, less still 0.8.
+    alike = {(0, 0, 0): 0.9, (1, 0, 0): 0.5, (2, 0, 0): 0.7, (3, 0, 0): 0.8}
+    monkeypatch.setattr(faceswap, "settle_heads", settle)
+    monkeypatch.setattr(faceswap, "likeness", lambda img, who, area: alike[img.getpixel((0, 0))])
+    head = faceswap.Head(None, Image.new("L", (40, 40), 255), Image.new("L", (40, 40)), None)
+    out, clean, kept = faceswap.settle_keeping(picture, picture, picture, picture, [head])
+    assert clean == 0.9 and kept >= faceswap.KEEP_IDENTITY * clean
+    assert tried[0] is None and len(tried) == 3  # the full softening first, then less until alike enough

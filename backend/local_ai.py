@@ -1128,6 +1128,9 @@ def hair_room(hair: str) -> float | None:
 # child, a soft, round face on a grown man's body): told not to. A child's own face keeps its
 # identity (FaceID); this only stops the drift.
 CHILD_FACE = ", child, kid, baby face, chubby cheeks, round childish face"
+# A face drawn smaller than the old one leaves a strip of the head's area under its chin, which
+# the model fills with a white turtleneck round the neck (over the photo's shirt and tie).
+NO_COLLAR = ", turtleneck, high collar, scarf, neck ring"
 
 
 REDRAW_STRENGTH = 0.7
@@ -1205,8 +1208,9 @@ def _redraw_heads(picture: Image.Image, heads: list[Any], hair: str = "", glasse
         try:
             words = faceswap.expression(head.points) if head.points is not None else ""
             return _fill(REDRAW_PROMPT + hair + (", wearing eyeglasses" if glasses else "") + words, picture, mask,
-                         REDRAW_STRENGTH, side=256, identity=head.who, points=head.points, refine=False,
-                         avoid=CHILD_FACE + ("" if glasses else NO_GLASSES))
+                         REDRAW_STRENGTH, side=256, identity=head.who,
+                         points=head.guide if head.guide is not None else head.points, refine=False,
+                         avoid=CHILD_FACE + NO_COLLAR + ("" if glasses else NO_GLASSES))
         finally:
             _face_id_off(pipe)
 
@@ -1329,7 +1333,9 @@ def swap(image: Image.Image, face: Image.Image | None, everyone: bool = False, m
                     final, last = faceswap.swap(again, face, enlarge, everyone, to, take, passes=1, more=more)
                 except faceswap.SwapError:  # the drawn face not found: it is kept as drawn
                     final, last = again, Image.new("L", again.size, 0)
-                return faceswap.settle_heads(again, final, last, picture, heads), last
+                settled, clean, kept = faceswap.settle_keeping(again, final, last, picture, heads)
+                _note(f"alike to the person before settling {clean:.2f}, after {kept:.2f}")
+                return settled, last
 
             out, area = one(rgb, person, source_person)
             if both:  # and the other way round: the first face, as it was, on the second
