@@ -1,0 +1,20 @@
+{
+ "about": "Anlamına göre yönlendirme (meaning.py): kuralların anlamadığı bir istek, buradaki örnek cümlelere anlamca en yakın olana bağlanır ve 'say' sözleri isteğe eklenip kurallardan bir daha geçirilir. 'edit' grubu bilerek hiçbir araca bağlanmayan isteklerdir (bütün resmi değiştiren düzenleme): onlara yakın bir istek de araca bağlanmaz. Yeni örnek eklenince 'python meaning.py --check' ile doğruluk yeniden ölçülmeli.",
+ "routes": {
+  "kasli": {"say": "kaslı yap", "examples": ["bunu kaslı yap", "vücudunu geliştir", "pazularını büyüt", "spor yapmış gibi göster", "iri yarı yap", "bodybuilder gibi yap", "göğsünü ve kollarını şişir", "güçlü kuvvetli göster", "baklava karın yap", "sporcu vücudu ver"]},
+  "zayif": {"say": "zayıf yap", "examples": ["zayıflat", "kilo verdir", "daha ince göster", "göbeğini erit", "incecik yap", "diyet yapmış gibi göster", "fit ve zayıf yap", "şişmanlığını al"]},
+  "yakisikli": {"say": "yakışıklı yap", "examples": ["yakışıklı yap", "daha çekici göster", "model gibi yap", "bakımlı göster", "karizmatik yap", "daha güzel göster", "jawline ver", "cildini pürüzsüz yap"]},
+  "sac": {"say": "saçını değiştir", "examples": ["saçını değiştir", "saçını sarı yap", "kel yap", "saçını uzat", "kıvırcık saç yap", "saçını boya", "perçem ekle", "saçları dağınık olsun"]},
+  "kiyafet": {"say": "kıyafetini değiştir", "examples": ["takım elbise giydir", "kıyafetini değiştir", "üstüne ceket giydir", "forma giydir", "tişörtünü değiştir", "smokin giydir", "asker üniforması giydir", "kostüm giydir"]},
+  "arka": {"say": "arka planı değiştir", "examples": ["arka planı değiştir", "arkaya plaj koy", "uzayda gibi yap", "mekanı değiştir", "arkada şehir olsun", "ormanda gibi göster", "arkaplanı beyaz yap", "sanki paristeymiş gibi"]},
+  "net": {"say": "netleştir", "examples": ["netleştir", "kaliteyi artır", "hd yap", "bulanıklığı gider", "daha keskin yap", "çözünürlüğü yükselt", "pikselleri düzelt", "4k yap"]},
+  "yazisil": {"say": "yazıyı sil", "examples": ["yazıyı sil", "üstteki yazıyı kaldır", "yazıları temizle", "metni yok et", "altyazıyı sil", "harfleri kaldır", "yazısız hale getir", "logoyu ve yazıyı temizle"]},
+  "yuz": {"say": "yüzünü koy", "examples": ["yüzünü değiştir", "soldakinin yüzünü sağdakine koy", "yüzlerini takas et", "suratını öbürüne yerleştir", "yüz takası yap", "benim yüzümü koy", "kafasını değiştir", "yüzleri yer değiştirsin"]},
+  "yasli": {"say": "yaşlı göster", "examples": ["yaşlandır", "yaşlı halini göster", "60 yaşında gibi yap", "yaşını büyüt", "dede gibi göster", "saçları ağarmış yaşlı biri yap"]},
+  "genc": {"say": "genç göster", "examples": ["daha genç göster", "gençleştir", "çocukken nasıl görünürdü", "bebek gibi yap", "liseli hali gibi", "yaşını küçült"]},
+  "vhs": {"say": "vhs yap", "examples": ["vhs efekti ver", "eski video kaset gibi", "90'lar kamera görüntüsü", "kaset kaydı gibi"]},
+  "eski": {"say": "eski fotoğraf yap", "examples": ["eski fotoğraf gibi yap", "nostaljik yap", "sararmış eski resim", "dedemin albümünden gibi", "polaroid gibi"]},
+  "kizarmis": {"say": "deep fried yap", "examples": ["deep fried yap", "kızarmış meme yap", "rengini patlat bozuk meme", "aşırı doygun yanık meme"]},
+  "edit": {"say": null, "examples": ["kar yağsın", "akşam olsun", "yanına köpek koy", "eline çiçek ver", "karikatür gibi çiz", "yaz mevsimi yap", "sis ekle", "masaya pasta koy", "her yer su altında olsun", "gökyüzünde ejderha olsun", "renkleri canlandır", "ışıkları kapat", "elinde telefon olsun", "omzuna papağan kondur", "yanında bir araba olsun", "sonbahar yap", "havaya balonlar uçsun", "başına taç koy"]}
+ }
+}

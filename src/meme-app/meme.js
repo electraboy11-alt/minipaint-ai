@@ -334,6 +334,24 @@ async function sharpenRequest() {
 	return callBackend('/api/sharpen', { method: 'POST', body });
 }
 
+/** What a request the rules don't understand means (backend /api/meaning, on this computer):
+ * { route, say, score } or null, also when it can't be asked. */
+async function meaningOf(text) {
+	const body = new FormData();
+	body.append('text', text);
+	try {
+		busy = true;
+		send.disabled = true;
+		const r = await fetch(backendUrl() + '/api/meaning', { method: 'POST', body });
+		return r.ok ? (await r.json()).match || null : null;
+	} catch (e) {
+		return null;
+	} finally {
+		busy = false;
+		send.disabled = false;
+	}
+}
+
 /** The caption (tool.where) or the painted part (tool.painted) taken away and filled in. */
 async function eraseRequest(tool) {
 	if (!current) throw new Error('Önce + ile bir fotoğraf ekle.');
@@ -436,8 +454,12 @@ async function submit(chosen = null, planned = null) {
 	// A face swap needs the photo of the face: the one added beside the photo, else asked for
 	// first, with a button (opening the file picker needs a click); the swap starts when it is chosen.
 	let swapLook = null;
+	// The request as the rules read it: with the words of what it means added (see meaningOf)
+	// when the rules alone did not understand it.
+	let heardAs = text;
+	let meant = null;
 	if (!chosen && !planned && !captionMode) {
-		const asked = route(text);
+		let asked = route(text);
 		if (asked.tool === 'undo') {
 			userMessage(text, null);
 			prompt.value = '';
@@ -464,8 +486,19 @@ async function submit(chosen = null, planned = null) {
 			say('Tarif: ' + recipe.name + ' (' + recipe.steps.length + ' adım)');
 			return runPlan(recipe.steps.map((step) => ({ step, tool: fromBrain(step) })));
 		}
+		// Not understood by the words: matched by meaning on this computer ("spor salonundan
+		// çıkmış gibi" is "kaslı yap"), only when the match is clear; else as before.
+		if (current && !paintMask && !skipBrain && localAI && asked.tool === 'edit') {
+			const found = await meaningOf(text);
+			const again = found && found.say ? route(text + ' ' + found.say) : null;
+			if (again && again.tool !== 'edit') {
+				heardAs = text + ' ' + found.say;
+				meant = found;
+				asked = again;
+			}
+		}
 		// Several steps, ideas, a question, or not understood: the brain plans it (when it is on).
-		if (brainOn && !paintMask && !skipBrain && wantsBrain(text, current ? asked : null)) {
+		if (brainOn && !paintMask && !skipBrain && wantsBrain(heardAs, current ? asked : null)) {
 			prompt.value = '';
 			autoGrow();
 			return askBrain(text);
@@ -474,7 +507,7 @@ async function submit(chosen = null, planned = null) {
 	const shownAlready = skipBrain;
 	skipBrain = false;
 	if (!chosen && !planned && !captionMode && current && !paintMask) {
-		const asked = route(text);
+		const asked = route(heardAs);
 		// People in this photo ("soldakinin yüzünü sağdakine koy", "yüzlerini değiştir"): the
 		// face is taken from the photo itself. With two photos or more the places name photos.
 		if (asked.tool === 'swap' && (asked.both || (asked.from && photos.length < 2))) {
@@ -484,7 +517,7 @@ async function submit(chosen = null, planned = null) {
 				everyone: false, both: asked.both, person: asked.to || other, sourcePerson: asked.from,
 			};
 		}
-		const pick = !swapLook && asked.tool === 'swap' && photos.length > 1 ? faceFrom(text, photos.length) : null;
+		const pick = !swapLook && asked.tool === 'swap' && photos.length > 1 ? faceFrom(heardAs, photos.length) : null;
 		if (pick && pick.from && photos[pick.from - 1]) {
 			// "Soldakinin yüzünü sağdakine koy", "üçüncüdeki yüzü ilkine koy": the photo named is
 			// the face, the other one named (else the one edited, else the next) is edited.
@@ -514,14 +547,14 @@ async function submit(chosen = null, planned = null) {
 	lastRun = { text, chosen, planned, input: current, face: facePhoto };
 	const mode = captionMode || planned ? null : chosen || swapLook || modeIn(text);
 	// A photo and free text: pick the tool for it (background, hair, body, a caption, ...).
-	const routed = planned || (!captionMode && !mode && current ? route(text) : null);
+	const routed = planned || (!captionMode && !mode && current ? route(heardAs) : null);
 	const tool = planned ? (['edit', 'create'].includes(planned.tool) ? null : planned)
 		// "Sil" over a painted part: that part taken away and filled in, not drawn anew.
 		: !mode && paintMask && current && wantsErase(text) ? { tool: 'erase', painted: true, label: 'Boyanan yer siliniyor, yeri arkasındaki gibi doldurulur' }
 		: routed && (routed.tool === 'caption' || (!paintMask && routed.tool !== 'edit')) ? routed : null;
 	// What the request was taken for, so a misunderstanding shows at once.
 	const shown = planned ? text
-		: tool ? text + ' → ' + tool.label
+		: tool ? text + ' → ' + tool.label + (meant ? ' (anlamından: “' + meant.say + '”)' : '')
 		: mode && mode.area === 'swap' && (mode.samePhoto || mode.face) ? text + ' → ' + swapSays(mode, photos.indexOf(mode.face) + 1, photos.indexOf(current) + 1, photos.length)
 		: mode && current && !paintMask ? text + (mode.area ? '' : ' (yüz aynı kalır)')
 		: routed && routed.tool === 'edit' && !paintMask ? text + ' → tüm fotoğraf değişiyor (yüz, vücut, saç ya da arka plan isteği diye anlamadım)'

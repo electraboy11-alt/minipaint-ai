@@ -334,6 +334,21 @@ async def sharpen(image: UploadFile = File(...)) -> dict[str, str]:
     return await run_in_threadpool(local_call, lambda: engine.sharpen(img))
 
 
+@app.post("/api/meaning")
+async def meaning_of(request: Request, text: str = Form(...)) -> dict[str, Any]:
+    """A request the page's word rules don't understand, matched by meaning on this computer
+    (meaning.py): {"match": {"route", "say", "score"}} or {"match": null}. Never an error: when
+    it can't be done the request just goes on as before."""
+    check_own_origin(request)
+    if provider() != "local" or not app.state.local.available() or len(text) > MAX_PROMPT_CHARS:
+        return {"match": None}
+    try:
+        return {"match": await run_in_threadpool(app.state.local.meaning, text)}
+    except Exception as e:
+        local_ai._note(f"meaning: {type(e).__name__}: {e}")
+        return {"match": None}
+
+
 @app.post("/api/erase")
 async def erase_part(request: Request, image: UploadFile = File(...), mask: UploadFile | None = File(None),
                      where: str = Form("all")) -> dict[str, str]:

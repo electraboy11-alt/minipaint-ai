@@ -8,6 +8,7 @@ per line on stdout, both JSON:
     {"op": "edit", "prompt": "...", "image": "<base64 PNG>", "mask": "<base64 PNG>" | null,
      "strength": 0.8 | null, "lines": "person" | "photo" | false, "keep_print": bool}
     {"op": "sharpen", "image": "<base64 PNG>"}
+    {"op": "meaning", "text": "..."} -> {"ok": true, "match": {"route", "say", "score"} | null} (meaning.py)
     {"op": "erase", "image": "<base64 PNG>", "mask": "<base64 PNG>" | null, "where": "top" | "bottom" | "all"}
     (the mask's painted part, or with no mask the caption found in "where", erased: erase.py)
     {"op": "tune", "mode": "swap" | "expression", "trials": n, "examples": [{"image", "face"?, "target"?, ...}]}
@@ -67,6 +68,11 @@ def main() -> int:
             prompt = local_ai.english(req.get("prompt", ""))
             if req.get("op") == "generate":
                 png = local_ai.generate(prompt, req.get("size", "auto"))
+            elif req.get("op") == "meaning":
+                import meaning
+
+                tell({"ok": True, "match": meaning.match(str(req.get("text") or ""))})
+                continue
             elif req.get("op") == "tune":
                 tell({"ok": True, **tune(req, picture, tell)})
                 continue

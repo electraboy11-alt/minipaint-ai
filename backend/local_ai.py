@@ -111,10 +111,12 @@ def after_request() -> None:
         _note(f"only {free:.1f} GB free memory ({memory()}): letting the models go until the next request")
         import erase
         import faceswap
+        import meaning
 
         unload()
         faceswap.unload()
         erase.unload()
+        meaning.unload()
 
 
 def _pause() -> float:

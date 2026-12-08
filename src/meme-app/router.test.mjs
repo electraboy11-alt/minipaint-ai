@@ -2,6 +2,7 @@
 // the change it asks for, not for a whole-picture edit.
 import test from 'node:test';
 import assert from 'node:assert/strict';
+import fs from 'node:fs';
 import { route, faceFrom, swapSays, heard, wantsBrain, wantsErase, fromBrain, mergeCaption, recipeIn, capitals } from './router.js';
 
 test('a face is put on another person in the same photo, by where they stand', () => {
@@ -162,4 +163,13 @@ test('the caption is erased where it is asked for; other things are erased only 
 	assert.equal(fromBrain({ tool: 'erase', where: 'bottom' }).where, 'bottom');
 	assert.ok(wantsErase('bunu sil') && wantsErase('şunu silsene'));
 	assert.ok(!wantsErase('kolunu kaldır') && !wantsErase('silah ekle'));
+});
+
+test('the words each meaning group adds take a request the rules missed to that group\'s tool', () => {
+	const routes = JSON.parse(fs.readFileSync(new URL('../../backend/meaning.json', import.meta.url))).routes;
+	const missed = 'bunu spor salonundan çıkmış gibi yap';
+	assert.equal(route(missed).tool, 'edit');
+	for (const [name, group] of Object.entries(routes)) {
+		if (group.say) assert.notEqual(route(missed + ' ' + group.say).tool, 'edit', name);
+	}
 });

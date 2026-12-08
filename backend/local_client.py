@@ -197,6 +197,11 @@ def sharpen(image: Image.Image) -> tuple[bytes, str]:
     return _ask({"op": "sharpen", "image": _b64png(image)})
 
 
+def meaning(text: str) -> dict | None:
+    """The request matched by meaning (meaning.match), or None."""
+    return _answer({"op": "meaning", "text": text}).get("match")
+
+
 def erase(image: Image.Image, mask: Image.Image | None, where: str = "all") -> tuple[bytes, str]:
     """image with the mask's painted part, or with no mask its caption (in `where`), erased
     and filled in (see erase.py)."""

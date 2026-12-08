@@ -140,6 +140,12 @@ class FakeLocal:
         self.calls.append(("expression", image.size, expression, person, level))
         return png(*image.size)
 
+    def meaning(self, text):
+        self.calls.append(("meaning", text))
+        if text == "çök":
+            raise RuntimeError("worker died")
+        return {"route": "kasli", "say": "kaslı yap", "score": 0.93}
+
     def erase(self, image, mask, where="all"):
         self.calls.append(("erase", image.size, mask is not None, where))
         return png(*image.size)
@@ -341,6 +347,14 @@ def test_sharpening_runs_on_this_computer_only(local, fake, monkeypatch):
     monkeypatch.setenv("AI_PROVIDER", "openai")
     r = client.post("/api/sharpen", files={"image": ("i.png", png(8, 6), "image/png")})
     assert r.status_code == 400 and not fake.calls
+
+
+def test_a_request_is_matched_by_meaning_here_and_never_fails_the_page(local, fake, monkeypatch):
+    assert client.post("/api/meaning", data={"text": "spor salonundan çıkmış gibi"}).json()["match"]["say"] == "kaslı yap"
+    assert client.post("/api/meaning", data={"text": "çök"}).json() == {"match": None}
+    monkeypatch.setenv("AI_PROVIDER", "openai")
+    assert client.post("/api/meaning", data={"text": "x"}).json() == {"match": None}
+    assert [c[0] for c in local.calls] == ["meaning", "meaning"]
 
 
 def test_erasing_takes_the_painted_part_or_the_caption_where_asked(local, fake):
