@@ -602,6 +602,9 @@ class Head(NamedTuple):
     source: Any = None  # the face's own photo (RGB) and its 68 points, for its skin (_texture)
 
 
+CHIN_ROOM = 0.15  # how far below the old chin (in eye distances) the head is drawn again
+
+
 def heads(target: Image.Image, source: Image.Image, everyone: bool = False, person: str | None = None,
           source_person: str | None = None, photo: Image.Image | None = None,
           more: list[Image.Image] | None = None) -> list[Head]:
@@ -640,6 +643,11 @@ def heads(target: Image.Image, source: Image.Image, everyone: bool = False, pers
             mask |= cv2.dilate(hull, cv2.getStructuringElement(cv2.MORPH_ELLIPSE, (2 * round(span * 0.4) + 1,) * 2))
         yy, xx = np.mgrid[:target.height, :target.width]
         above_eyes = (xx - eyes[0]) * up[0] + (yy - eyes[1]) * up[1]
+        if points is not None:
+            # Not below the chin: there the model has only a strip of neck to fill and draws a
+            # white collar round it (a turtleneck over the shirt). The photo's neck and collar stay.
+            chin = float(max(-((points[i] - eyes) @ up) for i in range(5, 12)))
+            mask[-above_eyes > chin + span * CHIN_ROOM] = 0
         below = np.clip((span * 0.45 - above_eyes) / (span * 0.3), 0, 1) * (mask > 0)
         out.append(Head(identity_of, Image.fromarray(mask), Image.fromarray((below * 255).astype(np.uint8)), points, own))
     return out
@@ -725,8 +733,14 @@ def _tone(out: Any, photo: Any, head: Head, points: Any) -> Any:
         return out
     lab_new = cv2.cvtColor(out, cv2.COLOR_RGB2LAB).astype(np.float32)
     lab_old = cv2.cvtColor(photo, cv2.COLOR_RGB2LAB).astype(np.float32)
-    shift = np.clip((lab_old[old].mean(axis=0) - lab_new[new].mean(axis=0)) * TONE, [-30, -15, -15], [30, 15, 15])
-    shift[0] *= 0.5
+    want = lab_old[old].mean(axis=0)
+    body = _body_skin(photo, head, int(old.sum()))
+    if body is not None:  # the face as light as the person's hands and neck, half way
+        want[0] += BODY_LIGHT * (body - want[0])
+    shift = np.clip((want - lab_new[new].mean(axis=0)) * TONE, [-30, -15, -15], [30, 15, 15])
+    # Without the body only half way: the new person's skin may be lighter or darker. With
+    # it, all the way to the middle of face and body (the photo's light on this skin).
+    shift[0] *= 0.5 if body is None else 1.0
     area = cv2.GaussianBlur((np.asarray(head.area) > 127).astype(np.float32), (0, 0), 4)
     weight = cv2.GaussianBlur(new.astype(np.float32), (0, 0), 3) * area
     toned = cv2.cvtColor(np.clip(lab_new + shift * weight[..., None], 0, 255).astype(np.uint8), cv2.COLOR_LAB2RGB)
@@ -735,6 +749,35 @@ def _tone(out: Any, photo: Any, head: Head, points: Any) -> Any:
     done = (toned.astype(np.float32) + lit.astype(np.float32)) / 2
     keep = (area <= 1e-3)[..., None]  # outside the head not a pixel changes
     return np.where(keep, out.astype(np.float32), done)
+
+
+BODY_LIGHT = 0.5  # how far the face's brightness goes to that of the person's other skin (_body_skin)
+
+
+def _body_skin(photo: Any, head: Head, face_px: int) -> float | None:
+    """The brightness (Lab L) of the person's skin outside the head (hands, arms, neck), or
+    None when too little shows. A face drawn again keeps the old face's light, but a face
+    much lighter than the hands of its own body looks put on (a bright, washed-out meme face
+    above darker hands). Skin is told from a warm grey suit by its colour (Lab a and b)."""
+    import cv2
+    import numpy as np
+
+    import faces
+
+    try:
+        person = np.asarray(faces.person_mask(Image.fromarray(photo))) > 127
+    except Exception:  # the person model missing: the old face alone
+        return None
+    lab = cv2.cvtColor(photo, cv2.COLOR_RGB2LAB)
+    skin = ((cv2.inRange(cv2.cvtColor(photo, cv2.COLOR_RGB2YCrCb), (30, 138, 77), (235, 180, 127)) > 0)
+            & (lab[..., 1] > 137) & (lab[..., 2] > 133))
+    skin = cv2.morphologyEx(skin.astype(np.uint8), cv2.MORPH_OPEN, np.ones((5, 5), np.uint8)) > 0
+    near = max(5, round(np.sqrt(face_px) * 0.2))
+    head_area = cv2.dilate((np.asarray(head.area) > 127).astype(np.uint8), np.ones((near, near), np.uint8)) > 0
+    body = person & skin & ~head_area
+    if body.sum() < max(400, face_px // 4):
+        return None
+    return float(lab[..., 0][body].mean())
 
 
 def _skin_only(shape: tuple[int, int], points: Any, grow: int) -> Any:
@@ -904,7 +947,7 @@ def _skin_outline(face: Any, oval: Any) -> Any:
 
 
 def _match_sharpness(face: Any, photo: Any, mask: Any, over: float = 1.15) -> Any:
-    """face blurred until it is no more than `over` times as sharp as the photo inside mask: a
+    """face softened until it is no more than `over` times as sharp as the photo inside mask: a
     sharp face on a blurry photo (a meme, a screenshot) looks cut out."""
     import cv2
     import numpy as np
@@ -919,9 +962,14 @@ def _match_sharpness(face: Any, photo: Any, mask: Any, over: float = 1.15) -> An
         grey = cv2.GaussianBlur(cv2.cvtColor(img, cv2.COLOR_RGB2GRAY), (0, 0), 1.0)
         return float(cv2.Laplacian(grey, cv2.CV_32F)[inside].var())
 
+    # Made smaller and enlarged again, as a low resolution photo is: the eyes, brows and mouth
+    # stay readable shapes, where a Gaussian blur of the same softness smears them away.
     want = detail(photo)
-    for sigma in (0.0, 0.6, 1.0, 1.5, 2.2, 3.0, 4.0, 5.5):
-        out = face if sigma == 0 else cv2.GaussianBlur(face, (0, 0), sigma)
+    h, w = face.shape[:2]
+    for scale in (1.0, 0.8, 0.64, 0.51, 0.41, 0.33, 0.26, 0.21):
+        small = (max(1, round(w * scale)), max(1, round(h * scale)))
+        out = face if scale == 1 else cv2.resize(cv2.resize(face, small, interpolation=cv2.INTER_AREA), (w, h),
+                                                 interpolation=cv2.INTER_LINEAR)
         if detail(out) <= want * over:
             return out
     return out
