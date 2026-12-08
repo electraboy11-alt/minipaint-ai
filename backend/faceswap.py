@@ -796,13 +796,19 @@ def _texture(out: Any, head: Head, points: Any) -> Any:
     return np.where((weight < 0.05)[..., None], out, done)  # the rest exactly as it was
 
 
+# A head drawn again may be this much sharper than the photo it goes into (Laplacian
+# variance): the eyes still read, but it no longer looks cut out. Half way from drawn to the
+# photo's sharpness left a head 4.5 times as sharp as a blurry meme around it.
+SHARP_OVER = 1.6
+
+
 def settle_heads(drawn: Image.Image, swapped: Image.Image, changed: Image.Image, photo: Image.Image,
                  found: list[Head]) -> Image.Image:
     """The heads drawn again (`drawn`, see heads) and then swapped once more (`swapped`, changed
     where `changed` is white) put together: the swapped face only below the brows (above
-    them the swapper draws the new fringe again, as a dark band), the heads half way from
-    their own sharpness to the photo's (fully as blurry as a blurry meme they look smeared,
-    as sharp as drawn they look cut out), and round the new head the photo's own background
+    them the swapper draws the new fringe again, as a dark band), the heads blurred to a
+    little sharper than the photo (SHARP_OVER; fully as blurry as a blurry meme they look
+    smeared, as sharp as drawn they look cut out), and round the new head the photo's own background
     (the model draws it again too, smoother: an oval shows)."""
     import cv2
     import numpy as np
@@ -817,8 +823,8 @@ def settle_heads(drawn: Image.Image, swapped: Image.Image, changed: Image.Image,
     keep = (np.asarray(changed.convert("L"), dtype=np.float32) / 255 * below)[..., None]
     out = np.asarray(drawn.convert("RGB"), dtype=np.float32) * (1 - keep) + np.asarray(swapped.convert("RGB"), dtype=np.float32) * keep
     out = np.clip(out, 0, 255).astype(np.uint8)
-    soft = _match_sharpness(out, np.asarray(photo.convert("RGB")), head.astype(np.uint8))
-    blend = (cv2.GaussianBlur(head / 255, (0, 0), 6) * 0.5)[..., None]
+    soft = _match_sharpness(out, np.asarray(photo.convert("RGB")), head.astype(np.uint8), SHARP_OVER)
+    blend = cv2.GaussianBlur(head / 255, (0, 0), 6)[..., None]
     out = out.astype(np.float32) * (1 - blend) + soft.astype(np.float32) * blend
     for one in found:
         rgb = np.clip(out, 0, 255).astype(np.uint8)
@@ -897,9 +903,9 @@ def _skin_outline(face: Any, oval: Any) -> Any:
     return (face | holes) & oval
 
 
-def _match_sharpness(face: Any, photo: Any, mask: Any) -> Any:
-    """face blurred until it is no sharper than the photo inside mask: a sharp face on a
-    blurry photo (a meme, a screenshot) looks cut out."""
+def _match_sharpness(face: Any, photo: Any, mask: Any, over: float = 1.15) -> Any:
+    """face blurred until it is no more than `over` times as sharp as the photo inside mask: a
+    sharp face on a blurry photo (a meme, a screenshot) looks cut out."""
     import cv2
     import numpy as np
 
@@ -916,7 +922,7 @@ def _match_sharpness(face: Any, photo: Any, mask: Any) -> Any:
     want = detail(photo)
     for sigma in (0.0, 0.6, 1.0, 1.5, 2.2, 3.0, 4.0, 5.5):
         out = face if sigma == 0 else cv2.GaussianBlur(face, (0, 0), sigma)
-        if detail(out) <= want * 1.15:
+        if detail(out) <= want * over:
             return out
     return out
 
