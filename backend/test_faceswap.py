@@ -4,7 +4,7 @@ import io
 from types import SimpleNamespace
 
 import pytest
-from PIL import Image
+from PIL import Image, ImageDraw
 
 import faceswap
 
@@ -563,3 +563,20 @@ def test_the_persons_own_skin_marks_land_on_the_same_place_of_the_new_face():
     away = ((new[13] + new[35]) / 2).round().astype(int)  # the other cheek
     darker = lambda xy: int(out[xy[1], xy[0]].sum()) - int(done[xy[1], xy[0]].sum())
     assert darker(at) > 20 and abs(darker(away)) < darker(at) / 4
+
+
+def test_the_line_the_model_draws_just_outside_the_head_is_not_kept(monkeypatch):
+    import faces
+
+    monkeypatch.setattr(faces, "find", lambda img: [])
+    monkeypatch.setattr(faces, "person_mask", lambda img, grow=0: Image.new("L", img.size, 255))
+    photo = Image.new("RGB", (200, 200), (120, 160, 120))
+    area = Image.new("L", (200, 200), 0)
+    ImageDraw.Draw(area).ellipse((50, 50, 150, 150), fill=255)
+    drawn = photo.copy()
+    ImageDraw.Draw(drawn).ellipse((50, 50, 150, 150), fill=(200, 150, 120))
+    ImageDraw.Draw(drawn).ellipse((47, 47, 153, 153), outline=(40, 40, 40), width=2)  # the dotted line
+    head = faceswap.Head(None, area, Image.new("L", (200, 200)), None)
+    out = faceswap.settle_heads(drawn, drawn, Image.new("L", (200, 200)), photo, [head])
+    assert sum(abs(a - b) for a, b in zip(out.getpixel((100, 48)), (120, 160, 120))) < 15  # the photo outside
+    assert sum(abs(a - b) for a, b in zip(out.getpixel((100, 100)), (200, 150, 120))) < 40  # the head inside

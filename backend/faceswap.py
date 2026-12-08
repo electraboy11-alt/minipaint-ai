@@ -1066,6 +1066,9 @@ SOFTEN_FEATURES = (((range(17, 22), range(22, 27), range(36, 42), range(42, 48))
                    ((range(27, 36), range(48, 68)), 0.7))
 
 
+EDGE_IN = 2  # pixels inside the head's edge where the photo starts coming back (settle_heads)
+
+
 def settle_heads(drawn: Image.Image, swapped: Image.Image, changed: Image.Image, photo: Image.Image,
                  found: list[Head], over: float | None = None) -> Image.Image:
     """The heads drawn again (`drawn`, see heads) and then swapped once more (`swapped`, changed
@@ -1109,6 +1112,21 @@ def settle_heads(drawn: Image.Image, swapped: Image.Image, changed: Image.Image,
     old = np.asarray(faces.person_mask(photo, grow=span // 2), dtype=np.float32) / 255
     background = cv2.GaussianBlur((head / 255) * (1 - person) * (1 - old), (0, 0), span / 2)[..., None]
     out = out * (1 - background) + np.asarray(photo.convert("RGB"), dtype=np.float32) * background
+    # Outside the head's area the photo as it was: the model draws a dotted line just outside
+    # the edge of what it draws (and a light halo past it), which the soft paste took in.
+    inside = (head > 127).astype(np.uint8)
+    beyond = cv2.distanceTransform(1 - inside, cv2.DIST_L2, 3) - cv2.distanceTransform(inside, cv2.DIST_L2, 3)
+    back = np.clip((beyond + EDGE_IN) / (EDGE_IN + 1), 0, 1)
+    for one in found:  # not the old face itself: below the head's edge there the swapped face belongs
+        if one.points is not None:
+            pts = np.asarray(one.points, np.float64)
+            face = np.zeros_like(inside)
+            cv2.fillConvexPoly(face, cv2.convexHull(np.round(pts).astype(np.int32)), 1)
+            grow = max(3, round(float(np.linalg.norm(pts[45] - pts[36])) * 0.3))
+            face = cv2.dilate(face, cv2.getStructuringElement(cv2.MORPH_ELLIPSE, (2 * grow + 1,) * 2))
+            back = back * (1 - cv2.GaussianBlur(face.astype(np.float32), (0, 0), grow / 2))
+    back = back[..., None]
+    out = out * (1 - back) + np.asarray(photo.convert("RGB"), dtype=np.float32) * back
     return Image.fromarray(np.clip(out, 0, 255).round().astype(np.uint8))
 
 
