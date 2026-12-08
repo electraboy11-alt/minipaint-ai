@@ -224,6 +224,8 @@ function undo() {
  * edited (current), the face for a face swap (facePhoto) and others to switch to. */
 const MAX_PHOTOS = 10;
 let photos = [];
+/** The saved tests (see useTest), read from this browser at start. */
+let tests = [];
 
 /** canvas as the photo edited: it takes the place of the one edited before (a result), or is
  * added to the photos. null takes all photos away. */
@@ -1225,9 +1227,10 @@ function openMenu(open) {
 	$('add').setAttribute('aria-expanded', open ? 'true' : 'false');
 }
 $('add').addEventListener('click', () => {
-	if (!current || captionMode) { openMenu(false); file.click(); return; }
+	// With no photo the picker opens at once, unless there are saved tests to pick from.
+	if (captionMode || (!current && !tests.length)) { openMenu(false); file.click(); return; }
 	openMenu(plusMenu.hidden);
-	if (!plusMenu.hidden) $('menu-add').focus();
+	if (!plusMenu.hidden) (current ? $('menu-add') : $('test-list').querySelector('button') || $('menu-add')).focus();
 });
 $('menu-add').addEventListener('click', () => { openMenu(false); file.click(); });
 // A choice closes the menu (not deleting one, nor adding a mode: its dialog returns here).
@@ -2196,7 +2199,9 @@ async function modeRequest(mode, text) {
 }
 
 function updateModes() {
-	if (!current || captionMode) openMenu(false);
+	if (captionMode || (!current && !tests.length)) openMenu(false);
+	$('tests').hidden = captionMode || (!current && !tests.length);
+	$('test-new').hidden = !current;
 	$('modes').hidden = !current || captionMode;
 	$('looks').hidden = !current || captionMode;
 	$('effects').hidden = !current || captionMode;
@@ -2296,6 +2301,125 @@ $('mode-form').addEventListener('submit', (e) => {
 	renderModes();
 	prompt.focus();
 });
+/* Saved tests: the photos (the one edited, the face, the same person's others, the rest, in
+ * that order) and the message, kept in this browser (IndexedDB) so a test the user runs again
+ * and again comes back with one click. Nothing is sent anywhere. */
+const TEST_DB = 'meme-tests';
+const MAX_TESTS = 12;
+
+function testStore(write, work) {
+	return new Promise((resolve, reject) => {
+		if (!window.indexedDB) { reject(new Error('Bu tarayıcı test kaydetmiyor.')); return; }
+		const open = indexedDB.open(TEST_DB, 1);
+		open.onupgradeneeded = () => open.result.createObjectStore('tests', { keyPath: 'id', autoIncrement: true });
+		open.onerror = () => reject(open.error || new Error('Testler açılamadı.'));
+		open.onsuccess = () => {
+			const db = open.result;
+			const tx = db.transaction('tests', write ? 'readwrite' : 'readonly');
+			const request = work(tx.objectStore('tests'));
+			tx.oncomplete = () => { db.close(); resolve(request && request.result); };
+			tx.onerror = tx.onabort = () => { db.close(); reject(tx.error || new Error('Test kaydedilemedi.')); };
+		};
+	});
+}
+
+async function loadTests() {
+	try { tests = (await testStore(false, (store) => store.getAll())) || []; } catch (e) { tests = []; }
+	renderTests();
+}
+
+function canvasBlob(canvas) {
+	return new Promise((resolve, reject) => canvas.toBlob((b) => (b ? resolve(b) : reject(new Error('Fotoğraf kaydedilemedi.'))), 'image/png'));
+}
+
+async function blobCanvas(blob) {
+	const url = URL.createObjectURL(blob);
+	try {
+		const img = await loadImage(url);
+		return toCanvas(img, img.naturalWidth, img.naturalHeight);
+	} finally {
+		URL.revokeObjectURL(url);
+	}
+}
+
+function renderTests() {
+	const list = $('test-list');
+	list.textContent = '';
+	for (const test of tests) {
+		const wrap = document.createElement('span');
+		wrap.className = 'mode-chip';
+		const b = document.createElement('button');
+		b.type = 'button';
+		b.className = 'chip-btn';
+		b.textContent = test.name;
+		b.title = test.photos.length + ' fotoğraf' + (test.text ? ' · “' + test.text + '”' : '');
+		b.addEventListener('click', () => { openMenu(false); useTest(test); });
+		const del = document.createElement('button');
+		del.type = 'button';
+		del.className = 'mode-del';
+		del.textContent = '×';
+		del.setAttribute('aria-label', test.name + ' testini sil');
+		del.addEventListener('click', async () => {
+			if (!window.confirm('“' + test.name + '” testi silinsin mi?')) return;
+			try { await testStore(true, (store) => store.delete(test.id)); } catch (e) { say(e.message); }
+			await loadTests();
+			$('menu-add').focus();
+		});
+		wrap.append(b, del);
+		list.appendChild(wrap);
+	}
+	updateModes();
+}
+
+/** The test's photos in place of the ones there, each in its part again, and its message in
+ * the box (not sent: the user may change it first). */
+async function useTest(test) {
+	let canvases;
+	try { canvases = await Promise.all(test.photos.map(blobCanvas)); } catch (e) { say('“' + test.name + '” testinin fotoğrafları okunamadı.'); return; }
+	setCaptionMode(false);
+	setCurrent(null);
+	setCurrent(canvases[0], 'Test: ' + test.name + ' · bu fotoğraf düzenlenecek');
+	for (const c of canvases.slice(1)) photos.push(c);
+	if (test.face) setFacePhoto(canvases[1]);
+	setMoreFaces(test.face ? canvases.slice(2, 2 + (test.more || 0)) : []);
+	renderTray();
+	prompt.value = test.text || '';
+	autoGrow();
+	prompt.focus();
+}
+
+const testDialog = $('test-dialog');
+$('test-new').addEventListener('click', () => {
+	if (!current) return;
+	$('test-name').value = 'Test ' + (tests.length + 1);
+	$('test-text').value = prompt.value.trim();
+	testDialog.showModal();
+	$('test-name').select();
+});
+$('test-cancel').addEventListener('click', () => { testDialog.close(); prompt.focus(); });
+$('test-form').addEventListener('submit', async (e) => {
+	e.preventDefault();
+	const name = $('test-name').value.trim();
+	if (!name || !current) return;
+	const same = tests.find((t) => lower(t.name) === lower(name));
+	if (!same && tests.length >= MAX_TESTS) { window.alert('En fazla ' + MAX_TESTS + ' test kaydedilebilir; önce birini × ile sil.'); return; }
+	const order = [current, ...(facePhoto ? [facePhoto, ...moreFaces] : []),
+		...photos.filter((p) => p !== current && p !== facePhoto && !moreFaces.includes(p))];
+	try {
+		const blobs = await Promise.all(order.map(canvasBlob));
+		const test = { name, text: $('test-text').value.trim(), photos: blobs, face: !!facePhoto, more: facePhoto ? moreFaces.length : 0 };
+		if (same) test.id = same.id;  // the same name: that test is replaced
+		await testStore(true, (store) => store.put(test));
+	} catch (err) {
+		window.alert('Test kaydedilemedi: ' + err.message);
+		return;
+	}
+	testDialog.close();
+	await loadTests();
+	say('“' + name + '” testi kaydedildi: + menüsünden tek tıkla geri gelir.');
+	prompt.focus();
+});
+loadTests();
 renderLooks();
 renderEffects();
 renderModes();

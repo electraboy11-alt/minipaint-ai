@@ -210,7 +210,7 @@ textarea:focus { outline: none; }
 .painter button:focus-visible, .painter input:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
 
 .modes { display: flex; flex-wrap: wrap; align-items: center; gap: 6px; }
-.modes[hidden] { display: none; }
+.modes[hidden], .modes .chip-btn[hidden] { display: none; }
 .modes-title { font-size: 14px; color: var(--muted); margin-right: 2px; }
 #mode-list, #look-list { display: contents; }
 .mode-chip { display: inline-flex; align-items: center; }

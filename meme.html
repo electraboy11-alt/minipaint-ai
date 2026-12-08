@@ -87,6 +87,11 @@
 		</div>
 		<div class="plus-menu" id="plus-menu" role="group" aria-label="Fotoğraf ve modlar" hidden>
 			<button type="button" class="chip-btn add-photo" id="menu-add">+ Fotoğraf ekle</button>
+			<div class="modes" id="tests" role="group" aria-labelledby="tests-title" hidden>
+				<span class="modes-title" id="tests-title">Kayıtlı testler (fotoğraflar ve mesaj tek tıkla gelir):</span>
+				<span id="test-list"></span>
+				<button type="button" class="chip-btn" id="test-new" hidden>+ Bunu test olarak kaydet</button>
+			</div>
 			<div class="modes" id="looks" role="group" aria-labelledby="looks-title" hidden>
 				<span class="modes-title" id="looks-title">Görünüm (arka plan aynı kalır):</span>
 				<span id="look-list"></span>
@@ -184,6 +189,20 @@
 				<span class="spacer"></span>
 				<button type="button" id="mode-cancel">Vazgeç</button>
 				<button type="submit" class="primary" id="mode-save">Kaydet</button>
+			</div>
+		</form>
+	</dialog>
+
+	<dialog class="painter" id="test-dialog" aria-labelledby="test-dialog-title">
+		<form method="dialog" id="test-form">
+			<h2 id="test-dialog-title">Test olarak kaydet</h2>
+			<p class="painter-help" id="test-help">Şu anki fotoğraflar (düzenlenen, gelecek yüz ve diğerleri, aynı sırayla) ve mesaj kaydedilir. Sonra + menüsünden tek tıkla geri gelir. Yalnızca bu tarayıcıda, senin bilgisayarında saklanır.</p>
+			<label class="field">Adı <input id="test-name" required maxlength="40" placeholder="ör. Selfie ve meme"></label>
+			<label class="field">Mesaj (boş kalabilir) <textarea id="test-text" rows="2" maxlength="400" placeholder="ör. soldaki adamı sağdaki adamın suratına koyar mısın"></textarea></label>
+			<div class="painter-tools">
+				<span class="spacer"></span>
+				<button type="button" id="test-cancel">Vazgeç</button>
+				<button type="submit" class="primary" id="test-save">Kaydet</button>
 			</div>
 		</form>
 	</dialog>
