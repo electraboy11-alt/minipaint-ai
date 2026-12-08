@@ -472,3 +472,20 @@ def test_glasses_are_found_where_the_face_parser_sees_them_and_a_speck_is_not_gl
     assert lenses.getpixel(to_photo(260, 242)) == 255 and lenses.getpixel(to_photo(260, 400)) == 0
     parser((250, 240, 256, 246))
     assert faceswap.glasses(photo) is None
+
+
+def test_short_hair_is_drawn_near_the_old_head_long_hair_in_the_whole_oval(models, monkeypatch):
+    import faces
+
+    photo = Image.new("RGB", (600, 400), (30, 90, 40))
+    face = face_at(250, 120, 112)
+    monkeypatch.setattr(faces, "find", lambda img: [face] if img.size == photo.size else [face_at(10, 10, 60)])
+    old_head = Image.new("L", photo.size, 0)
+    old_head.paste(255, (290, 100, 322, 400))  # a narrow head and body: the oval's sides are background
+    monkeypatch.setattr(faces, "person_mask", lambda img, grow=0: old_head)
+    eyes_y = round(face["kps"][0][1])
+    [short] = faceswap.heads(photo, Image.new("RGB", (100, 100)))
+    [long] = faceswap.heads(photo, Image.new("RGB", (100, 100)), hair_room=None)
+    side = next(x for x in range(150, 300) if long.area.getpixel((x, eyes_y)) == 255)
+    assert short.area.getpixel((side, eyes_y)) == 0  # far past the old head: not drawn for short hair
+    assert short.area.getpixel((306, eyes_y)) == 255  # the face itself still is

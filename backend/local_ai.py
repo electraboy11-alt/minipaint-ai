@@ -1115,6 +1115,21 @@ def hair_words(hair: str) -> str:
     return f", {words} hair" if words else ""
 
 
+def hair_room(hair: str) -> float | None:
+    """How far past the old head the new hair may be drawn (faceswap.heads): near it, unless
+    the person's hair is long or wavy (or not told), which needs the whole oval."""
+    import faceswap
+
+    style = (hair or "").partition(":")[0]
+    return faceswap.HAIR_ROOM if style in ("short-straight", "short-curly", "buzz", "bald") else None
+
+
+# The model draws a stranger's face younger and rounder than they are (a teenager comes out a
+# child, a soft, round face on a grown man's body): told not to. A child's own face keeps its
+# identity (FaceID); this only stops the drift.
+CHILD_FACE = ", child, kid, baby face, chubby cheeks, round childish face"
+
+
 REDRAW_STRENGTH = 0.7
 NO_GLASSES = ", eyeglasses, glasses, sunglasses"  # kept off a head drawn for a person without
 GLASSES_PROMPT = "natural eyes, bare face without glasses, skin"  # where the old face's glasses were  # the pose and the light of the photo stay; the face and hair are new
@@ -1191,7 +1206,7 @@ def _redraw_heads(picture: Image.Image, heads: list[Any], hair: str = "", glasse
             words = faceswap.expression(head.points) if head.points is not None else ""
             return _fill(REDRAW_PROMPT + hair + (", wearing eyeglasses" if glasses else "") + words, picture, mask,
                          REDRAW_STRENGTH, side=256, identity=head.who, points=head.points, refine=False,
-                         avoid="" if glasses else NO_GLASSES)
+                         avoid=CHILD_FACE + ("" if glasses else NO_GLASSES))
         finally:
             _face_id_off(pipe)
 
@@ -1300,7 +1315,7 @@ def swap(image: Image.Image, face: Image.Image | None, everyone: bool = False, m
                 if not blend or not redraw_on():
                     return got, changed
                 try:
-                    heads = faceswap.heads(got, face, everyone, to, take, picture, more)
+                    heads = faceswap.heads(got, face, everyone, to, take, picture, more, hair_room(hair))
                 except faceswap.SwapError:  # the new face not found again: kept as swapped
                     return got, changed
                 again = _redraw_heads(got, heads, hair_words(hair), glasses)

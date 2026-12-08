@@ -602,21 +602,32 @@ class Head(NamedTuple):
     source: Any = None  # the face's own photo (RGB) and its 68 points, for its skin (_texture)
 
 
+HAIR_ROOM = 0.35  # short hair: how far past the old head's outline (eye distances) the new hair may go
 CHIN_ROOM = 0.15  # how far below the old chin (in eye distances) the head is drawn again
 
 
 def heads(target: Image.Image, source: Image.Image, everyone: bool = False, person: str | None = None,
           source_person: str | None = None, photo: Image.Image | None = None,
-          more: list[Image.Image] | None = None) -> list[Head]:
+          more: list[Image.Image] | None = None, hair_room: float | None = HAIR_ROOM) -> list[Head]:
     """For each face to change in `target` (as swap picks them): the identity of the face taken
     from `source` (face_id), the head round the face (white: the face, the hair and the ears,
     an oval tilted with the face), to be drawn again with that identity, the face below the
     brows (soft edged; see settle_heads), and the points of the face that was there in
-    `photo` (the picture before the swap; its pose and expression are kept)."""
+    `photo` (the picture before the swap; its pose and expression are kept). hair_room: the
+    head reaches no further than this many eye distances past the old head's outline (short
+    hair); None: the whole oval (long hair needs the room)."""
     import cv2
     import numpy as np
 
+    import faces
+
     src_face, targets = _faces(target, source, person, source_person)
+    old_person = None
+    if hair_room is not None:
+        try:
+            old_person = np.asarray(faces.person_mask(photo or target)) > 127
+        except Exception:  # the person model missing: the whole oval
+            old_person = None
     src_rgb = np.asarray(source.convert("RGB"))
     identity_of = who(source, src_face, more)
     src_points = face_points(src_rgb, src_face)
@@ -635,6 +646,13 @@ def heads(target: Image.Image, source: Image.Image, everyone: bool = False, pers
         angle = float(np.degrees(np.arctan2(k[1][1] - k[0][1], k[1][0] - k[0][0])))
         mask = np.zeros((target.height, target.width), dtype=np.uint8)
         cv2.ellipse(mask, (round(centre[0]), round(centre[1])), (round(span * 1.6), round(span * 2.1)), angle, 0, 360, 255, -1)
+        ex, ey = min(max(round(eyes[0]), 0), mask.shape[1] - 1), min(max(round(eyes[1]), 0), mask.shape[0] - 1)
+        if old_person is not None and old_person[ey, ex]:  # (not when the person model missed this head)
+            # Hair drawn into all of the oval's background comes out big and loose (a curly
+            # helmet round a short haired head): kept near the head that was there.
+            reach = 2 * max(1, round(span * hair_room)) + 1
+            near = cv2.dilate(old_person.astype(np.uint8), cv2.getStructuringElement(cv2.MORPH_ELLIPSE, (reach, reach)))
+            mask = mask & (near * 255)
         points = face_points(np.asarray((photo or target).convert("RGB")), face)
         if points is not None:
             # The old face itself, its chin too (lower when the mouth is open), and some room.
