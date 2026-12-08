@@ -491,21 +491,41 @@ def test_short_hair_is_drawn_near_the_old_head_long_hair_in_the_whole_oval(model
     assert short.area.getpixel((306, eyes_y)) == 255  # the face itself still is
 
 
-def test_the_jaw_drawn_moves_toward_the_persons_own_but_only_a_little_and_only_facing_the_camera():
-    # A round old face and the person's longer one: points 0..16 on an ellipse, 0 and 16 the ears.
-    def face(width, depth, x0=100.0, y0=100.0):
-        angles = np.linspace(np.pi, 0, 17)
-        jaw = np.stack([x0 + width / 2 * (1 + np.cos(angles)), y0 + depth * np.sin(angles)], axis=1)
-        return np.concatenate([jaw, np.full((51, 2), [x0 + width / 2, y0 - 20])])
+def _face_points(width, depth, x0=100.0, y0=100.0, far=1.0):
+    """68 points of a face: the jaw (0..16) half an ellipse from ear to ear `depth` below them,
+    eyes above, the mouth below the eyes. far: how narrow its right side shows (a turn)."""
+    cx = x0 + width / 2
+    angles = np.linspace(np.pi, 0, 17)
+    jaw = np.stack([cx + width / 2 * np.cos(angles), y0 + depth * np.sin(angles)], axis=1)
+    p = np.tile([cx, y0 - 20], (68, 1)).astype(np.float64)
+    p[:17] = jaw
+    p[27:31] = [[cx, y0 - 12 + 4 * k] for k in range(4)]
+    p[36:42] = [cx - width * 0.25, y0 - 15]
+    p[42:48] = [cx + width * 0.25, y0 - 15]
+    p[48:68] = [cx, y0 + 15]
+    p[:, 0] = np.where(p[:, 0] > cx, cx + (p[:, 0] - cx) * far, p[:, 0])
+    return p
 
-    old, own = face(100, 60), face(50, 45, 400, 50)  # the person's face: smaller photo, longer chin
-    kps = [[0, 0], [10, 0], [5, 3], [2, 8], [8, 8]]  # looking at the camera (nose in the middle)
-    guide = faceswap.jaw_guide(old, own, kps, kps)
+
+def test_the_jaw_drawn_moves_toward_the_persons_own_also_from_a_photo_turned_sideways():
+    old = _face_points(100, 40)  # a round old face
+    own = _face_points(50, 60, 400, 50)  # the person's: smaller photo, chin further below the mouth
+    facing = [[0, 0], [10, 0], [5, 3], [2, 8], [8, 8]]
+    guide = faceswap.jaw_guide(old, own, facing, facing)
     assert guide[8][1] > old[8][1]  # the chin lower, as the person's is
     assert np.abs(guide - old).max() <= faceswap.JAW_MOVE * 100 + 1e-6  # but not far
     assert np.allclose(guide[[0, 1, 15, 16]], old[[0, 1, 15, 16]]) and np.allclose(guide[17:], old[17:])
-    turned = [[0, 0], [10, 0], [9, 3], [2, 8], [8, 8]]
-    assert faceswap.jaw_guide(old, own, kps, turned) is None
+    # The same person turned: their right side squeezed. The side facing the camera is their
+    # shape, so the jaw drawn is the same.
+    turned = [[0, 0], [10, 0], [8, 3], [2, 8], [8, 8]]
+    from_turned = faceswap.jaw_guide(old, _face_points(50, 60, 400, 50, far=0.5), facing, turned)
+    assert np.allclose(from_turned, guide, atol=0.5)
+    profile = [[0, 0], [10, 0], [13, 3], [2, 8], [8, 8]]
+    assert faceswap.jaw_guide(old, own, facing, profile) is None
+    # A person with a shorter, slimmer jaw: not drawn into the old one (a gap the model fills).
+    slim = faceswap.jaw_guide(old, _face_points(30, 10, 400, 50), facing, facing)
+    centre = old[27:36].mean(axis=0)
+    assert all(np.linalg.norm(slim[k] - centre) >= np.linalg.norm(old[k] - centre) - 1e-6 for k in faceswap.JAW)
 
 
 def test_a_head_softened_into_someone_else_is_softened_less(monkeypatch):
@@ -524,3 +544,22 @@ def test_a_head_softened_into_someone_else_is_softened_less(monkeypatch):
     out, clean, kept = faceswap.settle_keeping(picture, picture, picture, picture, [head])
     assert clean == 0.9 and kept >= faceswap.KEEP_IDENTITY * clean
     assert tried[0] is None and len(tried) == 3  # the full softening first, then less until alike enough
+
+
+def test_the_persons_own_skin_marks_land_on_the_same_place_of_the_new_face():
+    import cv2
+
+    # The person's photo: an even face with one dark mole on the left cheek (between points
+    # 3 and 31); the new face: the same face, smaller and elsewhere, mole-free.
+    own = _face_points(200, 160, 100, 200)
+    photo = np.full((600, 500, 3), (200, 150, 120), np.uint8)
+    mole = ((own[3] + own[31]) / 2).round().astype(int)
+    cv2.circle(photo, tuple(int(v) for v in mole), 6, (90, 60, 50), -1)
+    new = own * 0.5 + [300, 40]
+    out = np.full((400, 600, 3), (200, 150, 120), np.uint8)
+    head = faceswap.Head(None, Image.new("L", (600, 400), 255), Image.new("L", (600, 400)), new, (photo, own))
+    done = faceswap._own_skin(out, head, new)
+    at = ((new[3] + new[31]) / 2).round().astype(int)
+    away = ((new[13] + new[35]) / 2).round().astype(int)  # the other cheek
+    darker = lambda xy: int(out[xy[1], xy[0]].sum()) - int(done[xy[1], xy[0]].sum())
+    assert darker(at) > 20 and abs(darker(away)) < darker(at) / 4

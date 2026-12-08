@@ -679,38 +679,71 @@ def heads(target: Image.Image, source: Image.Image, everyone: bool = False, pers
 JAW = range(2, 15)  # the jaw line below the ears (the ears' points 0, 1, 15, 16 stay)
 JAW_PULL = 0.6  # how far the old jaw line goes to the person's own shape
 JAW_MOVE = 0.06  # at most this share of the face's width each point moves
-FRONTAL = 0.25  # faces turned more than this (eye distances, see turn) are not measured
+TURNED = 0.6  # faces turned more than this (eye distances, see turn) are not measured: near profile
 
 
 def jaw_guide(points: Any, own: Any, kps: Any, own_kps: Any) -> Any | None:
     """The old face's 68 points (`points`) with its jaw line moved part of the way to the
     shape of the person's own (`own`, from their photo): the head drawn by them gets their
-    chin and jaw, not the old face's ("this isn't me" comes most from the outline). In the
-    frame of each face's ears (points 0 and 16), so size, turn and tilt don't count, and only
-    when both faces look near the camera (a turned face's outline is not its shape); None
-    otherwise. Bounded (JAW_MOVE), so the head still sits on the neck."""
+    chin and jaw, not the old face's ("this isn't me" comes most from the outline).
+
+    Measured so that a face turned sideways counts too: in eye-to-mouth units along the face
+    (a turn narrows a face but leaves its heights: how far the chin and jaw reach below the
+    mouth), across from the nose's middle. Of the person's face only the side turned to the
+    camera is taken, as its true shape, and mirrored (the far side is squeezed by the turn).
+    It goes onto both sides of the old face as that face shows them: its far side squeezed as
+    much as it was. Only outward, never into the old face (see below). None without the points
+    or for a face nearly in profile (TURNED). Bounded (JAW_MOVE), so the head still sits on the
+    neck."""
     import numpy as np
 
     if points is None or own is None or kps is None or own_kps is None:
         return None
-    if abs(turn(np.asarray(kps))) > FRONTAL or abs(turn(np.asarray(own_kps))) > FRONTAL:
+    if abs(turn(np.asarray(kps))) > TURNED or abs(turn(np.asarray(own_kps))) > TURNED:
         return None
 
-    def frame(p: Any) -> tuple[Any, Any, float]:
-        a, b = np.asarray(p[0], np.float64), np.asarray(p[16], np.float64)
-        width = float(np.linalg.norm(b - a))
-        x = (b - a) / max(width, 1e-6)
-        return a, np.stack([x, np.array([-x[1], x[0]])]), max(width, 1e-6)
+    def frame(p: Any) -> tuple[Any, Any, float, Any, float]:
+        p = np.asarray(p, np.float64)
+        left, right = p[36:42].mean(axis=0), p[42:48].mean(axis=0)
+        eyes = (left + right) / 2
+        x = (right - left) / max(float(np.linalg.norm(right - left)), 1e-6)
+        axes = np.stack([x, np.array([-x[1], x[0]])])  # across, and down the face
+        unit = max(float((p[48:68].mean(axis=0) - eyes) @ axes[1]), 1e-6)  # eyes to mouth
+        local = (p - eyes) @ axes.T / unit
+        return eyes, axes, unit, local, float(local[27:31, 0].mean())  # the nose's middle
 
-    a, axes, width = frame(points)
-    oa, oaxes, owidth = frame(own)
+    eyes, axes, unit, here, mid = frame(points)
+    _, _, _, theirs, their_mid = frame(own)
+    pairs = [(i, 16 - i) for i in range(2, 8)]  # left and right of the chin (point 8)
+    half = lambda loc, m, i, j: (m - loc[i, 0], loc[j, 0] - m)  # how far out each side reaches
+
+    def wider(loc: Any, m: float) -> int:  # 0: the left side, 1: the right (the one facing the camera)
+        sides = np.array([half(loc, m, i, j) for i, j in pairs]).sum(axis=0)
+        return int(sides[1] > sides[0])
+
+    near = wider(theirs, their_mid)
+    shown = wider(here, mid)
+    want = here.copy()
+    for i, j in pairs:
+        reach = half(theirs, their_mid, i, j)[near]
+        depth = theirs[(i, j)[near], 1]
+        old = half(here, mid, i, j)
+        squeeze = old[1 - shown] / max(old[shown], 1e-6)  # how much narrower this face shows its far side
+        for side, k in ((0, i), (1, j)):
+            out_reach = reach * (1.0 if side == shown else squeeze)
+            want[k] = [mid - out_reach if side == 0 else mid + out_reach, depth]
+    want[8] = [here[8, 0], theirs[8, 1]]  # the chin: as low as theirs, where this one is across
+    width = float(np.linalg.norm(np.asarray(points[16], np.float64) - points[0])) or 1.0
     out = np.asarray(points, np.float64).copy()
-    for i in JAW:
-        here = (out[i] - a) @ axes.T / width
-        theirs = (np.asarray(own[i], np.float64) - oa) @ oaxes.T / owidth
-        move = JAW_PULL * (theirs - here)
-        move *= min(1.0, JAW_MOVE / max(float(np.linalg.norm(move)), 1e-9))
-        out[i] = a + (here + move) @ axes * width
+    middle = out[27:36].mean(axis=0)  # the nose
+    for k in JAW:
+        move = JAW_PULL * (want[k] - here[k]) @ axes * unit  # in pixels
+        # Only outward (a wider, longer jaw): a jaw drawn inside the old one leaves a strip
+        # between them, and the model fills it with a collar curling round the jaw.
+        out_dir = (out[k] - middle) / max(float(np.linalg.norm(out[k] - middle)), 1e-6)
+        move = max(0.0, float(move @ out_dir)) * out_dir
+        move *= min(1.0, JAW_MOVE * width / max(float(np.linalg.norm(move)), 1e-9))
+        out[k] = out[k] + move
     return out
 
 
@@ -841,6 +874,105 @@ def _body_skin(photo: Any, head: Head, face_px: int) -> float | None:
     return float(lab[..., 0][body].mean())
 
 
+# How much of the person's own skin marks (_own_skin) goes onto the new face. ArcFace likeness
+# did not change with it (0.84 on a sharp photo, 0.88 on a blurry meme, each +-0.005 from 0.4
+# to 0.8): it is for the eye (the shadows under their eyes, their moles), not the score.
+OWN_SKIN = 0.6
+OWN_BAND = (0.03, 0.12)  # the size of those marks, in eye distances: moles, freckles, shadows under the eyes
+
+
+def _warp_face(src: Any, src_points: Any, points: Any, shape: tuple[int, int]) -> tuple[Any, Any]:
+    """`src` (H x W, float) moved onto the face whose 68 points are `points`, triangle by
+    triangle (each triangle of src_points onto the same triangle of points), and how much each
+    pixel is to be trusted: 0 where the source face is turned away (a triangle squeezed to less
+    than half its usual size there: the far side of a face looking sideways)."""
+    import cv2
+    import numpy as np
+
+    h, w = shape
+    out = np.zeros((h, w), np.float32)
+    trust = np.zeros((h, w), np.float32)
+    rect = (0, 0, w, h)
+    subdiv = cv2.Subdiv2D(rect)
+    inside = [(i, (float(x), float(y))) for i, (x, y) in enumerate(points) if 0 <= x < w and 0 <= y < h]
+    index = {}
+    for i, xy in inside:
+        subdiv.insert(xy)
+        index[(round(xy[0], 2), round(xy[1], 2))] = i
+    triangles = []
+    for t in subdiv.getTriangleList():
+        ids = [index.get((round(float(t[k]), 2), round(float(t[k + 1]), 2))) for k in (0, 2, 4)]
+        if None not in ids:
+            triangles.append(ids)
+    if not triangles:
+        return out, trust
+    span_src = float(np.linalg.norm(src_points[45] - src_points[36])) or 1.0
+    span_dst = float(np.linalg.norm(points[45] - points[36])) or 1.0
+    def area(tri: Any) -> float:
+        (ax, ay), (bx, by) = tri[1] - tri[0], tri[2] - tri[0]
+        return abs(float(ax * by - ay * bx)) / 2
+
+    ratios = [area(src_points[t] / span_src) / max(area(points[t] / span_dst), 1e-9) for t in triangles]
+    usual = float(np.median(ratios)) or 1.0
+    for t, ratio in zip(triangles, ratios):
+        a, b = np.float32(src_points[t]), np.float32(points[t])
+        x, y, bw, bh = cv2.boundingRect(b)
+        if bw < 2 or bh < 2:
+            continue
+        move = cv2.getAffineTransform(a, b - np.float32([x, y]))
+        part = cv2.warpAffine(src, move, (bw, bh), flags=cv2.INTER_LINEAR, borderMode=cv2.BORDER_REFLECT)
+        mask = np.zeros((bh, bw), np.uint8)
+        cv2.fillConvexPoly(mask, np.round(b - [x, y]).astype(np.int32), 1)
+        y1, x1 = min(h, y + bh), min(w, x + bw)
+        m = mask[: y1 - y, : x1 - x] > 0
+        out[y:y1, x:x1][m] = part[: y1 - y, : x1 - x][m]
+        trust[y:y1, x:x1][m] = 1.0 if ratio / usual >= 0.5 else 0.0
+    return out, trust
+
+
+def _own_skin(out: Any, head: Head, points: Any) -> Any:
+    """The new face (in `out`) with the person's own skin marks from their photo: moles,
+    freckles, the shadows under their eyes, a redder cheek (OWN_BAND: bigger than pores,
+    smaller than the light on the face), each moved onto the same place of the new face by the
+    68 points (_warp_face), on the skin only (not the eyes, brows, mouth), OWN_SKIN of them.
+    Relative to brightness, so a selfie in the dark gives as much as one in daylight. The
+    model draws a stranger's even skin; the tiled pores (_texture) are anyone's."""
+    import cv2
+    import numpy as np
+
+    if head.source is None or points is None:
+        return out
+    rgb, own = head.source
+    own_span = float(np.linalg.norm(own[45] - own[36]))
+    new_span = float(np.linalg.norm(points[45] - points[36]))
+    if own_span < 12 or new_span < 8:
+        return out
+    lab = cv2.cvtColor(rgb, cv2.COLOR_RGB2LAB).astype(np.float32)
+    small, large = (own_span * k for k in OWN_BAND)
+    marks = []
+    for c in range(3):
+        band = cv2.GaussianBlur(lab[..., c], (0, 0), small) - cv2.GaussianBlur(lab[..., c], (0, 0), large)
+        if c == 0:
+            band = band / max(20.0, float(np.median(lab[..., 0])))  # relative to the photo's light
+        marks.append(band)
+    h, w = out.shape[:2]
+    moved = []
+    trust = None
+    for band in marks:
+        m, t = _warp_face(band, own, points, (h, w))
+        moved.append(m)
+        trust = t
+    grow = max(2, round(new_span * 0.1))
+    skin = _skin_only((h, w), points, grow).astype(np.float32) * trust
+    weight = cv2.GaussianBlur(skin, (0, 0), max(1.0, new_span * 0.08)) * OWN_SKIN
+    target = cv2.cvtColor(out, cv2.COLOR_RGB2LAB).astype(np.float32)
+    target[..., 0] += np.clip(moved[0] * target[..., 0], -25, 25) * weight
+    for c in (1, 2):
+        target[..., c] += np.clip(moved[c], -8, 8) * weight * 0.5
+    done = cv2.cvtColor(np.clip(target, 0, 255).astype(np.uint8), cv2.COLOR_LAB2RGB)
+    return np.where((weight < 0.02)[..., None], out, done)
+
+
 def _skin_only(shape: tuple[int, int], points: Any, grow: int) -> Any:
     """White on the face's skin: inside its outline, without the brows, eyes, nose and mouth
     (each grown by `grow` pixels)."""
@@ -957,6 +1089,8 @@ def settle_heads(drawn: Image.Image, swapped: Image.Image, changed: Image.Image,
     keep = (np.asarray(changed.convert("L"), dtype=np.float32) / 255 * below)[..., None]
     out = np.asarray(drawn.convert("RGB"), dtype=np.float32) * (1 - keep) + np.asarray(swapped.convert("RGB"), dtype=np.float32) * keep
     out = np.clip(out, 0, 255).astype(np.uint8)
+    for one in found:  # the person's own skin marks, before the softening: as blurry as the rest then
+        out = _own_skin(out, one, _new_points(out, one))
     soft = _match_sharpness(out, np.asarray(photo.convert("RGB")), head.astype(np.uint8), over or SHARP_OVER)
     blend = cv2.GaussianBlur(head / 255, (0, 0), 6)
     for one in found:
