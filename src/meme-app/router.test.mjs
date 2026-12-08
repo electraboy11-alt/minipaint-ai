@@ -2,7 +2,7 @@
 // the change it asks for, not for a whole-picture edit.
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { route, faceFrom, wantsBrain, fromBrain, mergeCaption, recipeIn, capitals } from './router.js';
+import { route, faceFrom, swapSays, heard, wantsBrain, fromBrain, mergeCaption, recipeIn, capitals } from './router.js';
 
 test('a face is put on another person in the same photo, by where they stand', () => {
 	assert.deepEqual(pick(route('soldaki adamın yüzünü sağdakine koy')), { tool: 'swap', from: 'left', to: 'right', both: false });
@@ -138,4 +138,17 @@ test('captions take Turkish capitals whatever the browser language, English ones
 	assert.equal(capitals('expectation vs reality'), 'EXPECTATION VS REALITY');
 	assert.equal(capitals('monster şart'), 'MONSTER ŞART');
 	assert.equal(capitals('bir dakika'), 'BİR DAKİKA');
+});
+
+test('the key words are understood with a letter missing, extra or wrong, other words are left', () => {
+	assert.deepEqual(faceFrom('soldakinin yüznü sağdakne koy'), { from: 1, to: 2 });
+	assert.deepEqual(pick(route('soldakinin yüznü sağdakne koy')), { tool: 'swap', from: 'left', to: 'right', both: false });
+	assert.equal(heard('sağdakini soldakine koy'), 'sagdakini soldakine koy');  // an ending, not a typo
+	assert.equal(heard('bu yüzünden yüzde 50 kafesine'), 'bu yuzunden yuzde 50 kafesine');
+});
+
+test('a face swap says whose face goes where before it runs', () => {
+	assert.equal(swapSays({ mode: 'swap' }, 1, 2, 2), '1. fotoğraftaki (soldaki) kişinin yüzü 2. fotoğraftaki (sağdaki) kişiye konuyor');
+	assert.match(swapSays({ mode: 'head', person: 'middle' }, 3, 1, 3), /^3\. fotoğraftaki kişinin kafası 1\. fotoğrafta ortadakine/);
+	assert.equal(swapSays({ mode: 'swap', samePhoto: true, sourcePerson: 'right', person: 'left' }), 'bu fotoğrafta sağdakinin yüzü soldakine konuyor');
 });

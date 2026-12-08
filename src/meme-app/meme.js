@@ -5,7 +5,7 @@
  * no cost). Talks to the same Python backend as the editor (backend/), which holds the key.
  */
 import { LINE_HEIGHT, MAX_BOX_SHARE, MAX_SIZE_SHARE, fit_caption } from '../js/libs/meme-fit.js';
-import { route, faceFrom, people, wantsBrain, fromBrain, mergeCaption, recipeIn, capitals, EFFECTS, EXPRESSIONS } from './router.js';
+import { route, faceFrom, people, swapSays, wantsBrain, fromBrain, mergeCaption, recipeIn, capitals, EFFECTS, EXPRESSIONS } from './router.js';
 
 const BACKEND_KEY = 'ai_backend_url';
 // Served by the backend itself (the desktop launcher): talk to the same address. Served by
@@ -510,7 +510,7 @@ async function submit(chosen = null, planned = null) {
 	// What the request was taken for, so a misunderstanding shows at once.
 	const shown = planned ? text
 		: tool ? text + ' → ' + tool.label
-		: mode && mode.samePhoto ? text + ' → ' + (mode.both ? 'yüzler yer değiştiriyor' : 'bu fotoğraftaki yüz taşınıyor')
+		: mode && mode.area === 'swap' && (mode.samePhoto || mode.face) ? text + ' → ' + swapSays(mode, photos.indexOf(mode.face) + 1, photos.indexOf(current) + 1, photos.length)
 		: mode && current && !paintMask ? text + (mode.area ? '' : ' (yüz aynı kalır)')
 		: routed && routed.tool === 'edit' && !paintMask ? text + ' → tüm fotoğraf değişiyor (yüz, vücut, saç ya da arka plan isteği diye anlamadım)'
 		: text;

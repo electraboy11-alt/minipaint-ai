@@ -29,6 +29,40 @@ export function fold(text) {
 	return t.replace(/[çğıöşü]/g, (c) => ({ ç: 'c', ğ: 'g', ı: 'i', ö: 'o', ş: 's', ü: 'u' })[c]).replace(/i̇/g, 'i');
 }
 
+// Words the rules hang on, mistyped ("yüznü", "sağdakne"): a word that is one letter off
+// (missing, extra or wrong) at its start from one of these is read as it. Only long words, and
+// not a word that is already one of them with an ending ("sağdakini" stays): short ones like
+// "sol" or "yüz" would turn other words into them. Real words one letter off are kept (KEEP).
+const STEMS = ['yuzunu', 'yuzune', 'yuzumu', 'suratini', 'suratina', 'suratimi', 'kafasini', 'kafasina', 'kafami',
+	'soldaki', 'sagdaki', 'ortadaki', 'degistir', 'yerlestir', 'yapistir', 'netlestir', 'yakisikli'];
+const KEEP = /^(yuzunde|yuzunden|yuzume|yuzde|kafes|kafam|degisti|degisik)/;
+
+function distance(a, b) {
+	let row = Array.from({ length: b.length + 1 }, (_, j) => j);
+	for (let i = 1; i <= a.length; i++) {
+		const next = [i];
+		for (let j = 1; j <= b.length; j++) next[j] = Math.min(row[j] + 1, next[j - 1] + 1, row[j - 1] + (a[i - 1] === b[j - 1] ? 0 : 1));
+		row = next;
+	}
+	return row[b.length];
+}
+
+function mended(word) {
+	if (word.length < 5 || KEEP.test(word) || STEMS.some((s) => word.startsWith(s))) return word;
+	for (const stem of STEMS) {
+		// The shortest start that is one letter off: its ending is kept ("sağdakne" -> "sağdakine").
+		for (let n = stem.length - 1; n <= Math.min(word.length, stem.length + 1); n++) {
+			if (distance(word.slice(0, n), stem) <= 1) return stem + word.slice(n);
+		}
+	}
+	return word;
+}
+
+/** fold(text) with the mistyped words the rules hang on put right (see STEMS). */
+export function heard(text) {
+	return fold(text).replace(/[a-z]+/g, mended);
+}
+
 const has = (words) => new RegExp('(^|[^a-z])(' + words.join('|') + ')', 'i');
 
 const BACKGROUND = has(['arka ?plan', 'arkada', 'arkasi', 'arkasina', 'arkaya', 'background', 'backdrop', 'mekan', 'ortam']);
@@ -94,7 +128,7 @@ function dativeTarget(t, named) {
  * photo to put it on; null where the text does not say. `count`: how many photos there are
  * ("sonuncu" is the last). Null when no face word. */
 export function faceFrom(text, count = 2) {
-	const t = fold(text);
+	const t = heard(text);
 	const at = t.search(SOURCE);
 	if (at < 0) return null;
 	const named = [];
@@ -112,6 +146,26 @@ export function faceFrom(text, count = 2) {
 	const from = before.length ? before[before.length - 1].n : null;
 	const other = named.find((x) => x.n !== from);
 	return { from, to: other ? other.n : null };
+}
+
+const PERSON_OF = { left: 'soldakinin', middle: 'ortadakinin', right: 'sağdakinin' };
+const PERSON_TO = { left: 'soldakine', middle: 'ortadakine', right: 'sağdakine' };
+const personOf = (p) => PERSON_OF[p] || (p ? p + '. kişinin' : '');
+const personTo = (p) => PERSON_TO[p] || (p ? p + '. kişiye' : '');
+
+/** What a face swap is about to do, in words, so a wrong direction shows before it runs.
+ * swap: { mode, samePhoto, both, everyone, sourcePerson, person }; faceN and editN: the
+ * numbers (1 = the first added) of the face's photo and of the photo edited; count: photos. */
+export function swapSays(swap, faceN, editN, count) {
+	const what = swap.mode === 'head' ? 'kafası' : 'yüzü';
+	if (swap.samePhoto) {
+		if (swap.both) return 'bu fotoğraftaki iki kişinin ' + (swap.mode === 'head' ? 'kafaları' : 'yüzleri') + ' yer değiştiriyor';
+		return 'bu fotoğrafta ' + (personOf(swap.sourcePerson) || 'bir kişinin') + ' ' + what + ' ' + (personTo(swap.person) || 'diğer kişiye') + ' konuyor';
+	}
+	const side = (n) => (count === 2 ? (n === 1 ? ' (soldaki)' : ' (sağdaki)') : '');
+	const where = swap.everyone || swap.person ? 'fotoğrafta' : 'fotoğraftaki';
+	const whom = swap.everyone ? 'herkese' : personTo(swap.person) || 'kişiye';
+	return faceN + '. fotoğraftaki' + side(faceN) + ' kişinin ' + what + ' ' + editN + '. ' + where + side(editN) + ' ' + whom + ' konuyor';
 }
 
 // "herkesin" / "tüm yüzler": every face in the photo, not only the biggest.
@@ -174,7 +228,7 @@ function placesIn(t) {
  * who, the first place named (whose body or face is changed). Each 'left', 'middle', 'right'
  * or '1'..'10' (counted from the left), null where the text does not say. */
 export function people(text) {
-	const t = fold(text);
+	const t = heard(text);
 	const named = placesIn(t);
 	const at = t.search(SOURCE);
 	const goes = dativeTarget(t, named);
@@ -224,7 +278,7 @@ function styled(t, text) {
  * { tool: 'caption', caption: 'top | bottom', label }. `edit` means the whole picture.
  */
 export function route(text) {
-	const t = fold(text);
+	const t = heard(text);
 	if (t.length < 40 && UNDO.test(t)) return { tool: 'undo', label: 'Geri alındı' };
 	if (t.length < 40 && REPEAT.test(t)) return { tool: 'repeat', label: 'Bir daha deneniyor' };
 	const quoted = text.match(QUOTED);
@@ -297,7 +351,7 @@ const QUESTION = /\?\s*$|^\W*(nasil|neden|niye|ne zaman|hangi|kac|yapabilir mi|n
 /** Whether `text` goes to the brain: `routed` is route(text) (or null without a photo).
  * Undo, "bir daha" and a quoted caption stay here; so does a plain request the rules know. */
 export function wantsBrain(text, routed) {
-	const t = fold(text);
+	const t = heard(text);
 	if (routed && ['undo', 'repeat', 'caption'].includes(routed.tool)) return false;
 	if (STEPS.test(t) || IDEAS.test(t) || QUESTION.test(t)) return true;
 	return !!routed && routed.tool === 'edit';
