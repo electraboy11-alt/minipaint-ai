@@ -108,7 +108,7 @@ def after_request() -> None:
     """Lets the models go when the computer is short of memory (see LOW_RAM_GB)."""
     free = free_ram_gb()
     if _pipes and 0 < free < LOW_RAM_GB:
-        _note(f"only {free:.1f} GB free memory: letting the models go until the next request")
+        _note(f"only {free:.1f} GB free memory ({memory()}): letting the models go until the next request")
         import faceswap
 
         unload()
@@ -439,7 +439,7 @@ def _load(kind: str, model: str, loader: Any, download: bool = True) -> Any:
     # One model in memory: drop the other one before loading this.
     if _pipes:
         unload()
-    _note(f"loading {model} (RAM {total_ram_gb():.1f} GB, free {free_ram_gb():.1f} GB)")
+    _note(f"loading {model} (RAM {total_ram_gb():.1f} GB, {memory()})")
     if on_stage is not None:
         on_stage("load", model)
     import torch
@@ -748,7 +748,7 @@ def _make(make: Any) -> Any:
     for side in OOM_SIDES:
         if side >= work_side():
             continue
-        _note(f"out of memory ({type(first).__name__}); freeing memory and drawing again at {side} px")
+        _note(f"out of memory ({type(first).__name__}; {memory()}); freeing memory and drawing again at {side} px")
         unload()
         _side_cap = side
         try:
@@ -767,7 +767,7 @@ def _checked(make: Any, drawn: Any = lambda out: out) -> Any:
     the part the model drew."""
     _note("making a picture")
     out = _make(make)
-    _note(f"picture made (free RAM {free_ram_gb():.1f} GB)")
+    _note(f"picture made ({memory()})")
     if is_black(drawn(out)) and device() == "cuda" and not full_precision():
         remember_full_precision("a black picture in fp16")
         unload()
@@ -1848,6 +1848,23 @@ def warm_up() -> list[str]:
     except Exception as e:  # optional: without it Turkish prompts go untranslated
         _note(f"translation model not available: {e}")
     return names
+
+
+def memory() -> str:
+    """The memory for the log: free RAM, and on a graphics card its free memory and the most
+    this process held since the last call (so a log shows which ran out when it froze)."""
+    text = f"free RAM {free_ram_gb():.1f} GB"
+    if _device != "cuda":
+        return text
+    try:
+        import torch
+
+        free, total = torch.cuda.mem_get_info()
+        peak = torch.cuda.max_memory_allocated()
+        torch.cuda.reset_peak_memory_stats()
+        return text + f", graphics card free {free / 2**30:.1f} of {total / 2**30:.1f} GB, peak {peak / 2**30:.1f} GB"
+    except Exception:  # the card's memory cannot be read: RAM alone
+        return text
 
 
 def free_ram_gb() -> float:

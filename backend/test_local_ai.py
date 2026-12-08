@@ -926,6 +926,23 @@ def test_models_are_let_go_after_a_request_only_when_memory_runs_low(monkeypatch
     assert gone == ["models", "faces"]
 
 
+def test_the_log_tells_the_graphics_cards_memory_and_its_peak_on_a_card(monkeypatch):
+    import sys
+    import types
+
+    calls = []
+    cuda = types.SimpleNamespace(mem_get_info=lambda: (1 * 2**30, 4 * 2**30), max_memory_allocated=lambda: 3 * 2**30,
+                                 reset_peak_memory_stats=lambda: calls.append("reset"))
+    monkeypatch.setitem(sys.modules, "torch", types.SimpleNamespace(cuda=cuda))
+    monkeypatch.setattr(local_ai, "free_ram_gb", lambda: 2.0)
+    monkeypatch.setattr(local_ai, "_device", "cpu")
+    assert "graphics card" not in local_ai.memory()
+    monkeypatch.setattr(local_ai, "_device", "cuda")
+    text = local_ai.memory()
+    assert "RAM 2.0" in text and "free 1.0 of 4.0" in text and "peak 3.0" in text
+    assert calls == ["reset"]  # each peak is since the last line
+
+
 def test_a_small_card_pauses_between_steps_and_a_big_one_does_not(card):
     card("NVIDIA GeForce GTX 1650", 4.0)
     assert local_ai._pause() > 0 and "callback_on_step_end" in local_ai._progress(object())
