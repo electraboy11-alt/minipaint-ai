@@ -286,6 +286,11 @@ textarea:focus { outline: none; }
 #tune-dialog select { font: inherit; padding: 6px; border-radius: 8px; }
 .tune-card { border: 1px solid var(--muted); border-radius: 10px; padding: 8px; margin: 8px 0; }
 .tune-card p { margin: 0 0 6px; font-size: 14px; }
+/* "Bunu seç": the page's light text sat on the browser's light button and could not be read. */
+.tune-card button {
+	color: #fff; background: var(--accent); border: 0; border-radius: 999px; padding: 6px 14px; margin-top: 6px;
+}
+.tune-card button:hover { filter: brightness(1.15); }
 .tune-images { display: flex; gap: 6px; overflow-x: auto; margin-bottom: 6px; }
 .tune-images img { height: 140px; border-radius: 6px; }
 .field[hidden] { display: none; }
