@@ -241,8 +241,10 @@ def gpu() -> tuple[str, float]:
 
 
 def full_precision() -> bool:
-    """fp32 instead of fp16: on the processor, or after a black picture in fp16."""
-    return device() == "cpu" or bool(_state().get("fp32"))
+    """fp32 instead of fp16: on the processor, after a black picture in fp16, or when asked
+    (LOCAL_FP32=1 in .env: to see whether a fault that is not a whole black picture, a dark
+    patch or band, comes from the card's half-precision maths; slower, needs more memory)."""
+    return device() == "cpu" or bool(_state().get("fp32")) or os.getenv("LOCAL_FP32", "").strip() == "1"
 
 
 def needs_cudnn_benchmark(name: str) -> bool:
