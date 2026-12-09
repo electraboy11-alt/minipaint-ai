@@ -33,6 +33,7 @@ backend/models/arcface_w600k_r50.onnx
 backend/models/2dfan4.onnx
 backend/models/xseg_1.onnx
 backend/models/bisenet_resnet_34.onnx
+backend/models/face_recognition_sface_2021dec.onnx
 backend/models/*.part
 backend/brain-usage.json
 backend/recipes.json

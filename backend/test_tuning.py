@@ -19,6 +19,7 @@ GOAL = {"strength": 0.9, "alike": 0.4, "fade": 0.1, "pose_scale": 0.6, "reach": 
 def fake(monkeypatch):
     """A feature whose result is scored by how near the settings in use were to GOAL."""
     monkeypatch.setattr(tuning, "reference", lambda mode, ex: None)
+    monkeypatch.setattr(tuning, "judge_reference", lambda mode, ex: None)
     seen = []
 
     def make(mode, ex):
@@ -154,3 +155,20 @@ def test_the_best_is_ranked_by_how_it_comes_out_at_the_users_own_size(fake, monk
     best = found["results"][0]
     assert best["score"] >= found["baseline"]
     assert best["values"]["strength"] == min(r["values"]["strength"] for r in found["results"])
+
+
+def test_a_face_only_arcface_finds_alike_scores_lower_once_the_independent_judge_disagrees(monkeypatch):
+    import numpy as np
+
+    import faces
+    import faceswap
+
+    one, other = np.eye(512, dtype=np.float32)[0], np.eye(512, dtype=np.float32)[1]
+    monkeypatch.setattr(faces, "find", lambda im: [{"x": 0, "y": 0, "w": 8, "h": 8, "kps": [[0, 0]] * 5}])
+    monkeypatch.setattr(faceswap, "face_id", lambda rgb, kps: one)  # ArcFace: just like the person
+    monkeypatch.setattr(faceswap, "judge_id", lambda rgb, kps: other)  # SFace: not like them at all
+    out = Image.new("RGB", (8, 8))
+    alone = tuning.score("swap", out, {"who": one})
+    judged = tuning.score("swap", out, {"who": one, "judge": one})
+    assert "judge" not in alone and judged["judge"] < judged["identity"]
+    assert judged["score"] < alone["score"]

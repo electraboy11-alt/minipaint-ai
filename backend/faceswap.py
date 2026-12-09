@@ -44,6 +44,10 @@ EXTRA = {
     "parsing": ("bisenet_resnet_34.onnx", "4a0b8c958a3c938913bd06a8365dbb3c8761afba6ecbf0d14b3b1f77eb230c96", 93632546),
     "occlusion": ("xseg_1.onnx", "c4d1498b8a03b5fe2a3a5d2ef2a0402ab03bd51edaf5b2d8d5fb764702a97dd3", 70324286,
                   "https://github.com/facefusion/facefusion-assets/releases/download/models-3.1.0/"),
+    # The second judge of likeness (judge_id): SFace (MobileFaceNet, OpenCV Zoo, Apache-2.0),
+    # another network trained another way than the ArcFace the swapper writes its faces for.
+    "judge": ("face_recognition_sface_2021dec.onnx", "0ba9fbfa01b5270c96627c4ef784da859931e02f04419c829e83484087c34e79",
+              38696353, "https://huggingface.co/opencv/face_recognition_sface/resolve/3d7082438a6e4551e840c9b2bb60b71e8da4b524/"),
 }
 # Where ArcFace expects the five points in its 112x112 face (InsightFace's template).
 TEMPLATE = ((38.2946, 51.6963), (73.5318, 51.5014), (56.0252, 71.7366), (41.5493, 92.3655), (70.7299, 92.2041))
@@ -156,6 +160,23 @@ def face_id(rgb: Any, kps: Any) -> Any:
     return (emb / np.linalg.norm(emb)).astype(np.float32)
 
 
+def judge_id(rgb: Any, kps: Any) -> Any | None:
+    """The face's identity as the second judge (SFace) reads it: unit length; None when that
+    model can't be had. The swapper writes each face for ArcFace's reading (face_id), so
+    ArcFace finds its own work alike more readily than a person would; SFace was not part of
+    making the face, so where the two disagree the likeness is in doubt."""
+    import cv2
+    import numpy as np
+
+    model = _extra_model("judge")
+    if model is None or kps is None:
+        return None
+    face = cv2.warpAffine(rgb, _matrix(kps, 112), (112, 112), borderValue=0.0)  # the same five-point lining up
+    blob = face.astype(np.float32).transpose(2, 0, 1)[None]  # RGB 0-255, as OpenCV's FaceRecognizerSF feeds it
+    emb = model.run(None, {model.get_inputs()[0].name: blob})[0].reshape(-1)
+    return (emb / np.linalg.norm(emb)).astype(np.float32)
+
+
 def identity(rgb: Any, kps: Any) -> Any:
     """The face's identity, as the swapper reads it (unit length)."""
     return _latent(face_id(rgb, kps))
@@ -173,7 +194,8 @@ def _latent(who: Any) -> Any:
 MORE_PHOTOS = 4  # more photos of the same person, beside the face's own
 
 
-def who(source: Image.Image, face: dict[str, Any], more: list[Image.Image] | None = None) -> Any:
+def who(source: Image.Image, face: dict[str, Any], more: list[Image.Image] | None = None,
+        read: Callable[[Any, Any], Any] | None = None) -> Any:
     """The identity (face_id) of `face` in `source`, together with the biggest face in each of
     `more` (other photos of the same person, at most MORE_PHOTOS): their mean, unit length.
     One photo carries its light, angle and expression into the identity; several average
@@ -183,7 +205,8 @@ def who(source: Image.Image, face: dict[str, Any], more: list[Image.Image] | Non
 
     import faces
 
-    own = face_id(np.asarray(source.convert("RGB")), face.get("kps"))
+    read = read or face_id  # ArcFace, unless the second judge reads it (judge_who)
+    own = read(np.asarray(source.convert("RGB")), face.get("kps"))
     found = [own]
     for photo in (more or [])[:MORE_PHOTOS]:
         rgb = np.asarray(photo.convert("RGB"))
@@ -191,7 +214,7 @@ def who(source: Image.Image, face: dict[str, Any], more: list[Image.Image] | Non
         if not seen:
             continue
         biggest = max(seen, key=lambda f: f["w"] * f["h"])
-        other = face_id(rgb, biggest["kps"])
+        other = read(rgb, biggest["kps"])
         if float(other @ own) > SAME_PERSON:
             found.append(other)
     mean = np.mean(found, axis=0)
@@ -237,6 +260,12 @@ def advise(target: Image.Image, source: Image.Image, person: str | None = None,
                     "fotoğrafı (“+ Aynı kişi”) daha iyi sonuç verir.")
     return said
 
+
+# The second judge reads less alike than ArcFace by more than this: the face is written for
+# ArcFace's reading more than it looks like the person (measured: SFace reads the person's own
+# photos 0.80 and strangers 0.1-0.2, ArcFace 0.82 and about 0.05; it reads good swaps a little
+# above ArcFace, and other apps' faces 0.1-0.2 above).
+DOUBT = 0.1
 
 # ArcFace's likeness of two photos of one person is mostly above 0.3; of two people, about 0.
 SAME_PERSON = 0.15
@@ -771,7 +800,32 @@ def face_only(head: Head) -> Head:
 OUTLINE = list(range(17)) + list(range(27, 36))
 
 
-def likeness(picture: Image.Image, who: Any, area: Image.Image) -> float:
+def judge_who(source: Image.Image, face: dict[str, Any], more: list[Image.Image] | None = None) -> Any | None:
+    """who, as the second judge reads the person; None without that model."""
+    if _extra_model("judge") is None:
+        return None
+    return who(source, face, more, judge_id)
+
+
+def judged(picture: Image.Image, source: Image.Image, found: list[Head], more: list[Image.Image] | None = None,
+           source_person: str | None = None) -> float | None:
+    """How alike to the person of `source` (and `more`) the second judge finds the least alike
+    of the new faces (found: their heads); None without that model or a face in source."""
+    import faces
+
+    if _extra_model("judge") is None:
+        return None
+    seen = [f for f in faces.find(source.convert("RGB")) if f.get("kps") is not None]
+    if not seen:
+        return None
+    face = pick(seen, source_person, "yüzü alınacak fotoğrafta") if source_person else max(seen, key=lambda f: f["w"] * f["h"])
+    person = judge_who(source, face, more)
+    if person is None:
+        return None
+    return min((likeness(picture, person, one.area, judge_id) for one in found), default=-1.0)
+
+
+def likeness(picture: Image.Image, who: Any, area: Image.Image, read: Callable[[Any, Any], Any] | None = None) -> float:
     """How alike (ArcFace, -1..1) to `who` the face in `picture` whose middle is inside `area`
     is; -1 when there is none."""
     import numpy as np
@@ -786,7 +840,9 @@ def likeness(picture: Image.Image, who: Any, area: Image.Image) -> float:
         if face.get("kps") is None or not inside[min(y, inside.shape[0] - 1), min(x, inside.shape[1] - 1)]:
             continue
         rgb = np.asarray(picture.convert("RGB")) if rgb is None else rgb
-        best = max(best, float(face_id(rgb, face["kps"]) @ who))
+        seen = (read or face_id)(rgb, face["kps"])
+        if seen is not None:
+            best = max(best, float(seen @ who))
     return best
 
 

@@ -60,8 +60,11 @@ SPACES: dict[str, dict[str, tuple[str, str, float, float]]] = {
         "reach": ("local_ai", "EXPRESSION_REACH", 0.03, 0.12),
     },
 }
-WEIGHTS = {"swap": {"identity": 0.6, "scene": 0.25, "face": 0.15},
-           "expression": {"identity": 0.4, "scene": 0.2, "face": 0.4}}
+# identity is split between the two judges: ArcFace (identity), which the swapper's faces are
+# written for and so reads them alike too readily, and SFace (judge), which had no part in
+# making them. Without the second model its share goes to the rest (score).
+WEIGHTS = {"swap": {"identity": 0.3, "judge": 0.3, "scene": 0.25, "face": 0.15},
+           "expression": {"identity": 0.2, "judge": 0.2, "scene": 0.2, "face": 0.4}}
 
 
 def _module(name: str) -> Any:
@@ -215,10 +218,17 @@ def score(mode: str, result: Image.Image, example: dict[str, Any]) -> dict[str, 
         box = (f["x"], f["y"], f["x"] + f["w"], f["y"] + f["h"])
         import numpy as np
 
-        drawn = faceswap.face_id(np.asarray(result.convert("RGB")), f["kps"])
+        rgb = np.asarray(result.convert("RGB"))
+        drawn = faceswap.face_id(rgb, f["kps"])
         parts["identity"] = round(max(0.0, float(drawn @ example["who"])), 4)
+        if example.get("judge") is not None:
+            seen = faceswap.judge_id(rgb, f["kps"])
+            if seen is not None:
+                parts["judge"] = round(max(0.0, float(seen @ example["judge"])), 4)
     else:
         parts["identity"] = 0.0
+        if example.get("judge") is not None:
+            parts["judge"] = 0.0
     if example.get("target") is not None:
         parts.update(similarity(result, example["target"], box))
     weights = {k: w for k, w in WEIGHTS[mode].items() if k in parts}
@@ -228,6 +238,15 @@ def score(mode: str, result: Image.Image, example: dict[str, Any]) -> dict[str, 
 
 def reference(mode: str, example: dict[str, Any]) -> Any:
     """Whom the drawn face must look like: the face photo's person (swap), else the photo's."""
+    return _reference(mode, example, False)
+
+
+def judge_reference(mode: str, example: dict[str, Any]) -> Any | None:
+    """reference, as the second judge (SFace) reads the person; None without its model."""
+    return _reference(mode, example, True)
+
+
+def _reference(mode: str, example: dict[str, Any], judge: bool) -> Any:
     import faces
     import faceswap
 
@@ -236,6 +255,8 @@ def reference(mode: str, example: dict[str, Any]) -> Any:
     if not found:
         raise ValueError("örnek fotoğrafta yüz bulunamadı")
     face = found[0] if mode == "swap" else faceswap.pick(found, example.get("person"), "Fotoğrafta")
+    if judge:
+        return faceswap.judge_who(photo, face, example.get("more"))
     return faceswap.who(photo, face, example.get("more"))
 
 
@@ -302,6 +323,7 @@ def run(mode: str, examples: list[dict[str, Any]], trials: int,
     trials = max(1, min(MAX_TRIALS, int(trials)))
     for ex in examples:
         ex["who"] = reference(mode, ex)
+        ex["judge"] = judge_reference(mode, ex)
     search = _Search(mode)
     start = current(mode)
     kept: list[dict[str, Any]] = []

@@ -1334,7 +1334,14 @@ def swap(image: Image.Image, face: Image.Image | None, everyone: bool = False, m
                 except faceswap.SwapError:  # the drawn face not found: it is kept as drawn
                     final, last = again, Image.new("L", again.size, 0)
                 settled, clean, kept = faceswap.settle_keeping(again, final, last, picture, heads)
-                _note(f"alike to the person before settling {clean:.2f}, after {kept:.2f}")
+                judge = faceswap.judged(settled, face, heads, more, take)
+                _note(f"alike to the person before settling {clean:.2f}, after {kept:.2f} (ArcFace)"
+                      + ("" if judge is None else f"; second judge (SFace) {judge:.2f}"
+                         + (" - in doubt: the judges disagree" if kept - judge > faceswap.DOUBT else "")))
+                if judge is not None and kept - judge > faceswap.DOUBT:
+                    advice.append(f"Benzerlik şüpheli: yüz değiştiricinin kendi ölçüsü yüzü sana {kept:.2f} benzetiyor, "
+                                  f"bağımsız ölçü {judge:.2f}. Yüz, sana benzemekten çok ölçüye göre çizilmiş olabilir; "
+                                  "“bir daha” ile yeniden dene ya da başka bir yüz fotoğrafı ekle.")
                 return settled, last
 
             out, area = one(rgb, person, source_person)
