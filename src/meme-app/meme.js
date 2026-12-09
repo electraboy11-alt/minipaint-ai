@@ -2735,10 +2735,12 @@ loadTools();
 
 /* Eğitim modu (backend /api/tune, tuning.py): a feature's settings tried on the user's
  * examples, the best three shown, the chosen one kept as that feature's defaults. */
-const TUNE_PARTS = { identity: 'kişiye benzerlik (ArcFace)', judge: 'bağımsız benzerlik (SFace)', scene: 'ortam hedefe', face: 'yüz hedefe' };
-// ArcFace finds the swapper's faces alike more readily (they are written for it): the
-// independent judge reading less alike by more than this puts the likeness in doubt.
-const TUNE_DOUBT = 0.1;
+const TUNE_PARTS = { identity: 'benzerlik ArcFace', judge: 'benzerlik SFace (bağımsız)', scene: 'ortam hedefe', face: 'yüz hedefe' };
+// Both judges are on one scale (0 as alike as strangers, 100 as two photos of one person);
+// apart by more than this, the likeness is in doubt (faceswap.DOUBT). A face with less
+// detail than TUNE_LOW_DETAIL is too blurry for any judge to be sure (faceswap.LOW_DETAIL).
+const TUNE_DOUBT = 0.25;
+const TUNE_LOW_DETAIL = 1.75;
 let tunePoll = null;
 
 function showTuning() {
@@ -2790,8 +2792,10 @@ function renderTuning(s) {
 		const title = document.createElement('p');
 		title.textContent = (i + 1) + '. aday · puan ' + Math.round(r.score * 100) + (r.baseline ? ' (şu anki ayarlar)' : '') + ' · '
 			+ Object.entries(r.parts || {}).filter(([k]) => TUNE_PARTS[k]).map(([k, v]) => TUNE_PARTS[k] + ' ' + Math.round(v * 100)).join(', ')
-			+ (r.parts && r.parts.judge !== undefined && r.parts.identity - r.parts.judge > TUNE_DOUBT
-				? ' · Şüpheli: iki ölçü anlaşmıyor, yüz ArcFace\'e göre çizilmiş olabilir' : '');
+			+ (r.parts && r.parts.judge !== undefined && Math.abs(r.parts.identity - r.parts.judge) > TUNE_DOUBT
+				? ' · Şüpheli: iki ölçü anlaşmıyor' : '')
+			+ (r.parts && r.parts.detail !== undefined && r.parts.detail < TUNE_LOW_DETAIL
+				? ' · Güven düşük: yüz çok bulanık, benzerlik kesin ölçülemiyor' : '');
 		card.appendChild(title);
 		const row = document.createElement('div');
 		row.className = 'tune-images';

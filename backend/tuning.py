@@ -13,7 +13,9 @@ the user has now, as it will really come out.
 
 Scores, each 0..1:
     identity  the drawn face against the person (ArcFace): for swap the face photo's
-              person, for expression the photo's own person
+              person, for expression the photo's own person; on the common scale
+              (faceswap.scaled: 0 as alike as strangers, 1 as two photos of one person)
+    judge     the same by the second judge (SFace), which had no part in making the face
     scene     outside the face, against the target: structure (SSIM on a small grey copy)
               and colour (Lab means): light, blur and colour of the whole picture
     face      the face's own part against the target's (SSIM): its expression, its look
@@ -219,12 +221,15 @@ def score(mode: str, result: Image.Image, example: dict[str, Any]) -> dict[str, 
         import numpy as np
 
         rgb = np.asarray(result.convert("RGB"))
+        # both judges on the common scale (faceswap.scaled), for the drawn face's own detail
+        detail = faceswap.face_detail(rgb, f["kps"])
+        parts["detail"] = round(detail, 3)
         drawn = faceswap.face_id(rgb, f["kps"])
-        parts["identity"] = round(max(0.0, float(drawn @ example["who"])), 4)
+        parts["identity"] = round(faceswap.scaled(float(drawn @ example["who"]), "arcface", detail) / 100, 4)
         if example.get("judge") is not None:
             seen = faceswap.judge_id(rgb, f["kps"])
             if seen is not None:
-                parts["judge"] = round(max(0.0, float(seen @ example["judge"])), 4)
+                parts["judge"] = round(faceswap.scaled(float(seen @ example["judge"]), "sface", detail) / 100, 4)
     else:
         parts["identity"] = 0.0
         if example.get("judge") is not None:

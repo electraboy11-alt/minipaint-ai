@@ -261,11 +261,46 @@ def advise(target: Image.Image, source: Image.Image, person: str | None = None,
     return said
 
 
-# The second judge reads less alike than ArcFace by more than this: the face is written for
-# ArcFace's reading more than it looks like the person (measured: SFace reads the person's own
-# photos 0.80 and strangers 0.1-0.2, ArcFace 0.82 and about 0.05; it reads good swaps a little
-# above ArcFace, and other apps' faces 0.1-0.2 above).
-DOUBT = 0.1
+# The two judges' raw likeness (cosine) on one scale, 0-100: 0 is as alike as strangers come
+# (the 95th percentile of two different people), 100 as alike as two ordinary photos of one
+# person (their median). Measured on 600 LFW verification pairs (labelled same/different
+# people), one photo clean and the other degraded as a meme is (shrunk and enlarged again,
+# grain, JPEG), at three amounts of the face's fine detail (face_detail; medians 3.21 clean,
+# 1.99 halved, 1.57 quartered): (detail, same-person median, stranger 95th percentile). Raw
+# numbers mislead side by side: SFace gives strangers about 0.23, ArcFace about 0.11; both tell
+# the same person from a stranger 98-99% of the time at every level.
+CALIBRATION = {
+    "arcface": ((1.57, 0.544, 0.127), (1.99, 0.644, 0.114), (3.21, 0.670, 0.107)),
+    "sface": ((1.57, 0.530, 0.214), (1.99, 0.642, 0.230), (3.21, 0.664, 0.242)),
+}
+LOW_DETAIL = 1.75  # face_detail below this (between halved and quartered): no judge is sure
+# The judges, scaled, apart by more than this: the likeness is in doubt (ArcFace finds the
+# swapper's faces alike readily, since they are written for its reading).
+DOUBT = 25
+
+
+def face_detail(rgb: Any, kps: Any) -> float:
+    """How much fine detail the face has, as lined up for the judges (112 px): the mean
+    difference from itself halved and enlarged again, in the middle of the face. About 3 for a
+    clean photo, 2 when it was halved, 1.5 quartered; grain adds a little."""
+    import cv2
+    import numpy as np
+
+    grey = cv2.cvtColor(cv2.warpAffine(rgb, _matrix(kps, 112), (112, 112)), cv2.COLOR_RGB2GRAY).astype(np.float32)
+    soft = cv2.resize(cv2.resize(grey, (56, 56), interpolation=cv2.INTER_AREA), (112, 112), interpolation=cv2.INTER_LINEAR)
+    return float(np.abs(grey - soft)[20:100, 20:100].mean())
+
+
+def scaled(cosine: float, judge: str, detail: float) -> float:
+    """A judge's raw likeness on the common 0-100 scale (CALIBRATION), for a face with this
+    much detail: a blurry face is held to what blurry faces of one person reach."""
+    import numpy as np
+
+    rows = CALIBRATION[judge]
+    xs = [r[0] for r in rows]
+    same = float(np.interp(detail, xs, [r[1] for r in rows]))
+    stranger = float(np.interp(detail, xs, [r[2] for r in rows]))
+    return float(np.clip(100 * (cosine - stranger) / (same - stranger), 0, 100))
 
 # ArcFace's likeness of two photos of one person is mostly above 0.3; of two people, about 0.
 SAME_PERSON = 0.15
@@ -807,22 +842,48 @@ def judge_who(source: Image.Image, face: dict[str, Any], more: list[Image.Image]
     return who(source, face, more, judge_id)
 
 
-def judged(picture: Image.Image, source: Image.Image, found: list[Head], more: list[Image.Image] | None = None,
-           source_person: str | None = None) -> float | None:
-    """How alike to the person of `source` (and `more`) the second judge finds the least alike
-    of the new faces (found: their heads); None without that model or a face in source."""
+class Verdict(NamedTuple):
+    """Both judges on one new face, on the common scale (scaled): ArcFace and SFace 0-100
+    (sface None without that model), the face's detail, and whether to trust it."""
+    arcface: float
+    sface: float | None
+    detail: float
+    low_detail: bool  # too blurry for any judge to be sure (LOW_DETAIL)
+    doubt: bool  # the judges disagree by more than DOUBT
+
+
+def verdict(picture: Image.Image, source: Image.Image, found: list[Head], more: list[Image.Image] | None = None,
+            source_person: str | None = None) -> Verdict | None:
+    """The least alike of the new faces (found: their heads) to the person of `source` (and
+    `more`), by both judges; None when no new face is found."""
+    import numpy as np
+
     import faces
 
-    if _extra_model("judge") is None:
-        return None
+    rgb = np.asarray(picture.convert("RGB"))
     seen = [f for f in faces.find(source.convert("RGB")) if f.get("kps") is not None]
     if not seen:
         return None
     face = pick(seen, source_person, "yüzü alınacak fotoğrafta") if source_person else max(seen, key=lambda f: f["w"] * f["h"])
     person = judge_who(source, face, more)
-    if person is None:
-        return None
-    return min((likeness(picture, person, one.area, judge_id) for one in found), default=-1.0)
+    worst: Verdict | None = None
+    drawn = [f for f in faces.find(picture.convert("RGB")) if f.get("kps") is not None]
+    for one in found:
+        inside = np.asarray(one.area.convert("L")) > 127
+        here = [f for f in drawn if inside[min(round(f["y"] + f["h"] / 2), inside.shape[0] - 1),
+                                           min(round(f["x"] + f["w"] / 2), inside.shape[1] - 1)]]
+        if not here:
+            continue
+        f = max(here, key=lambda f: f["w"] * f["h"])
+        detail = face_detail(rgb, f["kps"])
+        arc = scaled(float(face_id(rgb, f["kps"]) @ one.who), "arcface", detail)
+        theirs = judge_id(rgb, f["kps"]) if person is not None else None
+        sf = None if theirs is None else scaled(float(theirs @ person), "sface", detail)
+        v = Verdict(round(arc, 1), None if sf is None else round(sf, 1), round(detail, 2), detail < LOW_DETAIL,
+                    sf is not None and abs(arc - sf) > DOUBT)
+        if worst is None or min(v.arcface, v.sface if v.sface is not None else 100) < min(worst.arcface, worst.sface if worst.sface is not None else 100):
+            worst = v
+    return worst
 
 
 def likeness(picture: Image.Image, who: Any, area: Image.Image, read: Callable[[Any, Any], Any] | None = None) -> float:

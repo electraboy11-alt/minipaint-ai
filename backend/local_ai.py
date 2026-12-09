@@ -1334,13 +1334,15 @@ def swap(image: Image.Image, face: Image.Image | None, everyone: bool = False, m
                 except faceswap.SwapError:  # the drawn face not found: it is kept as drawn
                     final, last = again, Image.new("L", again.size, 0)
                 settled, clean, kept = faceswap.settle_keeping(again, final, last, picture, heads)
-                judge = faceswap.judged(settled, face, heads, more, take)
-                _note(f"alike to the person before settling {clean:.2f}, after {kept:.2f} (ArcFace)"
-                      + ("" if judge is None else f"; second judge (SFace) {judge:.2f}"
-                         + (" - in doubt: the judges disagree" if kept - judge > faceswap.DOUBT else "")))
-                if judge is not None and kept - judge > faceswap.DOUBT:
-                    advice.append(f"Benzerlik şüpheli: yüz değiştiricinin kendi ölçüsü yüzü sana {kept:.2f} benzetiyor, "
-                                  f"bağımsız ölçü {judge:.2f}. Yüz, sana benzemekten çok ölçüye göre çizilmiş olabilir; "
+                seen = faceswap.verdict(settled, face, heads, more, take)
+                _note(f"alike to the person before settling {clean:.2f}, after {kept:.2f} (ArcFace, raw)"
+                      + ("" if seen is None else f"; on the common scale ArcFace {seen.arcface:.0f}, SFace "
+                         + ("-" if seen.sface is None else f"{seen.sface:.0f}") + f", detail {seen.detail:.2f}"
+                         + (" - in doubt: the judges disagree" if seen.doubt else "")
+                         + (" - too blurry to be sure" if seen.low_detail else "")))
+                if seen is not None and seen.doubt:
+                    advice.append(f"Benzerlik şüpheli: iki ayrı yüz tanıma ölçüsü anlaşmıyor (ArcFace {seen.arcface:.0f}, "
+                                  f"bağımsız ölçü {seen.sface:.0f}, 100 = aynı kişinin iki fotoğrafı kadar). "
                                   "“bir daha” ile yeniden dene ya da başka bir yüz fotoğrafı ekle.")
                 return settled, last
 

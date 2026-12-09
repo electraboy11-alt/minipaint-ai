@@ -580,3 +580,25 @@ def test_the_line_the_model_draws_just_outside_the_head_is_not_kept(monkeypatch)
     out = faceswap.settle_heads(drawn, drawn, Image.new("L", (200, 200)), photo, [head])
     assert sum(abs(a - b) for a, b in zip(out.getpixel((100, 48)), (120, 160, 120))) < 15  # the photo outside
     assert sum(abs(a - b) for a, b in zip(out.getpixel((100, 100)), (200, 150, 120))) < 40  # the head inside
+
+
+def test_the_judges_share_one_scale_that_expects_less_of_a_blurry_face():
+    # Each judge's own raw number for "a stranger" and "the same person" differ (SFace reads
+    # strangers higher); on the common scale both mean the same.
+    for judge in ("arcface", "sface"):
+        sharp = [faceswap.scaled(c / 100, judge, 3.2) for c in range(0, 101, 5)]
+        assert sharp == sorted(sharp) and sharp[0] == 0 and sharp[-1] == 100
+        # The same raw likeness counts for more on a blurry face (blur lowers even a true match).
+        assert faceswap.scaled(0.5, judge, 1.5) > faceswap.scaled(0.5, judge, 3.2)
+    # A raw number that is a stranger's for SFace is not one for ArcFace.
+    assert faceswap.scaled(0.22, "sface", 3.2) < faceswap.scaled(0.22, "arcface", 3.2)
+
+
+def test_a_blurred_face_has_less_detail():
+    import cv2
+
+    rng = np.random.default_rng(0)
+    rgb = (rng.random((200, 200, 3)) * 255).astype(np.uint8)
+    kps = [[80, 90], [120, 90], [100, 110], [85, 130], [115, 130]]
+    soft = cv2.resize(cv2.resize(rgb, (50, 50), interpolation=cv2.INTER_AREA), (200, 200))
+    assert faceswap.face_detail(soft, kps) < faceswap.face_detail(rgb, kps)

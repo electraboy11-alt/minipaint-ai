@@ -167,6 +167,7 @@ def test_a_face_only_arcface_finds_alike_scores_lower_once_the_independent_judge
     monkeypatch.setattr(faces, "find", lambda im: [{"x": 0, "y": 0, "w": 8, "h": 8, "kps": [[0, 0]] * 5}])
     monkeypatch.setattr(faceswap, "face_id", lambda rgb, kps: one)  # ArcFace: just like the person
     monkeypatch.setattr(faceswap, "judge_id", lambda rgb, kps: other)  # SFace: not like them at all
+    monkeypatch.setattr(faceswap, "face_detail", lambda rgb, kps: 3.0)
     out = Image.new("RGB", (8, 8))
     alone = tuning.score("swap", out, {"who": one})
     judged = tuning.score("swap", out, {"who": one, "judge": one})
