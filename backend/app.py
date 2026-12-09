@@ -563,10 +563,14 @@ app.state.tuning = _last_tuning(app.state.tune_results_path)
 async def tune_start(request: Request, mode: str = Form(...), trials: int = Form(20),
                      images: list[UploadFile] = File(...), face: UploadFile | None = File(None),
                      more: list[UploadFile] = File(default_factory=list), targets: list[UploadFile] = File(default_factory=list),
-                     expression: str = Form("happy"), level: str = Form(""), person: str = Form("")) -> dict[str, Any]:
+                     expression: str = Form("happy"), level: str = Form(""), person: str = Form(""),
+                     hair: str = Form("")) -> dict[str, Any]:
     """Starts training `mode` on the examples (images[i] with targets[i] when given; for swap
-    the face photo, and more of the same person); GET /api/tune follows it."""
+    the face photo, more of the same person and their hair as /api/swap takes it); GET
+    /api/tune follows it."""
     check_own_origin(request)
+    if not local_ai.hair_ok(hair):
+        raise HTTPException(422, "hair must be style:colour from the app's choices")
     state = app.state.tuning
     if provider() != "local":
         raise HTTPException(422, "eğitim modu yalnızca bilgisayarında çalışan yapay zekâ ile çalışır")
@@ -589,7 +593,7 @@ async def tune_start(request: Request, mode: str = Form(...), trials: int = Form
     own = (await read_png(face, "face"))[2].convert("RGB") if face is not None else None
     others = [(await read_png(f, "more"))[2].convert("RGB") for f in more[:4]]
     examples = [{"image": img, "face": own, "more": others, "target": wanted[i] if wanted else None,
-                 "person": person or None, "expression": expression, "level": level} for i, img in enumerate(pictures)]
+                 "person": person or None, "expression": expression, "level": level, "hair": hair} for i, img in enumerate(pictures)]
     state.update(running=True, mode=mode, error=None, baseline=None, results=[])
 
     def work() -> None:

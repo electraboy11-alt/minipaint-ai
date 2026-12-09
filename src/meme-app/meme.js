@@ -2838,6 +2838,12 @@ async function loadPack(file) {
 		const s = pack.settings;
 		if (s.mode === 'swap' || s.mode === 'expression') $('tune-mode').value = s.mode;
 		if (s.expression && [...$('tune-expression').options].some((o) => o.value === s.expression)) $('tune-expression').value = s.expression;
+		if (typeof s.hair === 'string') { // "style:colour", the same profile the face chip keeps
+			const [style, colour] = s.hair.split(':');
+			for (const [id, v] of [['hair-style', style], ['hair-colour', colour]]) {
+				if (v && [...$(id).options].some((o) => o.value === v)) { $(id).value = v; $(id).dispatchEvent(new Event('change')); }
+			}
+		}
 		if (Number.isFinite(s.trials)) $('tune-trials').value = String(Math.max(1, Math.min(40, Math.round(s.trials))));
 		$('tune-mode').dispatchEvent(new Event('change'));
 		fill('tune-images', pack.images);
@@ -2849,6 +2855,7 @@ async function loadPack(file) {
 			+ Math.min(5, pack.faces.length) + ' yüz fotoğrafı.'
 			+ (over.length ? ' Her kutuya en çok 5 dosya alındı, fazlası atlandı.' : '')
 			+ (pack.skipped.length ? ' Atlanan dosyalar (klasörü ya da biçimi tanınmadı; HEIC okunamaz, JPG kullan): ' + pack.skipped.slice(0, 5).join(', ') + (pack.skipped.length > 5 ? '…' : '') : '')
+			+ ($('tune-mode').value === 'swap' ? ' Saç profili: ' + (hairChoice() ? $('hair-style').selectedOptions[0].textContent + ', ' + $('hair-colour').selectedOptions[0].textContent : 'kendiliğinden (saçın tahmin edilir; paket.json "hair" ile ya da yüz fotoğrafının yanındaki "Saçın" seçimiyle belirleyebilirsin)') + '.' : '')
 			+ (!pack.images.length ? ' Pakette örnek yok: değişecek fotoğrafları "Örnek fotoğraflar" kutusundan seç.' : '')
 			+ ($('tune-mode').value === 'swap' && !pack.faces.length ? ' Uyarı: yüz değiştirme için "yuz" klasöründe selfie yok.' : '');
 	} catch (e) {
@@ -2923,6 +2930,8 @@ function showPairs() {
 			for (const [name, blob] of images) body.append('images', blob, name + '.png');
 			for (const [name, blob] of targets) body.append('targets', blob, name + '.png');
 			if (faces.length) body.append('face', faces[0][1], 'face.png');
+			// the same hair profile a real swap sends: without it the redraw guesses the hair
+			if (mode === 'swap' && hairChoice()) body.append('hair', hairChoice());
 			for (const [name, blob] of faces.slice(1)) body.append('more', blob, name + '.png');
 			if (mode === 'expression') body.append('expression', $('tune-expression').value);
 			text.textContent = 'Başlatılıyor…';

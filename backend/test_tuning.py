@@ -105,7 +105,7 @@ def test_the_page_starts_training_follows_it_and_keeps_a_chosen_result(tmp_path,
 
     class Local:
         def tune(self, mode, examples, trials):
-            asked.append((mode, len(examples), trials, examples[0]["target"] is not None))
+            asked.append((mode, len(examples), trials, examples[0]["target"] is not None, examples[0]["hair"]))
             return {"baseline": 0.5, "results": [{"values": {"strength": 0.9}, "score": 0.7, "parts": {}, "images": []}]}
 
         def progress(self):
@@ -118,14 +118,16 @@ def test_the_page_starts_training_follows_it_and_keeps_a_chosen_result(tmp_path,
         files = [("images", ("a.png", photo, "image/png")), ("targets", ("t.png", photo, "image/png"))]
         assert own.post("/api/tune", data={"mode": "expression", "trials": "5"}, files=files, headers={"origin": "https://evil.example"}).status_code == 403
         assert own.post("/api/tune", data={"mode": "swap"}, files=files).status_code == 422  # no face photo
-        assert own.post("/api/tune", data={"mode": "expression", "trials": "5"}, files=files).json() == {"started": True}
+        assert own.post("/api/tune", data={"mode": "expression", "hair": "mohawk:green"}, files=files).status_code == 422
+        # the hair profile reaches the tries, as it reaches a real swap
+        assert own.post("/api/tune", data={"mode": "expression", "trials": "5", "hair": "short-curly:black"}, files=files).json() == {"started": True}
         import time
         for _ in range(50):
             if not own.get("/api/tune").json()["running"]:
                 break
             time.sleep(0.05)
         status = own.get("/api/tune").json()
-        assert asked == [("expression", 1, 5, True)] and status["results"][0]["score"] == 0.7
+        assert asked == [("expression", 1, 5, True, "short-curly:black")] and status["results"][0]["score"] == 0.7
         # a restart (or an update) before choosing finds the same results again
         again = backend._last_tuning(kept)
         assert again["mode"] == "expression" and again["results"] == status["results"] and not again["running"]
