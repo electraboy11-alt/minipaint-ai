@@ -1,0 +1,18 @@
+# Cline bu dosyaları okuyamaz (anahtarlar, kişisel ayarlar, modeller, fotoğraflar)
+backend/.env
+.env
+**/.env
+backend/.local-ai.json
+backend/.update.json
+backend/tuned.json
+backend/tune-results.json
+backend/recipes.json
+backend/tools.json
+backend/brain-usage.json
+backend/exam-report.json
+backend/models/
+.venv/
+node_modules/
+dist/
+*.heic
+*.HEIC

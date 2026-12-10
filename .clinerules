@@ -1,0 +1,40 @@
+# Cline kuralları (işçi)
+
+Sen bu projede işçisin. Başkan Claude Code'dur. Görevin, sana verilen TEK görevi tamamlamak.
+Görevler docs/workers/queue.md dosyasındadır; proje haritası docs/repo_map.md.
+
+## Dal
+- Her görev kendi dalında: `cline/<görev-adı>`. Dalı `claude/python-backend` dalından aç:
+  `git fetch origin` sonra `git checkout -b cline/<görev-adı> origin/claude/python-backend`.
+- `claude/python-backend` ve `master` dallarına asla commit, merge, rebase veya push yapma.
+  Uygulamanın Güncelle düğmesi `claude/python-backend` dalını indirir; oraya yalnız başkan birleştirir.
+- Bitince yalnız kendi dalını push et: `git push -u origin cline/<görev-adı>`.
+
+## Sınırlar
+- Sadece görevde adı geçen dosyalara dokun. Başka bir dosyada değişiklik gerekiyorsa dur ve raporuna yaz.
+- Mimari, bağımlılık, model, veri biçimi ya da sabit (ölçülmüş sayılar, eşikler) değiştirme. Gerekiyorsa dur, "başkana sor" yaz.
+- Yeni paket kurma (pip, npm). Gerekiyorsa raporuna yaz.
+- Testi geçirmek için testi silme, zayıflatma ya da atlama. Geçmeyen test hatanın kendisidir: raporla.
+- Şunları asla okuma, gönderme, değiştirme: `backend/.env`, `backend/.local-ai.json`, `backend/.update.json`,
+  `backend/tuned.json`, `backend/tune-results.json`, `backend/recipes.json`, `backend/tools.json`,
+  `backend/brain-usage.json`, `backend/exam-report.json`, `backend/models/`, kişilerin fotoğrafları
+  (bu dosyalar .clineignore'da da kapalıdır).
+- Gerçek kişi adı, fotoğrafı ya da kişisel bilgi kullanma (testlerde de).
+- İnternetten kod indirip çalıştırma.
+
+## Kod
+- Python: `backend/` altında, düz dosyalar (alt klasör yok). Testler `backend/test_<modül>.py`.
+- Tarayıcı kodu: `src/meme-app/*.js`, testleri `*.test.mjs` (node:test).
+- Yorumlar ve kullanıcıya görünen yazılar Türkçe karakterlerle doğru yazılır.
+- Testler davranışı denetler: "içinde", "daha büyük", "değişti" gibi ilişkiler; seçtiğimiz sabitlerin aynısını yazmaz.
+
+## Testler
+- Tarayıcı kodu: `npm test` (yalnız Node gerekir).
+- Python (Windows, uygulama klasöründe kurulu sanal ortam varsa): `.venv\Scripts\python -m pytest -q backend/test_<modül>.py`.
+  Sanal ortam yoksa Python testlerini çalıştırma, raporuna "çalıştırılmadı" yaz. Çalışmayan testi geçti diye yazma.
+- Testler geçmiyorsa en fazla 2 deneme, sonra dur ve hata çıktısının son satırlarını rapora koy.
+
+## Teslim
+- `docs/workers/<görev-adı>.md` dosyasına raporu yaz (şablon: docs/workers/rapor-sablonu.md):
+  ne yaptın, değişen dosyalar, hangi testler çalıştı ve sonucu, takıldığın yer.
+- queue.md'de görevin durumunu "çalışılıyor"dan "teslim edildi"ye çevir.
