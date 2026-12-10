@@ -173,3 +173,46 @@ test('the words each meaning group adds take a request the rules missed to that 
 		if (group.say) assert.notEqual(route(missed + ' ' + group.say).tool, 'edit', name);
 	}
 });
+
+test('colloquial, typo and short-form Turkish requests pick the right tool', () => {
+	const cases = [
+		['kaslı yap', 'body'],
+		['sağdakini kaslı yap', 'body'],
+		['biraz fit yap', 'body'],
+		['kaslı', 'body'],
+		['sağdakine güneş gözlüğü tak', 'face'],
+		['sarı saç yap', 'hair'],
+		['saçımı kırmızı yap', 'hair'],
+		['arka planı uzay yap', 'background'],
+		['arka planı ev yap', 'background'],
+		['gömlek giydir', 'clothes'],
+		['takım elbise giydir', 'clothes'],
+		['üstüne "GÜÇ BENDE" yaz', 'caption'],
+		['yazıyı sil', 'erase'],
+		['geri al', 'undo'],
+		['geri dön', 'undo'],
+		['bir daha', 'repeat'],
+		['tekrar', 'repeat'],
+		['netleştir', 'sharpen'],
+		['net yap', 'sharpen'],
+		['yüzünü koy', 'swap'],
+		['yüzünü değiştir', 'swap'],
+		['sağdakini uykulu yap', 'expression'],
+		['şaşkın yap', 'expression'],
+		['😀mutlu olsun', 'expression'],
+		['kış yap', 'edit'],
+		['siyah beyaz yap', 'effect'],
+		['vhs yap', 'effect'],
+		['kare yap', 'ratio'],
+		['önceki haliyle yan yana koy', 'combine'],
+		['sagdakini kasli yap', 'body'],
+		['yüznü sağdakne koy', 'swap'],
+		['knk', 'edit'],
+		['pls', 'edit'],
+		['yapsana', 'edit'],
+		['yapar mısın', 'edit'],
+	];
+	for (const [text, tool] of cases) {
+		assert.equal(route(text).tool, tool, text);
+	}
+});

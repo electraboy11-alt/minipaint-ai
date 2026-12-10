@@ -7,7 +7,7 @@ Durumlar: bekliyor → çalışılıyor → teslim edildi → birleştirildi / d
 ---
 
 ## router-turkce-ornekler
-- **Durum:** bekliyor
+- **Durum:** teslim edildi
 - **Dal:** `cline/router-turkce-ornekler`
 - **Dokunulacak dosya:** yalnız `src/meme-app/router.test.mjs` (router.js'e DOKUNMA)
 - **İş:** Yönlendiricinin günlük, argo, kısaltmalı ve yazım hatalı Türkçe isteklerle doğru aracı seçtiğini deneyen yeni bir `test(...)` bloğu ekle. 30-40 örnek; her biri `route('<istek>').tool` için beklenen araç:
