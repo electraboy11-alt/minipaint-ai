@@ -77,8 +77,16 @@ Görseller OpenAI yerine kendi bilgisayarında üretilebilir: anahtar ve ücret 
 - **OpenAI'ye geri dönmek için:** `backend/.env` içinde `AI_PROVIDER=openai` yaz.
 - Modeller ev klasöründeki Hugging Face önbelleğinde (`.cache/huggingface`) durur; uygulamanın yeni bir sürümü onları yeniden indirmez.
 
+**Kendi penceresi (Windows):** uygulama tarayıcısız, kendi penceresinde açılır (pywebview, Windows 11'in içindeki
+WebView2 ile; BSD-3-Clause, pythonnet MIT). pywebview ilk açılışta bir kez kurulur (bir dakika kadar sürebilir);
+kurulamazsa ya da pencere açılamazsa uygulama eskisi gibi tarayıcıda açılır ve nedeni `backend/launch.log`'a yazılır
+(yeniden denemek için `backend/.venv/webview-tried.txt` dosyasını sil). Pencere kapanınca uygulama da kapanır.
+Kaydedilen memeler İndirilenler klasörüne gider. Sayfadaki seçimler (saç, ayarlar) bu pencerenin kendi
+deposunda (`backend/.app-webview`) tutulur, tarayıcıda yaptığın seçimler oraya taşınmaz.
+
 **Tarayıcıyı elle seçmek için:** `backend/.env` dosyasına `APP_BROWSER=opera` (Opera GX),
-`APP_BROWSER=auto` (Chrome/Edge uygulama penceresi) ya da `APP_BROWSER=default` (varsayılan tarayıcı) yaz,
+`APP_BROWSER=edge` (Chrome/Edge uygulama penceresi) ya da `APP_BROWSER=default` (varsayılan tarayıcı) yaz
+(`APP_BROWSER=window`, `auto` ya da boş: uygulamanın kendi penceresi),
 kaydet, uygulamayı yeniden aç. Opera GX bulunamazsa yerini `OPERA_PATH=` satırına yaz
 (örneğin `C:\Users\sen\AppData\Local\Programs\Opera GX\opera.exe`).
 Her açılışta hangi tarayıcının seçildiği `backend/launch.log` dosyasına yazılır.

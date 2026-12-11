@@ -4,9 +4,12 @@
     python launch.py --app              server + its own app window; closing the window quits
     python launch.py --install-shortcut put a "Meme Atölyesi" icon on the desktop
 
-APP_BROWSER in backend/.env picks the browser: auto (an app window via Chrome/Edge), opera
-(Opera GX or Opera, in an ordinary window) or default (the system's default browser). Empty:
-Opera when it is installed, otherwise as auto. OPERA_PATH can name opera.exe.
+On Windows the app opens in a window of its own, with no browser (pywebview over WebView2,
+which Windows 11 has built in; pywebview is installed on first use, BSD-3-Clause). Where that
+cannot be had it falls back to a browser. APP_BROWSER in backend/.env picks: window (the
+app's own window, the default; "auto" and empty mean the same), edge (an app window via
+Chrome/Edge), opera (Opera GX or Opera, in an ordinary window) or default (the system's
+default browser). OPERA_PATH can name opera.exe.
 
 The app window is Chrome's, Edge's or Chromium's app mode (no address bar or tabs) with its
 own profile in backend/.app-profile, so it runs as a separate app and its process ends when
@@ -38,6 +41,9 @@ HERE = os.path.dirname(os.path.abspath(__file__))
 ROOT = os.path.dirname(HERE)
 NAME = "Meme Atölyesi"
 PROFILE = os.path.join(HERE, ".app-profile")
+# The app's own window keeps its page storage (choices made in the page) here.
+WEBVIEW_DATA = os.path.join(HERE, ".app-webview")
+WEBVIEW_PACKAGE = "pywebview>=5.0"
 LOG = os.path.join(HERE, "launch.log")
 SYSTEM = platform.system()
 
@@ -168,8 +174,8 @@ def windows_default_browser() -> str:
 
 
 def browser_choice() -> str:
-    """Which browser shows the app: "auto" (an app window via Chrome or Edge), "opera" or
-    "default" (the system browser).
+    """Which window shows the app: "window" (its own, no browser; Windows), "auto" (an app
+    window via Chrome or Edge), "opera" or "default" (the system browser).
 
     APP_BROWSER in backend/.env decides when it is set to auto, opera or default. Otherwise
     Opera GX/Opera opens whenever it is installed, even when it is not the default browser.
@@ -178,6 +184,10 @@ def browser_choice() -> str:
     brought up.
     """
     setting = os.environ.get("APP_BROWSER", "").strip().lower()
+    if setting in ("", "auto", "window") and SYSTEM == "Windows":
+        return "window"
+    if setting == "edge":
+        return "auto"
     if setting in ("auto", "opera", "default"):
         return setting
     progid = windows_default_browser().lower()
@@ -232,10 +242,78 @@ def report_soft(message: str) -> None:
         pass
 
 
+def webview_module():
+    """pywebview, installed into .venv the first time (once: a failed install is not tried
+    again until requirements change), or None where it cannot be had."""
+    try:
+        import webview
+
+        return webview
+    except ImportError:
+        pass
+    venv = os.path.join(HERE, ".venv")
+    marker = os.path.join(venv, "webview-tried.txt")
+    if not os.path.isdir(venv) or os.path.isfile(marker):
+        return None
+    exe = sys.executable
+    console = os.path.join(os.path.dirname(exe), "python.exe")
+    if os.path.basename(exe).lower() == "pythonw.exe" and os.path.isfile(console):
+        exe = console
+    log(f"installing {WEBVIEW_PACKAGE} for the app's own window")
+    flags = getattr(subprocess, "CREATE_NO_WINDOW", 0) if os.name == "nt" else 0
+    try:
+        with open(LOG, "a", encoding="utf-8") as out:
+            code = subprocess.call(
+                [exe, "-m", "pip", "install", "--disable-pip-version-check", "-q", WEBVIEW_PACKAGE],
+                stdout=out, stderr=subprocess.STDOUT, stdin=subprocess.DEVNULL, creationflags=flags, timeout=600,
+            )
+    except (OSError, subprocess.SubprocessError) as e:
+        code = f"{type(e).__name__}: {e}"
+    if code != 0:
+        log(f"pywebview could not be installed ({code}); the app opens in a browser instead")
+        try:
+            with open(marker, "w", encoding="utf-8") as f:
+                f.write(str(code))
+        except OSError:
+            pass
+        return None
+    try:
+        import importlib
+
+        importlib.invalidate_caches()
+        import webview
+
+        return webview
+    except ImportError as e:
+        log(f"pywebview installed but not importable: {e}")
+        return None
+
+
+def own_window(holder: dict) -> bool:
+    """Shows the app in its own window (pywebview, WebView2 on Windows) until it is closed;
+    False when that cannot be done here (then a browser is used)."""
+    webview = webview_module()
+    if webview is None:
+        return False
+    try:
+        settings = getattr(webview, "settings", None)
+        if isinstance(settings, dict):
+            settings["ALLOW_DOWNLOADS"] = True  # "Kaydet" saves the meme (to Downloads)
+        window = webview.create_window(NAME, URL, width=560, height=900, min_size=(420, 600))
+        holder["webview"] = window
+        log("open in the app's own window (pywebview)")
+        webview.start(private_mode=False, storage_path=WEBVIEW_DATA)
+        return True
+    except Exception as e:  # no WebView2 runtime, a broken install
+        log(f"the app's own window failed, opening a browser instead: {type(e).__name__}: {e}")
+        holder.pop("webview", None)
+        return False
+
+
 def open_app_window() -> subprocess.Popen | None:
     """Opens the app window; returns its process, or None without an app-mode browser or when
     APP_BROWSER asks for an ordinary browser window."""
-    if browser_choice() != "auto":
+    if browser_choice() not in ("auto", "window"):
         return None
     exe = app_browser()
     if exe is None:
@@ -374,6 +452,12 @@ def restarter(app_mode: bool, server, holder: dict):
         window = holder.get("window")
         if window is not None and window.poll() is None:
             window.terminate()
+        own = holder.get("webview")
+        if own is not None:
+            try:
+                own.destroy()
+            except Exception:
+                pass
         # Whatever the main thread is waiting on (a window, a console), this copy ends now.
         threading.Timer(3.0, lambda: os._exit(0)).start()
 
@@ -393,6 +477,8 @@ def run(app_mode: bool, after_update: bool = False) -> None:
     )
     if port_open():
         # Already running: just bring up a window.
+        if app_mode and browser_choice() == "window" and own_window({}):
+            return
         if not (app_mode and open_app_window()):
             open_page()
         return
@@ -409,6 +495,9 @@ def run(app_mode: bool, after_update: bool = False) -> None:
         server.should_exit = True
         thread.join(timeout=5)
 
+    if app_mode and browser_choice() == "window" and own_window(holder):
+        stop()  # the window was closed: the app ends with it
+        return
     if app_mode:
         window = open_app_window()
         holder["window"] = window

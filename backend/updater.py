@@ -32,7 +32,7 @@ BRANCH = "claude/python-backend"
 MAX_BYTES = 300 * 1024 * 1024
 TOKEN_FORMAT = re.compile(r"^(github_pat_|ghp_)[A-Za-z0-9_]{20,255}$")
 # Never written by an update: they belong to this computer.
-KEEP_DIRS = {".git", ".venv", "node_modules", "__pycache__", ".pytest_cache", ".app-profile"}
+KEEP_DIRS = {".git", ".venv", "node_modules", "__pycache__", ".pytest_cache", ".app-profile", ".app-webview"}
 KEEP_FILES = {"backend/.env", "backend/.local-ai.json", "backend/.update.json", "backend/brain-usage.json", "backend/recipes.json", "backend/tools.json", "backend/tuned.json", "backend/tune-results.json", "backend/exam-report.json"}
 
 

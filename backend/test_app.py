@@ -511,3 +511,37 @@ def test_a_silent_worker_is_stopped(tmp_path, monkeypatch):
     r = client.post("/api/generate", json={"prompt": "a cat"})
     assert r.status_code == 502 and "ilerlemiyordu" in r.json()["detail"]
     assert local_client._proc is None
+
+
+def test_on_windows_the_app_opens_in_its_own_window_unless_a_browser_is_asked_for(monkeypatch):
+    import launch
+
+    monkeypatch.setattr(launch, "SYSTEM", "Windows")
+    for setting, choice in (("", "window"), ("auto", "window"), ("window", "window"), ("edge", "auto"),
+                            ("opera", "opera"), ("default", "default")):
+        monkeypatch.setenv("APP_BROWSER", setting)
+        assert launch.browser_choice() == choice, setting
+
+
+def test_the_own_window_keeps_the_page_storage_and_falls_back_when_it_cannot_open(monkeypatch, tmp_path):
+    import types
+
+    import launch
+
+    monkeypatch.setattr(launch, "LOG", str(tmp_path / "launch.log"))
+    started = {}
+    fake = types.SimpleNamespace(settings={}, create_window=lambda *a, **k: object(),
+                                 start=lambda **k: started.update(k))
+    monkeypatch.setattr(launch, "webview_module", lambda: fake)
+    holder: dict = {}
+    assert launch.own_window(holder) and "webview" in holder
+    assert started["storage_path"] == launch.WEBVIEW_DATA and started["private_mode"] is False
+    assert fake.settings["ALLOW_DOWNLOADS"]
+
+    def no_webview2(**_):
+        raise RuntimeError("WebView2 runtime missing")
+
+    fake.start = no_webview2
+    assert not launch.own_window({})  # then a browser opens instead
+    monkeypatch.setattr(launch, "webview_module", lambda: None)
+    assert not launch.own_window({})

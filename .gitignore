@@ -22,6 +22,7 @@ nbproject/
 __pycache__/
 .pytest_cache/
 backend/.app-profile/
+backend/.app-webview/
 backend/.app-icon.*
 backend/launch.log
 backend/setup-local.log
