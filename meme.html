@@ -26,6 +26,7 @@
 			</label>
 			<button type="button" class="update-btn" id="tune" hidden aria-describedby="tune-state">Eğitim <span class="brain-state" id="tune-state"></span></button>
 			<button type="button" class="update-btn" id="brain" hidden aria-describedby="brain-state">Beyin <span class="brain-state" id="brain-state">kapalı</span></button>
+			<button type="button" class="update-btn" id="disk" hidden>Disk</button>
 			<button type="button" class="update-btn" id="update" hidden>Güncelle<span class="dot" id="update-dot" hidden aria-hidden="true"></span></button>
 		</div>
 	</header>
@@ -240,6 +241,22 @@
 				<button type="button" id="update-retry" hidden>Yeniden dene</button>
 				<button type="button" id="update-save" hidden>Anahtarı kaydet</button>
 				<button type="button" class="primary" id="update-go" hidden>Şimdi güncelle</button>
+			</div>
+		</form>
+	</dialog>
+
+	<dialog class="painter" id="disk-dialog" aria-labelledby="disk-title">
+		<form method="dialog" id="disk-form">
+			<h2 id="disk-title">Disk temizliği</h2>
+			<p class="painter-help">Yapay zekâ indirmelerinin bilgisayarda bıraktıkları. <b>Temizle</b> yalnızca yeniden indirilebilen ya da hiç okunmayan dosyaları siler: indirme artıkları, modellerin eski sürümleri, fp16 kopyası olan büyük dosyalar ve uygulamanın kendi artıkları. Uygulamanın kullandığı modeller silinmez; fotoğrafların ve ayarların silinmez.</p>
+			<p class="painter-help" id="disk-text" role="status">Bakılıyor…</p>
+			<ul class="disk-list" id="disk-items"></ul>
+			<h3 class="disk-sub" id="disk-models-title" hidden>İndirilmiş modeller</h3>
+			<ul class="disk-list" id="disk-models" aria-labelledby="disk-models-title"></ul>
+			<div class="painter-tools">
+				<span class="spacer"></span>
+				<button type="button" id="disk-cancel">Kapat</button>
+				<button type="button" class="primary" id="disk-clean">Temizle</button>
 			</div>
 		</form>
 	</dialog>

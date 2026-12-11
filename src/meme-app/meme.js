@@ -2543,6 +2543,104 @@ loadTools();
 	});
 }
 
+/* Disk: what the AI downloads take on the computer (backend /api/disk), and cleaning what can
+ * be had again or is never read. Models the app uses have no delete button. */
+{
+	const button = $('disk');
+	const dialog = $('disk-dialog');
+	const text = $('disk-text');
+	const items = $('disk-items');
+	const models = $('disk-models');
+	const clean = $('disk-clean');
+	const gb = (n) => (n / 1024 ** 3).toLocaleString('tr-TR', { minimumFractionDigits: 1, maximumFractionDigits: 1 }) + ' GB';
+	const mb = (n) => n >= 1024 ** 3 ? gb(n) : Math.round(n / 1024 ** 2).toLocaleString('tr-TR') + ' MB';
+
+	function row(list, label, size, extra) {
+		const li = document.createElement('li');
+		const name = document.createElement('span');
+		name.textContent = label;
+		const value = document.createElement('span');
+		value.className = 'disk-size';
+		value.textContent = mb(size);
+		li.append(name, value);
+		if (extra) li.append(extra);
+		list.append(li);
+	}
+
+	function render(r, freed) {
+		items.replaceChildren();
+		models.replaceChildren();
+		if (!r) { text.textContent = 'Bilgi alınamadı: uygulama kapalı olabilir.'; clean.hidden = true; return; }
+		const total = r.items.reduce((s, i) => s + i.bytes, 0);
+		for (const i of r.items) row(items, i.label, i.bytes);
+		$('disk-models-title').hidden = !r.models.length;
+		for (const m of r.models) {
+			let extra = null;
+			if (m.used) {
+				extra = document.createElement('span');
+				extra.className = 'disk-tag';
+				extra.textContent = 'kullanılıyor';
+			} else {
+				extra = document.createElement('button');
+				extra.type = 'button';
+				extra.className = 'chip-btn';
+				extra.textContent = 'Sil';
+				extra.setAttribute('aria-label', m.id + ' modelini sil');
+				extra.addEventListener('click', () => remove(m.id, extra));
+			}
+			row(models, m.id, m.bytes, extra);
+		}
+		clean.hidden = false;
+		clean.disabled = total === 0;
+		const where = r.hf_home ? ' Modellerin yeri: ' + r.hf_home + '.' : '';
+		const done = freed != null ? mb(freed) + ' boşaltıldı. ' : '';
+		text.textContent = done + (total ? 'Temizlenebilir: ' + mb(total) + '.' : 'Temizlenecek bir şey yok.') + ' Diskte boş: ' + gb(r.free) + '.' + where;
+	}
+
+	async function call(path, options) {
+		try {
+			const r = await fetch(backendUrl() + path, options);
+			const j = await r.json().catch(() => null);
+			if (!r.ok) { text.textContent = 'Olmadı: ' + (j && j.detail ? j.detail : 'HTTP ' + r.status); return null; }
+			return j;
+		} catch (e) {
+			text.textContent = 'Uygulamaya ulaşılamadı.';
+			return null;
+		}
+	}
+
+	async function remove(id, b) {
+		if (!confirm(id + ' silinsin mi? Uygulama bu modeli kullanmıyor; gerekirse yeniden indirilebilir.')) return;
+		b.disabled = true;
+		text.textContent = id + ' siliniyor…';
+		const j = await call('/api/disk/delete-model', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ id }) });
+		if (j) { render(j, j.freed); clean.focus(); } else b.disabled = false;
+	}
+
+	(async () => {
+		try { if ((await fetch(backendUrl() + '/api/disk', { method: 'HEAD' })).status === 404) return; } catch (e) { return; }
+		button.hidden = false;
+	})();
+
+	button.addEventListener('click', async () => {
+		text.textContent = 'Bakılıyor… (büyük klasörlerde biraz sürebilir)';
+		items.replaceChildren();
+		models.replaceChildren();
+		clean.hidden = true;
+		dialog.showModal();
+		render(await call('/api/disk'));
+	});
+	$('disk-cancel').addEventListener('click', () => { dialog.close(); button.focus(); });
+	$('disk-form').addEventListener('submit', (e) => e.preventDefault());
+	clean.addEventListener('click', async () => {
+		clean.disabled = true;
+		text.textContent = 'Temizleniyor…';
+		const j = await call('/api/disk/clean', { method: 'POST' });
+		if (j) render(j, j.freed);
+		else clean.disabled = false;
+	});
+}
+
 /* Güncelle: downloads the newest version of the app from GitHub and restarts it (backend
  * /api/update). The GitHub token is typed in here once and kept by the backend only. */
 {

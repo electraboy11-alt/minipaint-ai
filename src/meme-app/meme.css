@@ -473,3 +473,14 @@ textarea:focus { outline: none; }
 	}
 	.sample-meme { width: 360px; font-size: 32px; }
 }
+
+/* Disk cleaning: one row per thing, its size in one right-aligned column. */
+.disk-list { list-style: none; margin: 0 0 12px; padding: 0; display: flex; flex-direction: column; gap: 4px; }
+.disk-list li {
+	display: flex; align-items: center; gap: 12px; min-height: 36px;
+	padding: 4px 12px; border-radius: 10px; background: var(--surface-2); font-size: 14px;
+}
+.disk-list li > span:first-child { flex: 1; overflow-wrap: anywhere; }
+.disk-size { font-variant-numeric: tabular-nums; color: var(--text-2); white-space: nowrap; }
+.disk-tag { font-size: 12px; color: var(--muted); white-space: nowrap; }
+.disk-sub { margin: 16px 0 8px; font-size: 15px; font-weight: 500; }

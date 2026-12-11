@@ -75,6 +75,7 @@ from pydantic import BaseModel, Field
 
 import brain
 import cage
+import disk
 import drawops
 import effects
 import erase
@@ -862,6 +863,43 @@ def cancel(request: Request) -> dict[str, Any]:
     check_own_origin(request)
     stop = getattr(app.state.local, "cancel", None) if provider() == "local" else None
     return {"cancelled": bool(stop and stop())}
+
+
+class DiskModel(BaseModel):
+    id: str = Field(min_length=3, max_length=200)
+
+
+def _not_busy() -> None:
+    """Files are not taken away while a picture or training may be reading them."""
+    busy = getattr(app.state.local, "progress", None)
+    if callable(busy) and busy().get("busy"):
+        raise HTTPException(409, "bir işlem sürüyor; bitince ya da iptal edince temizle")
+
+
+@app.get("/api/disk")
+def disk_report() -> dict[str, Any]:
+    """What the app's downloads take on the disk, and what cleaning would free."""
+    return disk.report()
+
+
+@app.post("/api/disk/clean")
+def disk_clean(request: Request) -> dict[str, Any]:
+    """Takes away download leftovers, old model revisions and full-size copies (see disk.py)."""
+    check_own_origin(request)
+    _not_busy()
+    return disk.clean()
+
+
+@app.post("/api/disk/delete-model")
+def disk_delete_model(body: DiskModel, request: Request) -> dict[str, Any]:
+    """Removes one downloaded model the app does not use."""
+    check_own_origin(request)
+    _not_busy()
+    try:
+        freed = disk.delete_model(body.id)
+    except ValueError as e:
+        raise HTTPException(400, str(e))
+    return {"freed": freed, **disk.report()}
 
 
 @app.get("/api/progress")
