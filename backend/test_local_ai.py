@@ -1066,3 +1066,23 @@ def test_attention_in_a_half_precision_model_is_worked_out_in_full_precision(mon
     out = functional.scaled_dot_product_attention(q, q, q)
     assert seen == [torch.float32] and out.dtype == torch.float16 and torch.isfinite(out).all()
     assert not local_ai.attention_in_full_precision()  # once is enough
+
+
+def test_a_black_picture_on_a_gtx_16_card_is_made_again_with_cudnn_off(card, monkeypatch):
+    # No memory for fp32 on this computer: cuDNN's fp16 kernels go instead, and that is kept.
+    import json
+    import sys
+    from types import SimpleNamespace
+
+    cudnn = SimpleNamespace(enabled=True)
+    monkeypatch.setitem(sys.modules, "torch", SimpleNamespace(backends=SimpleNamespace(cudnn=cudnn)))
+    card("NVIDIA GeForce GTX 1650", 4.0)
+    monkeypatch.setattr(local_ai, "total_ram_gb", lambda: 8.0)
+    results = iter([picture(0), picture(120)])
+    out = local_ai._checked(lambda: next(results))
+    assert not local_ai.is_black(out) and cudnn.enabled is False
+    assert json.load(open(local_ai.STATE))["cudnn_off"] is True
+    assert not local_ai.full_precision()
+    # Black again with cuDNN already off: the error says which guards were on.
+    with pytest.raises(RuntimeError, match="cuDNN: off"):
+        local_ai._checked(lambda: picture(0))

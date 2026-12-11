@@ -270,7 +270,14 @@ def prepare() -> None:
         threading.Thread(target=device, daemon=True).start()
 
 
+# What the precision guards noted while the current picture was made, for its error.
+_precision_notes: list[str] = []
+
+
 def _note(line: str) -> None:
+    if "NaN" in line or "fp32" in line:
+        _precision_notes.append(line)
+        del _precision_notes[:-6]
     try:
         with open(os.path.join(HERE, "launch.log"), "a", encoding="utf-8") as f:
             f.write(time.strftime("%Y-%m-%d %H:%M:%S ") + "local AI: " + line + "\n")
@@ -576,6 +583,8 @@ def _load(kind: str, model: str, loader: Any, download: bool = True) -> Any:
         torch.backends.cudnn.benchmark = True
         if not fp32:
             attention_in_full_precision()
+            if _state().get("cudnn_off"):
+                torch.backends.cudnn.enabled = False
     pipe = _from_pretrained(loader, model, dtype, dev, download)
     if kind == "inpaint":
         # DPM++ 2M Karras: as good in 20 steps as the default sampler in 30 or more.
@@ -995,13 +1004,51 @@ def _make(make: Any) -> Any:
                        f"diğer sekmeleri ve oyunları kapatıp yeniden dene ({type(first).__name__}: {str(first)[:120]})") from first
 
 
+def cudnn_off_for_fp16() -> bool:
+    """After a black picture on a GTX 16 card in fp16: cuDNN off, remembered, and True so the
+    picture is made once more. These cards have no tensor cores, and cuDNN's fp16 kernels can
+    give NaN on them; PyTorch's own convolutions are slower but free of that, and cost no
+    memory, unlike fp32. False when it is not such a card or cuDNN is already off."""
+    try:
+        import torch
+    except ImportError:
+        return False
+    if not needs_cudnn_benchmark(gpu()[0]) or not torch.backends.cudnn.enabled:
+        return False
+    torch.backends.cudnn.enabled = False
+    data = _state()
+    data["cudnn_off"] = True
+    try:
+        with open(STATE, "w", encoding="utf-8") as f:
+            json.dump(data, f)
+    except OSError:
+        pass
+    _note("black picture in fp16 on a GTX 16 card: cuDNN off (kept), the picture is made again")
+    return True
+
+
+def _precision_guards() -> list[str]:
+    """For a black picture's error: which fp32 guards were on and where a NaN was seen."""
+    import sys
+
+    functional = sys.modules.get("torch.nn.functional")
+    on = bool(getattr(getattr(functional, "scaled_dot_product_attention", None), "_full_precision", False))
+    seen = [n for n in _precision_notes if "NaN" in n]
+    torch = sys.modules.get("torch")
+    cudnn = getattr(getattr(getattr(torch, "backends", None), "cudnn", None), "enabled", None)
+    return [f"attention fp32: {'on' if on else 'off'}", f"cuDNN: {'off' if cudnn is False else 'on'}", *seen]
+
+
 def _checked(make: Any, drawn: Any = lambda out: out) -> Any:
     """Runs make() (which fetches its pipeline itself; see _make for running out of memory)
     and handles a black result: once more in full precision, then an error. drawn(out) is
     the part the model drew."""
     _note("making a picture")
+    _precision_notes.clear()
     out = _make(make)
     _note(f"picture made ({memory()})")
+    if is_black(drawn(out)) and device() == "cuda" and not full_precision() and cudnn_off_for_fp16():
+        out = _make(make)
     if is_black(drawn(out)) and device() == "cuda" and not full_precision():
         if not fp32_affordable():
             _note(f"black picture in fp16; not switching to fp32 with {total_ram_gb():.0f} GB memory")
@@ -1009,7 +1056,8 @@ def _checked(make: Any, drawn: Any = lambda out: out) -> Any:
                 "model boş (siyah) bir resim üretti: ekran kartının yarım hassasiyet (fp16) hatası. Bu bilgisayarın "
                 f"belleği ({total_ram_gb():.0f} GB) tam hassasiyete (fp32) yetmediği için kendiliğinden geçilmedi; "
                 "geçseydi bilgisayar donabilirdi. Bir kez daha dene; sık oluyorsa backend/.env dosyasına LOCAL_FP32=1 "
-                "yazabilirsin, ama o zaman diğer programları kapat (the model returned a black picture)"
+                "yazabilirsin, ama o zaman diğer programları kapat (the model returned a black picture"
+                + "".join("; " + n for n in _precision_guards()) + ")"
             )
         remember_full_precision("a black picture in fp16")
         unload()
