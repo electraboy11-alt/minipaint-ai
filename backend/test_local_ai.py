@@ -1029,3 +1029,23 @@ def test_hardware_lock_is_reentrant():
     with local_ai._lock, local_ai._lock:
         assert local_ai._lock._depth == 2
     assert local_ai._lock._depth == 0
+
+
+def test_the_picture_decoder_runs_in_full_precision_inside_a_half_precision_model():
+    # Black pictures on GTX 16 cards: the fp16 decoder overflows. The decoder alone goes to
+    # fp32; the latents it hands back stay in the model's precision.
+    from types import SimpleNamespace
+
+    torch = pytest.importorskip("torch")
+    diffusers = pytest.importorskip("diffusers")
+    vae = diffusers.AutoencoderKL(block_out_channels=(8,), norm_num_groups=8, latent_channels=4,
+                                  down_block_types=("DownEncoderBlock2D",), up_block_types=("UpDecoderBlock2D",))
+    vae.to(torch.bfloat16)  # a half precision that also runs on the processor
+    pipe = SimpleNamespace(vae=vae)
+    assert local_ai.vae_in_full_precision(pipe)
+    assert next(vae.parameters()).dtype == torch.float32
+    picture = torch.rand(1, 3, 16, 16, dtype=torch.bfloat16)
+    latents = vae.encode(picture).latent_dist.sample()
+    assert latents.dtype == torch.bfloat16
+    assert vae.decode(latents).sample.dtype == torch.float32
+    assert not local_ai.vae_in_full_precision(pipe)  # once is enough

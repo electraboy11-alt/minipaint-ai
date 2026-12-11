@@ -19,7 +19,9 @@ home folder; after that no internet connection is needed.
 
 Half precision (fp16) halves memory, but some cards (the GTX 16 series above all) compute
 it wrongly and every picture comes out black. On GTX 16 cards cuDNN's benchmark mode is
-switched on, which picks kernels that do fp16 right on them; a black result is still
+switched on, which picks kernels that do fp16 right on them, and the picture decoder (VAE)
+runs in fp32 inside the fp16 model, since its overflow is what most often blacks a picture
+out; a black result is still
 retried in full precision (fp32), and that choice is kept in backend/.local-ai.json.
 Cards under 6 GB (and fp32 on cards under 12 GB) use sd-turbo, which is small enough to
 sit entirely on a 4 GB card in fp16. A picture that is still black is reported as an
@@ -722,6 +724,8 @@ def _place(pipe: Any, dev: str, fp32: bool) -> None:
     if dev == "cuda":
         mem = gpu()[1]
         _ease(pipe)
+        if not fp32:
+            vae_in_full_precision(pipe)
         if _model_gb(pipe) < mem * 0.7:
             # It fits on the card with room to work: move it there whole, which also frees
             # the computer's memory.
@@ -736,6 +740,46 @@ def _place(pipe: Any, dev: str, fp32: bool) -> None:
             pipe.enable_model_cpu_offload()
             return
     pipe.to(dev)
+
+
+def vae_in_full_precision(pipe: Any) -> bool:
+    """The picture decoder (VAE) in fp32 while the rest of the model stays in fp16.
+
+    In fp16 the decoder's numbers can overflow into NaN, and the whole picture comes out black;
+    GTX 16 cards hit this often. In fp32 it takes about 170 MB more on the card, not the
+    several GB a whole model in fp32 takes. Its inputs are widened on the way in and the
+    encoder's latents narrowed on the way out, so the fp16 model around it sees no change.
+    The pipelines made from this one with from_pipe share the same decoder, so they get it
+    too. True when the decoder was changed."""
+    vae = getattr(pipe, "vae", None)
+    if vae is None or type(vae).__name__ != "AutoencoderKL" or getattr(vae, "_full_precision", False):
+        return False
+    import torch
+
+    half = next(vae.parameters()).dtype
+    if half == torch.float32:
+        return False
+    vae.to(dtype=torch.float32)
+    decode, encode = vae.decode, vae.encode
+
+    def wide_decode(z: Any, *args: Any, **kwargs: Any) -> Any:
+        return decode(z.to(torch.float32), *args, **kwargs)
+
+    def narrow(dist: Any) -> None:
+        for name in ("parameters", "mean", "logvar", "std", "var"):
+            value = getattr(dist, name, None)
+            if isinstance(value, torch.Tensor):
+                setattr(dist, name, value.to(half))
+
+    def wide_encode(x: Any, *args: Any, **kwargs: Any) -> Any:
+        out = encode(x.to(torch.float32), *args, **kwargs)
+        narrow(out[0] if isinstance(out, tuple) else out.latent_dist)
+        return out
+
+    vae.decode, vae.encode = wide_decode, wide_encode
+    vae._full_precision = True
+    _note("picture decoder (VAE) in fp32, the rest of the model in fp16")
+    return True
 
 
 def _ease(pipe: Any) -> None:
