@@ -395,3 +395,57 @@ textarea:focus { outline: none; }
 }
 .msg .cancel-btn:hover:not(:disabled) { background: var(--surface-2); }
 .msg .cancel-btn:disabled { opacity: 0.6; cursor: default; }
+
+/* The empty screen's one picture: a blank meme print, tilted on the desk, in the caption face. */
+.sample-meme {
+	position: relative; margin: 8px 0 8px;
+	width: 280px; aspect-ratio: 4 / 3; border-radius: 4px;
+	background:
+		radial-gradient(120% 90% at 70% 30%, rgba(245, 184, 51, 0.28), transparent 60%),
+		linear-gradient(160deg, #3b352c, #1c1a17);
+	box-shadow: 0 0 0 8px #efece6, 0 20px 48px rgba(0, 0, 0, 0.55);
+	transform: rotate(-2deg);
+	display: flex; flex-direction: column; justify-content: space-between; align-items: center;
+	padding: 12px; text-align: center;
+	font: 400 26px/1.05 "Meme Anton", Impact, sans-serif; text-transform: uppercase; color: #fff;
+	-webkit-text-stroke: 2px #000; paint-order: stroke fill;
+}
+@media (max-width: 420px) { .sample-meme { width: 220px; font-size: 20px; } }
+
+.side { display: none; }
+.side-title { display: none; }
+
+/* A wide window: the toolbox sits in a column of its own on the left and stays open. */
+@media (min-width: 1100px) {
+	body.docked {
+		display: grid;
+		grid-template-columns: 300px minmax(0, 1fr);
+		grid-template-rows: auto minmax(0, 1fr) auto;
+	}
+	body.docked > .top { grid-column: 1 / -1; }
+	body.docked > .side { grid-column: 1; grid-row: 2 / 4; }
+	body.docked > main { grid-column: 2; grid-row: 2; }
+	body.docked > .composer { grid-column: 2; grid-row: 3; }
+	body.docked .side {
+		display: block; overflow-y: auto;
+		background: #0f0f10; border-right: 1px solid var(--line);
+		padding: 20px 16px;
+	}
+	.side .plus-menu {
+		background: none; border: 0; border-radius: 0; padding: 0;
+		max-height: none; overflow: visible; gap: 24px;
+	}
+	.side .side-title { display: block; margin: 0; font-size: 13px; font-weight: 500; color: var(--muted); }
+	.side .plus-menu .add-photo {
+		align-self: stretch; justify-content: center; min-height: 64px;
+		background: transparent; border: 1px dashed var(--line-strong); border-radius: 12px; color: var(--text-2);
+	}
+	.side .plus-menu .add-photo:hover { border-color: var(--accent); color: var(--text); background: var(--surface); }
+	.side .modes { gap: 8px; }
+	.side .modes-title { font-size: 13px; font-weight: 500; color: var(--text); margin-bottom: 0; }
+	.side .plus-menu:not(:has(.modes:not([hidden])))::after {
+		content: "Fotoğraf ekleyince görünümler, efektler ve karakterler burada çıkar";
+		font-size: 13px; color: var(--muted);
+	}
+	.sample-meme { width: 360px; font-size: 32px; }
+}

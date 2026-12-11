@@ -30,8 +30,14 @@
 		</div>
 	</header>
 
+	<aside class="side" id="side" aria-label="Araç kutusu"></aside>
+
 	<main id="chat" aria-live="polite" aria-label="Sohbet">
 		<div class="empty" id="empty">
+			<figure class="sample-meme" aria-hidden="true">
+				<span class="sample-top">Fotoğrafını at</span>
+				<span class="sample-bottom">Gerisini ben hallederim</span>
+			</figure>
 			<p class="empty-title">Fotoğraf ekle ya da ne istediğini yaz</p>
 			<div class="suggestions">
 			<button type="button" class="suggestion" data-action="generate">
@@ -91,6 +97,7 @@
 			<div class="photo-tray" id="photo-tray" role="group" aria-label="Diğer fotoğraflar" hidden></div>
 		</div>
 		<div class="plus-menu" id="plus-menu" role="group" aria-label="Fotoğraf ve modlar" hidden>
+			<p class="side-title" aria-hidden="true">Araç kutusu</p>
 			<button type="button" class="chip-btn add-photo" id="menu-add">+ Fotoğraf ekle</button>
 			<div class="modes" id="tests" role="group" aria-labelledby="tests-title" hidden>
 				<span class="modes-title" id="tests-title">Kayıtlı testler (fotoğraflar ve mesaj tek tıkla gelir):</span>

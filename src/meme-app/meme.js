@@ -1303,13 +1303,38 @@ prompt.addEventListener('input', autoGrow);
 /* "+": with no photo it picks one; with a photo it opens the menu of what can be done
  * (looks, effects, recipes, characters) and "+ Fotoğraf ekle". */
 const plusMenu = $('plus-menu');
+/* On a wide window the same menu stays open as a side panel, so it is moved (with its
+ * listeners) into the page's side column; on a narrow one it goes back above the composer. */
+const docked = window.matchMedia('(min-width: 1100px)');
+const menuHome = plusMenu.nextElementSibling;
+function dock() {
+	const add = $('add');
+	if (docked.matches) {
+		$('side').append(plusMenu);
+		plusMenu.hidden = false;
+		add.removeAttribute('aria-expanded');
+		add.removeAttribute('aria-controls');
+		add.setAttribute('aria-label', 'Fotoğraf ekle');
+	} else {
+		menuHome.before(plusMenu);
+		plusMenu.hidden = true;
+		add.setAttribute('aria-controls', 'plus-menu');
+		add.setAttribute('aria-expanded', 'false');
+		add.setAttribute('aria-label', 'Fotoğraf ekle ve modlar');
+	}
+	document.body.classList.toggle('docked', docked.matches);
+}
+docked.addEventListener('change', dock);
+dock();
 function openMenu(open) {
+	if (docked.matches) return; // the side panel is always open
 	plusMenu.hidden = !open;
 	$('add').setAttribute('aria-expanded', open ? 'true' : 'false');
 }
 $('add').addEventListener('click', () => {
 	// With no photo the picker opens at once, unless there are saved tests to pick from.
-	if (captionMode || (!current && !tests.length)) { openMenu(false); file.click(); return; }
+	// With the side panel showing, "+" only picks photos.
+	if (docked.matches || captionMode || (!current && !tests.length)) { openMenu(false); file.click(); return; }
 	openMenu(plusMenu.hidden);
 	if (!plusMenu.hidden) (current ? $('menu-add') : $('test-list').querySelector('button') || $('menu-add')).focus();
 });
