@@ -40,6 +40,10 @@ URL = f"http://localhost:{PORT}/meme.html"
 HERE = os.path.dirname(os.path.abspath(__file__))
 ROOT = os.path.dirname(HERE)
 NAME = "Hombi Şop"
+# The Windows icon file carries a number: Explorer keeps a picture per file path, so a new
+# icon needs a new path for the desktop to show it. Raise it whenever draw_icon changes.
+ICON_VERSION = 2
+WIN_ICON = f".app-icon-{ICON_VERSION}.ico"
 OLD_NAMES = ("Meme Atölyesi",)  # earlier names: their desktop icons are renamed, not doubled
 PROFILE = os.path.join(HERE, ".app-profile")
 # The app's own window keeps its page storage (choices made in the page) here.
@@ -300,8 +304,13 @@ def own_window(holder: dict) -> bool:
         settings = getattr(webview, "settings", None)
         if isinstance(settings, dict):
             settings["ALLOW_DOWNLOADS"] = True  # "Kaydet" saves the meme (to Downloads)
-        window = webview.create_window(NAME, URL, width=560, height=900, min_size=(420, 600))
+        window = webview.create_window(NAME, URL, width=1280, height=860, min_size=(420, 600))
         holder["webview"] = window
+        if SYSTEM == "Windows":
+            try:
+                window.events.shown += lambda: set_window_icon(window)
+            except AttributeError:  # an older pywebview without window events
+                pass
         log("open in the app's own window (pywebview)")
         webview.start(private_mode=False, storage_path=WEBVIEW_DATA)
         return True
@@ -309,6 +318,28 @@ def own_window(holder: dict) -> bool:
         log(f"the app's own window failed, opening a browser instead: {type(e).__name__}: {e}")
         holder.pop("webview", None)
         return False
+
+
+def windows_icon() -> str:
+    """The app icon as a Windows .ico file, drawn when it is not there yet."""
+    path = os.path.join(HERE, WIN_ICON)
+    if not os.path.isfile(path):
+        draw_icon(256).save(path, sizes=[(16, 16), (32, 32), (48, 48), (64, 64), (128, 128), (256, 256)])
+    return path
+
+
+def set_window_icon(window) -> None:
+    """Gives the own window (and its taskbar button) the app icon instead of Python's.
+    pywebview's Windows form is a .NET Form; its icon is set on the form's own thread."""
+    try:
+        from System import Action  # type: ignore[import-not-found]  # pythonnet, loaded by pywebview
+        from System.Drawing import Icon  # type: ignore[import-not-found]
+
+        form = window.native
+        icon = Icon(windows_icon())
+        form.Invoke(Action(lambda: setattr(form, "Icon", icon)))
+    except Exception as e:  # an older pywebview, another backend: the window works without it
+        log(f"window icon not set: {type(e).__name__}: {e}")
 
 
 def open_app_window() -> subprocess.Popen | None:
@@ -645,18 +676,24 @@ def rename_old_shortcuts(desktop: str = "") -> None:
 
 
 def refresh_icon() -> None:
-    """Redraws the desktop icon's picture when it is already there, so a new icon in an
-    update reaches the desktop without making the shortcut again."""
-    name = ".app-icon.ico" if SYSTEM == "Windows" else ".app-icon.png"
-    path = os.path.join(HERE, name)
-    if not os.path.isfile(path):
-        return
+    """Brings a new icon from an update to the desktop. On Windows the icon is drawn under a
+    new file name and the shortcut is made again to point at it (Explorer would keep showing
+    the old picture for the old path); elsewhere the picture is redrawn in place."""
     try:
         if SYSTEM == "Windows":
-            draw_icon(256).save(path, sizes=[(16, 16), (32, 32), (48, 48), (64, 64), (128, 128), (256, 256)])
-        else:
+            if os.path.isfile(os.path.join(HERE, WIN_ICON)):
+                return
+            if os.path.isfile(os.path.join(desktop_dir(), f"{NAME}.lnk")):
+                install_shortcut()
+            for name in os.listdir(HERE):
+                if name.startswith(".app-icon") and name.endswith(".ico") and name != WIN_ICON:
+                    os.remove(os.path.join(HERE, name))
+            windows_icon()  # also with no shortcut, so this is checked once
+            return
+        path = os.path.join(HERE, ".app-icon.png")
+        if os.path.isfile(path):
             draw_icon(256).save(path)
-    except (OSError, ImportError, ValueError):
+    except (OSError, ImportError, ValueError, subprocess.SubprocessError):
         pass
 
 
@@ -667,7 +704,7 @@ def install_shortcut() -> str:
     rename_old_shortcuts(desktop)
     python = sys.executable
     if SYSTEM == "Windows":
-        icon = os.path.join(HERE, ".app-icon.ico")
+        icon = os.path.join(HERE, WIN_ICON)
         draw_icon(256).save(icon, sizes=[(16, 16), (32, 32), (48, 48), (64, 64), (128, 128), (256, 256)])
         pythonw = os.path.join(os.path.dirname(python), "pythonw.exe")
         target = pythonw if os.path.isfile(pythonw) else python

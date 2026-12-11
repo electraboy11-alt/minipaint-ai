@@ -570,3 +570,21 @@ def test_a_new_icon_reaches_the_desktop_icon_file_only_when_there_is_one(tmp_pat
     old.write_bytes(b"old picture")
     launch.refresh_icon()
     assert old.read_bytes() != b"old picture" and old.read_bytes().startswith(b"\x89PNG")
+
+
+def test_on_windows_a_new_icon_is_drawn_under_a_new_name_and_the_shortcut_made_again(tmp_path, monkeypatch):
+    import launch
+    monkeypatch.setattr(launch, "SYSTEM", "Windows")
+    monkeypatch.setattr(launch, "HERE", str(tmp_path))
+    desktop = tmp_path / "Desktop"
+    desktop.mkdir()
+    monkeypatch.setattr(launch, "desktop_dir", lambda: str(desktop))
+    made = []
+    monkeypatch.setattr(launch, "install_shortcut", lambda: made.append(1))
+    (desktop / (launch.NAME + ".lnk")).write_bytes(b"link")
+    (tmp_path / ".app-icon.ico").write_bytes(b"old picture")
+    launch.refresh_icon()
+    assert made == [1]
+    assert [p.name for p in tmp_path.glob(".app-icon*")] == [launch.WIN_ICON]
+    launch.refresh_icon()  # once the new icon is there, nothing is made again
+    assert made == [1]
