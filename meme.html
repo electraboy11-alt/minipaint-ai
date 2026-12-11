@@ -12,26 +12,30 @@
 	<header class="top">
 		<h1>Meme Atölyesi</h1>
 		<a class="top-link" href="index.html">Gelişmiş editör</a>
-		<label class="speed" id="speed-box" hidden title="Yapay zekâ ne kadar hızlı, ne kadar özenli çizsin">Hız
-			<select id="speed">
-				<option value="superfast">Süper hızlı</option>
-				<option value="fast">Hızlı</option>
-				<option value="balanced">Dengeli</option>
-				<option value="quality">Kaliteli</option>
-			</select>
-		</label>
-		<button type="button" class="update-btn" id="tune" hidden aria-describedby="tune-state">Eğitim <span class="brain-state" id="tune-state"></span></button>
-		<button type="button" class="update-btn" id="brain" hidden aria-describedby="brain-state">Beyin <span class="brain-state" id="brain-state">kapalı</span></button>
-		<button type="button" class="update-btn" id="update" hidden>Güncelle<span class="dot" id="update-dot" hidden aria-hidden="true"></span></button>
 		<button type="button" class="icon-btn" id="settings" aria-label="Ayarlar (backend adresi)">
 			<svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="12" r="3"/><path d="M19.4 15a1.7 1.7 0 0 0 .3 1.8l.1.1a2 2 0 1 1-2.8 2.8l-.1-.1a1.7 1.7 0 0 0-1.8-.3 1.7 1.7 0 0 0-1 1.5V21a2 2 0 1 1-4 0v-.1a1.7 1.7 0 0 0-1.1-1.5 1.7 1.7 0 0 0-1.8.3l-.1.1a2 2 0 1 1-2.8-2.8l.1-.1a1.7 1.7 0 0 0 .3-1.8 1.7 1.7 0 0 0-1.5-1H3a2 2 0 1 1 0-4h.1a1.7 1.7 0 0 0 1.5-1.1 1.7 1.7 0 0 0-.3-1.8l-.1-.1a2 2 0 1 1 2.8-2.8l.1.1a1.7 1.7 0 0 0 1.8.3H9a1.7 1.7 0 0 0 1-1.5V3a2 2 0 1 1 4 0v.1a1.7 1.7 0 0 0 1 1.5 1.7 1.7 0 0 0 1.8-.3l.1-.1a2 2 0 1 1 2.8 2.8l-.1.1a1.7 1.7 0 0 0-.3 1.8V9a1.7 1.7 0 0 0 1.5 1H21a2 2 0 1 1 0 4h-.1a1.7 1.7 0 0 0-1.5 1z"/></svg>
 		</button>
+		<div class="top-tools">
+			<label class="speed" id="speed-box" hidden title="Yapay zekâ ne kadar hızlı, ne kadar özenli çizsin">Hız
+				<select id="speed">
+					<option value="superfast">Süper hızlı</option>
+					<option value="fast">Hızlı</option>
+					<option value="balanced">Dengeli</option>
+					<option value="quality">Kaliteli</option>
+				</select>
+			</label>
+			<button type="button" class="update-btn" id="tune" hidden aria-describedby="tune-state">Eğitim <span class="brain-state" id="tune-state"></span></button>
+			<button type="button" class="update-btn" id="brain" hidden aria-describedby="brain-state">Beyin <span class="brain-state" id="brain-state">kapalı</span></button>
+			<button type="button" class="update-btn" id="update" hidden>Güncelle<span class="dot" id="update-dot" hidden aria-hidden="true"></span></button>
+		</div>
 	</header>
 
 	<main id="chat" aria-live="polite" aria-label="Sohbet">
 		<div class="empty" id="empty">
+			<p class="empty-title">Fotoğraf ekle ya da ne istediğini yaz</p>
+			<div class="suggestions">
 			<button type="button" class="suggestion" data-action="generate">
-				<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 3l1.9 5.1L19 10l-5.1 1.9L12 17l-1.9-5.1L5 10l5.1-1.9z"/><path d="M19 15l.8 2.2L22 18l-2.2.8L19 21l-.8-2.2L16 18l2.2-.8z"/></svg>
+				<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M21 12v5a3 3 0 0 1-3 3H6a3 3 0 0 1-3-3V7a3 3 0 0 1 3-3h6"/><path d="M3 16l5-5 5 5 2-2 6 6"/><path d="M18 2v6M15 5h6"/></svg>
 				<span>Görsel oluştur</span>
 			</button>
 			<button type="button" class="suggestion" data-action="photo">
@@ -42,6 +46,7 @@
 				<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M5 5h14M12 5v14M8 19h8"/></svg>
 				<span>Meme yazısı ekle</span>
 			</button>
+			</div>
 		</div>
 	</main>
 
