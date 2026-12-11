@@ -545,3 +545,16 @@ def test_the_own_window_keeps_the_page_storage_and_falls_back_when_it_cannot_ope
     assert not launch.own_window({})  # then a browser opens instead
     monkeypatch.setattr(launch, "webview_module", lambda: None)
     assert not launch.own_window({})
+
+
+def test_the_desktop_icon_under_the_old_name_takes_the_new_one(tmp_path, monkeypatch):
+    import launch
+    monkeypatch.setattr(launch, "SYSTEM", "Windows")
+    (tmp_path / (launch.OLD_NAMES[0] + ".lnk")).write_bytes(b"link")
+    launch.rename_old_shortcuts(str(tmp_path))
+    assert [p.name for p in tmp_path.iterdir()] == [launch.NAME + ".lnk"]
+    # With both there, the old one goes, so the desktop is left with one icon.
+    (tmp_path / (launch.OLD_NAMES[0] + ".lnk")).write_bytes(b"old")
+    launch.rename_old_shortcuts(str(tmp_path))
+    assert (tmp_path / (launch.NAME + ".lnk")).read_bytes() == b"link"
+    assert len(list(tmp_path.iterdir())) == 1

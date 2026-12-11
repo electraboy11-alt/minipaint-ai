@@ -1,5 +1,5 @@
 /*
- * Meme Atölyesi: a one-box chat page. Type what you want; with a photo attached the AI edits
+ * Hombi Şop (once Meme Atölyesi): a one-box chat page. Type what you want; with a photo attached the AI edits
  * it, without one it creates an image. Each result becomes the photo for the next message, so
  * you can keep refining. "Meme yazısı" mode draws top | bottom captions in the browser (no AI,
  * no cost). Talks to the same Python backend as the editor (backend/), which holds the key.
@@ -788,7 +788,7 @@ function savedRequests() {
 }
 
 export function requestText(request, asked) {
-	return ['# Araç talebi: ' + request.title, '', 'Durum: açık', 'Uygulama: Meme Atölyesi (beyin yapamadı)', '',
+	return ['# Araç talebi: ' + request.title, '', 'Durum: açık', 'Uygulama: Hombi Şop (beyin yapamadı)', '',
 		'## Kullanıcının isteği', asked, '', '## İstenen', request.wanted, '', '## Neden yapılamadı', request.why || '(belirtilmedi)', '',
 		'Fotoğraf eklenmedi. Gerekirse kullanıcıya sor.'].join('\n');
 }

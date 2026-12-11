@@ -1,8 +1,8 @@
-"""Starts Meme Atölyesi on this computer.
+"""Starts Hombi Şop (once called Meme Atölyesi) on this computer.
 
     python launch.py                    server + the page in the default browser (console stays)
     python launch.py --app              server + its own app window; closing the window quits
-    python launch.py --install-shortcut put a "Meme Atölyesi" icon on the desktop
+    python launch.py --install-shortcut put a "Hombi Şop" icon on the desktop
 
 On Windows the app opens in a window of its own, with no browser (pywebview over WebView2,
 which Windows 11 has built in; pywebview is installed on first use, BSD-3-Clause). Where that
@@ -39,7 +39,8 @@ PORT = int(os.environ.get("PORT", "8787"))
 URL = f"http://localhost:{PORT}/meme.html"
 HERE = os.path.dirname(os.path.abspath(__file__))
 ROOT = os.path.dirname(HERE)
-NAME = "Meme Atölyesi"
+NAME = "Hombi Şop"
+OLD_NAMES = ("Meme Atölyesi",)  # earlier names: their desktop icons are renamed, not doubled
 PROFILE = os.path.join(HERE, ".app-profile")
 # The app's own window keeps its page storage (choices made in the page) here.
 WEBVIEW_DATA = os.path.join(HERE, ".app-webview")
@@ -607,10 +608,34 @@ def ps_quote(s: str) -> str:
     return "'" + s.replace("'", "''") + "'"
 
 
+def rename_old_shortcuts(desktop: str = "") -> None:
+    """After a rename, the desktop icon under an earlier name takes the new one (it still
+    points at the same launcher), so the desktop does not end up with two icons."""
+    if SYSTEM not in ("Windows", "Darwin"):
+        return
+    ext = ".lnk" if SYSTEM == "Windows" else ".app"
+    desktop = desktop or desktop_dir()
+    new = os.path.join(desktop, NAME + ext)
+    for old_name in OLD_NAMES:
+        old = os.path.join(desktop, old_name + ext)
+        try:
+            if os.path.exists(old):
+                if os.path.exists(new):
+                    if os.path.isdir(old):
+                        shutil.rmtree(old)
+                    else:
+                        os.remove(old)
+                else:
+                    os.replace(old, new)
+        except OSError:
+            pass
+
+
 def install_shortcut() -> str:
     """Puts the app on the desktop; returns where."""
     desktop = desktop_dir()
     os.makedirs(desktop, exist_ok=True)
+    rename_old_shortcuts(desktop)
     python = sys.executable
     if SYSTEM == "Windows":
         icon = os.path.join(HERE, ".app-icon.ico")
@@ -737,6 +762,8 @@ def main() -> None:
             where = install_shortcut()
             print(f"Masaüstüne eklendi: {where}")
             return
+        if "--app" in args:
+            rename_old_shortcuts()
         run(app_mode="--app" in args, after_update="--after-update" in args)
     except Exception as e:
         report(f"{NAME} açılamadı: {e}\n\nAyrıntı: {LOG}")
