@@ -46,6 +46,18 @@ def card_memory_gb() -> float:
         return 0.0
 
 
+def card_name() -> str:
+    """The NVIDIA card's name from its driver (nvidia-smi), "" without one."""
+    exe = shutil.which("nvidia-smi")
+    if not exe:
+        return ""
+    try:
+        out = subprocess.run([exe, "--query-gpu=name", "--format=csv,noheader"], capture_output=True, text=True, timeout=10)
+        return out.stdout.strip().splitlines()[0].strip() if out.returncode == 0 and out.stdout.strip() else ""
+    except (OSError, subprocess.SubprocessError):
+        return ""
+
+
 def used_models(cached: set[str]) -> set[str]:
     """The Hugging Face repositories the app reads on this computer."""
     import local_ai

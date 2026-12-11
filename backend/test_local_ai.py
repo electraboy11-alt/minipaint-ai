@@ -104,6 +104,27 @@ def test_a_whole_picture_edit_is_drawn_smaller_on_a_small_card(card):
     assert small < local_ai.edit_side()
 
 
+def test_the_app_tells_the_card_and_model_without_loading_torch(monkeypatch, tmp_path):
+    # /api/health showed device and model as null: the app process never loads torch.
+    import sys
+
+    import disk
+
+    monkeypatch.setattr(local_ai, "STATE", str(tmp_path / "state.json"))
+    monkeypatch.setattr(local_ai, "available", lambda: True)
+    monkeypatch.setattr(local_ai, "_device", None)
+    monkeypatch.setattr(local_ai, "_card", None)
+    monkeypatch.delenv("LOCAL_GEN_MODEL", raising=False)
+    monkeypatch.setitem(sys.modules, "torch", None)  # any import of torch fails
+    monkeypatch.setattr(disk, "card_name", lambda: "NVIDIA GeForce GTX 1650")
+    monkeypatch.setattr(disk, "card_memory_gb", lambda: 4.0)
+    info = local_ai.describe_without_torch()
+    assert info["device"] == "cuda" and "GTX 1650" in info["card"] and info["model"] == "stabilityai/sd-turbo"
+    monkeypatch.setattr(local_ai, "_card", None)
+    monkeypatch.setattr(disk, "card_name", lambda: "")
+    assert local_ai.describe_without_torch()["device"] == "cpu"
+
+
 def test_a_picture_black_also_in_full_precision_is_an_error(card):
     card("NVIDIA GeForce GTX 1650", 4.0)
     local_ai.remember_full_precision("test")

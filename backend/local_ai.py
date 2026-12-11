@@ -553,11 +553,28 @@ def english(prompt: str) -> str:
     return _translations[prompt]
 
 
+_card: tuple[str, float] | None = None  # the card as its driver names it, asked once (describe_without_torch)
+
+
 def describe_without_torch() -> dict[str, Any]:
-    """describe() for the app process, which leaves torch to the worker."""
+    """describe() for the app process, which leaves torch to the worker: the card from its
+    driver (nvidia-smi), the device and model the worker will use on it, as gen_model picks."""
+    global _card
     if not available():
         return {"ready": False, "device": None, "model": None}
-    return {"ready": True, "device": _device, "model": os.environ.get("LOCAL_GEN_MODEL", "").strip() or None}
+    if _card is None:
+        import disk
+
+        name = disk.card_name()
+        _card = (name, disk.card_memory_gb() if name else 0.0)
+    name, mem = _card
+    # As full_precision, without device(): that would load torch into this process.
+    fp32 = os.getenv("LOCAL_FP32", "").strip() == "1" or (bool(_state().get("fp32")) and fp32_affordable())
+    device_name = _device or ("cuda" if name else "cpu")
+    model = os.environ.get("LOCAL_GEN_MODEL", "").strip() or (
+        "stabilityai/sd-turbo" if device_name == "cpu" or mem < 6 or (fp32 and mem < 12) else "stabilityai/sdxl-turbo")
+    return {"ready": True, "device": device_name, "model": model,
+            "card": f"{name} ({mem:.1f} GB)" if name else None}
 
 
 def _is_turbo(model: str) -> bool:

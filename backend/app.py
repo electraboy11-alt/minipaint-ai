@@ -282,7 +282,7 @@ def health() -> dict[str, Any]:
     if provider() == "local":
         info = app.state.local.describe()
         memory = {"ram_gb": round(local_ai.total_ram_gb(), 1), "page_file_gb": local_ai.page_file_gb()}
-        return {"ok": True, "provider": "local", "ready": info["ready"], "device": info["device"], "model": info["model"], "key_configured": key,
+        return {"ok": True, "provider": "local", "ready": info["ready"], "device": info["device"], "model": info["model"], "card": info.get("card"), "key_configured": key,
                 "version": updater.current(), **memory}
     return {"ok": True, "provider": "openai", "ready": key, "model": MODEL, "key_configured": key, "version": updater.current()}
 
