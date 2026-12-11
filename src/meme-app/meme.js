@@ -7,7 +7,7 @@
 import { LINE_HEIGHT, MAX_BOX_SHARE, MAX_SIZE_SHARE, fit_caption } from '../js/libs/meme-fit.js';
 import { route, faceFrom, people, swapSays, wantsBrain, wantsErase, fromBrain, mergeCaption, recipeIn, capitals, EFFECTS, EXPRESSIONS, localPlan } from './router.js';
 import { readZip, sortPack } from './pack.js';
-import { endedByUser } from './ended.js';
+import { CAGE_WAIT_MS, endedByUser, mayStart } from './ended.js';
 
 const BACKEND_KEY = 'ai_backend_url';
 // Served by the backend itself (the desktop launcher): talk to the same address. Served by
@@ -41,6 +41,9 @@ let current = null;
 let paintMask = null;
 let captionMode = false;
 let busy = false;
+// A plan (runPlan) running its steps; planStep: the next submit is one of them.
+let planRunning = false;
+let planStep = false;
 
 function backendUrl() {
 	let url = null;
@@ -486,7 +489,13 @@ let lastCaption = null;
  * result came. */
 async function submit(chosen = null, planned = null) {
 	const text = planned ? planned.text : chosen ? chosen.name : prompt.value.trim();
+	const fromPlan = planStep;
+	planStep = false;
 	if (busy || !text) return false;
+	if (!mayStart(planRunning, fromPlan)) {
+		say('Önceki isteğin adımları sürüyor; bitince yeniden dene.');
+		return false;
+	}
 	if (captionMode && !current) {
 		const el = addMessage('bot', () => {});
 		showError(el, 'Önce + ile bir fotoğraf ekle ya da bir görsel oluştur.');
@@ -1043,7 +1052,16 @@ async function cageToolRequest(saved, tool) {
 	const message = { type: 'run', id, code: saved.code, args, face, width: source.width, height: source.height, pixels };
 	if (!cageFontsSent) { message.fonts = await cageFonts(); cageFontsSent = true; }
 	const answer = await new Promise((resolve) => {
-		cageWaiting.set(id, resolve);
+		const timer = setTimeout(() => {
+			// No answer at all: the frame is made again for the next tool.
+			cageWaiting.delete(id);
+			if (cageFrame) cageFrame.remove();
+			cageFrame = null;
+			cageLoaded = null;
+			cageFontsSent = false;
+			resolve({ type: 'error', error: 'TimeoutError: the Python cage did not answer in ' + CAGE_WAIT_MS / 1000 + ' seconds; it was started again' });
+		}, CAGE_WAIT_MS);
+		cageWaiting.set(id, (data) => { clearTimeout(timer); resolve(data); });
 		cageFrame.contentWindow.postMessage(message, '*', [pixels]);
 	});
 	if (answer.type !== 'result') {
@@ -1156,6 +1174,17 @@ let planStart = null;
 /** The steps one after another, each on the last result; stops at the first that fails. A
  * recipe step is replaced by the recipe's own steps. */
 async function runPlan(planned) {
+	if (planRunning) { say('Önceki isteğin adımları sürüyor; bitince yeniden dene.'); return false; }
+	planRunning = true;
+	try {
+		return await runSteps(planned);
+	} finally {
+		planRunning = false;
+		planStep = false;
+	}
+}
+
+async function runSteps(planned) {
 	const steps = [];
 	for (const s of planned) {
 		const recipe = s.tool && s.tool.tool === 'recipe' ? recipeList.find((r) => r.name.toLocaleLowerCase('tr') === s.tool.name.toLocaleLowerCase('tr')) : null;
@@ -1177,8 +1206,10 @@ async function runPlan(planned) {
 			const look = LOOKS.find((l) => l.area === 'swap' && l.mode === tool.mode);
 			if (tool.both || (tool.from && !facePhoto)) {
 				const other = { left: 'right', right: 'left' }[tool.from] || null;
+				planStep = true;
 				ok = await submit({ ...look, face: null, samePhoto: true, everyone: false, both: tool.both, person: tool.to || other, sourcePerson: tool.from });
 			} else if (facePhoto) {
+				planStep = true;
 				ok = await submit({ ...look, face: facePhoto, everyone: tool.everyone, person: tool.to });
 			} else {
 				faceTarget = tool.to;
@@ -1187,6 +1218,7 @@ async function runPlan(planned) {
 				return false;
 			}
 		} else {
+			planStep = true;
 			ok = await submit(null, { ...tool, text });
 		}
 		if (!ok) {

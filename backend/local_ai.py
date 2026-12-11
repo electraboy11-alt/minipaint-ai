@@ -1215,9 +1215,10 @@ def edit(prompt: str, image: Image.Image, mask: Image.Image | None, strength: fl
 
 
 def edit_side() -> int:
-    """The long side a whole-picture edit is drawn at: 768 on a graphics card, 512 on the
-    processor, held to the speed's size and the caps of work_side (memory, training)."""
-    side = 512 if device() == "cpu" else 768
+    """The long side a whole-picture edit is drawn at: 768 on a graphics card (640 on one with
+    less than 6 GB, as work_side: 768 filled a 4 GB card), 512 on the processor, held to the
+    speed's size and the caps of work_side (memory, training)."""
+    side = 512 if device() == "cpu" else 640 if gpu()[1] < 6 else 768
     for cap in (SPEEDS[speed()]["side"], _side_cap, side_override, SAFE_SIDE if _safe else None):
         if cap:
             side = min(side, cap)

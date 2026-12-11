@@ -299,6 +299,18 @@ def test_the_brain_makes_a_tool_fixes_its_mistake_and_uses_it_as_a_step(env):
     assert "Konuşma balonu (text)" in again.sent[0][2]["contents"][-1]["parts"][0]["text"]
 
 
+def test_a_tool_used_with_a_param_it_does_not_have_is_sent_back(env):
+    # Otherwise the wrong name is dropped and the balloon says its default ("Selam").
+    gemini = Gemini(turn(call("make_tool", name="Balon", ops=BALLOON, params=["text=Selam"])),
+                    turn(call("use_tool", name="Balon", args='{"yazi": "Naber"}')),
+                    turn(call("use_tool", name="Balon", args='{"text": "Naber"}')),
+                    turn({"text": "Tamam."}))
+    out = plan(env, gemini, "naber balonu", photos=1)
+    refused = gemini.sent[2][2]["contents"][-1]["parts"][0]["functionResponse"]["response"]["error"]
+    assert "yazi" in refused and "text" in refused
+    assert out["steps"] == [{"tool": "use_tool", "name": "Balon", "args": {"text": "Naber"}}]
+
+
 def test_a_tool_that_is_not_saved_cannot_be_used(env):
     gemini = Gemini(turn(call("use_tool", name="hayalet")), turn({"text": "Tamam."}))
     out = plan(env, gemini, "hayalet aracı", photos=1)

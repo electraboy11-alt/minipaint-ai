@@ -487,6 +487,9 @@ def update_install(request: Request) -> dict[str, Any]:
     if app.state.tuning["running"]:
         raise HTTPException(409, "eğitim sürüyor; güncelleme uygulamayı yeniden başlatır ve eğitimi yarıda keser. "
                                  "Eğitim bitince güncelle (sonuçlar saklanır).")
+    if _ai_busy():  # the update stops the worker: the picture being made would be lost
+        raise HTTPException(409, "bilgisayarında bir resim çiziliyor; güncelleme onu yarıda keserdi. "
+                                 "Bitince ya da İptal edince güncelle.")
     try:
         done = updater.install()
     except updater.UpdateError as e:
@@ -717,6 +720,10 @@ async def tool_run(image: UploadFile = File(...), name: str = Form(...), args: s
         raise HTTPException(422, "args must be a JSON object") from None
     if not isinstance(values, dict):
         raise HTTPException(422, "args must be a JSON object")
+    if drawops.unknown_args(tool, values):
+        names = [p["name"] for p in tool.get("params") or []]
+        raise HTTPException(422, f"{tool['name']!r} aracının {drawops.unknown_args(tool, values)} diye bir ayarı yok; "
+                                 f"ayarları: {names or 'yok'}")
     _, _, img = await read_png(image, "image")
     img = img.convert("RGB")
 
@@ -873,10 +880,15 @@ class DiskModel(BaseModel):
     id: str = Field(min_length=3, max_length=200)
 
 
+def _ai_busy() -> bool:
+    """A picture or training is being made on this computer now."""
+    busy = getattr(app.state.local, "progress", None)
+    return bool(callable(busy) and busy().get("busy"))
+
+
 def _not_busy() -> None:
     """Files are not taken away while a picture or training may be reading them."""
-    busy = getattr(app.state.local, "progress", None)
-    if callable(busy) and busy().get("busy"):
+    if _ai_busy():
         raise HTTPException(409, "bir işlem sürüyor; bitince ya da iptal edince temizle")
 
 

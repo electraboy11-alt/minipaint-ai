@@ -537,6 +537,10 @@ def plan(message: str, context: dict[str, Any] | None = None, history: list[dict
                     (t for t in made if t["name"].casefold() == step["name"].casefold()), None)
                 if found is None:
                     step, wrong = None, f"no saved tool named {step['name']!r}; saved: {[t['name'] for t in saved + made] or 'none'}; make it with make_tool first"
+                elif drawops.unknown_args(found, step.get("args") or {}):
+                    names = [p["name"] for p in found.get("params") or []]
+                    step, wrong = None, (f"{found['name']!r} has no param {drawops.unknown_args(found, step.get('args') or {})}; "
+                                         f"its params: {names or 'none'}; call use_tool again with those")
                 else:
                     step["name"] = found["name"]
             if step is None:

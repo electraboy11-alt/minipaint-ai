@@ -493,6 +493,13 @@ def _shape(img: Image.Image, op: dict[str, Any], place: _Place) -> Image.Image:
     return Image.alpha_composite(img, layer)
 
 
+def unknown_args(tool: dict[str, Any], args: dict[str, Any]) -> list[str]:
+    """The names in `args` that are not params of `tool` (they would be dropped without a
+    word, and the tool run with its defaults)."""
+    names = {p["name"] for p in tool.get("params") or []}
+    return [str(k) for k in args if k not in names]
+
+
 def run(image: Image.Image, tool: dict[str, Any], args: dict[str, Any] | None = None,
         face: dict[str, Any] | None = None) -> Image.Image:
     """`tool` (checked again here) run on `image`; `args` fill its params (their defaults

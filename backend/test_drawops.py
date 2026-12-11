@@ -101,6 +101,9 @@ def test_the_page_keeps_tools_from_its_own_origin_and_runs_them(tmp_path):
         out = Image.open(io.BytesIO(base64.b64decode(r.json()["image"])))
         assert out.width > 600 and out.getpixel((0, 0))[0] > 200
         assert own.post("/api/tool", files={"image": ("i.png", buf.getvalue(), "image/png")}, data={"name": "yok"}).status_code == 404
+        wrong = own.post("/api/tool", files={"image": ("i.png", buf.getvalue(), "image/png")},
+                         data={"name": "Kırmızı çerçeve", "args": '{"renk": "mavi"}'})
+        assert wrong.status_code == 422 and "renk" in wrong.json()["detail"]  # not run silently with its defaults
         assert own.delete("/api/tools/kirmizi-cerceve", headers={"origin": "https://evil.example"}).status_code == 403
         assert own.delete("/api/tools/kirmizi-cerceve").status_code == 200
     finally:

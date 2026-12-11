@@ -96,6 +96,14 @@ def test_a_black_picture_says_whether_fp16_overflowed(card, monkeypatch):
         local_ai._checked(overflowing)
 
 
+def test_a_whole_picture_edit_is_drawn_smaller_on_a_small_card(card):
+    local_ai.set_speed("balanced")
+    card("NVIDIA GeForce GTX 1650", 4.0)
+    small = local_ai.edit_side()
+    card("NVIDIA GeForce RTX 3070", 8.0)
+    assert small < local_ai.edit_side()
+
+
 def test_a_picture_black_also_in_full_precision_is_an_error(card):
     card("NVIDIA GeForce GTX 1650", 4.0)
     local_ai.remember_full_precision("test")
