@@ -40,6 +40,7 @@ the backend reports that instead of failing at import.
 
 from __future__ import annotations
 
+import contextlib
 import gc
 import importlib.util
 import io
@@ -50,6 +51,7 @@ import sys
 import tempfile
 import threading
 import time
+from collections.abc import Iterator
 from typing import Any
 
 from PIL import Image, ImageChops
@@ -814,7 +816,8 @@ def vae_in_full_precision(pipe: Any) -> bool:
         # Where a NaN starts, for the log: already in what the model made, or in the decoding.
         if not torch.isfinite(z).all():
             _note("NaN in the model's latents before decoding: the model (not the decoder) went wrong in fp16")
-        out = decode(z.to(torch.float32), *args, **kwargs)
+        with cudnn_on():
+            out = decode(z.to(torch.float32), *args, **kwargs)
         sample = out[0] if isinstance(out, tuple) else getattr(out, "sample", None)
         if isinstance(sample, torch.Tensor) and torch.isfinite(z).all() and not torch.isfinite(sample).all():
             _note("NaN made by the decoder from finite latents")
@@ -827,7 +830,8 @@ def vae_in_full_precision(pipe: Any) -> bool:
                 setattr(dist, name, value.to(half))
 
     def wide_encode(x: Any, *args: Any, **kwargs: Any) -> Any:
-        out = encode(x.to(torch.float32), *args, **kwargs)
+        with cudnn_on():
+            out = encode(x.to(torch.float32), *args, **kwargs)
         narrow(out[0] if isinstance(out, tuple) else out.latent_dist)
         return out
 
@@ -835,6 +839,24 @@ def vae_in_full_precision(pipe: Any) -> bool:
     vae._full_precision = True
     _note("picture decoder (VAE) in fp32, the rest of the model in fp16")
     return True
+
+
+@contextlib.contextmanager
+def cudnn_on() -> Iterator[None]:
+    """cuDNN on for a part that runs in fp32 (the picture decoder), also where it was turned
+    off for the fp16 model (cudnn_off_for_fp16): its NaN is in fp16 kernels only. Without
+    cuDNN, PyTorch's own convolution unfolds the picture into a buffer first, about 1.8 GB in
+    the decoder's last layers at 640 px: on a 4 GB card that spilled into the computer's
+    memory, the computer froze and Windows reset the card (a user's report)."""
+    import torch
+
+    cudnn = torch.backends.cudnn
+    was = cudnn.enabled
+    cudnn.enabled = True
+    try:
+        yield
+    finally:
+        cudnn.enabled = was
 
 
 def _ease(pipe: Any) -> None:

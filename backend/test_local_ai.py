@@ -1075,9 +1075,20 @@ def test_the_picture_decoder_runs_in_full_precision_inside_a_half_precision_mode
     assert local_ai.vae_in_full_precision(pipe)
     assert next(vae.parameters()).dtype == torch.float32
     picture = torch.rand(1, 3, 16, 16, dtype=torch.bfloat16)
-    latents = vae.encode(picture).latent_dist.sample()
-    assert latents.dtype == torch.bfloat16
-    assert vae.decode(latents).sample.dtype == torch.float32
+    cudnn = torch.backends.cudnn
+    before, seen = cudnn.enabled, []
+    for part in (vae.encoder, vae.decoder):
+        part.register_forward_pre_hook(lambda *_: seen.append(cudnn.enabled))
+    try:
+        # cuDNN off for the fp16 model (cudnn_off_for_fp16); the fp32 decoder still has it:
+        # without, its convolutions took ~1.8 GB more at 640 px and a 4 GB card was reset.
+        cudnn.enabled = False
+        latents = vae.encode(picture).latent_dist.sample()
+        assert latents.dtype == torch.bfloat16
+        assert vae.decode(latents).sample.dtype == torch.float32
+        assert seen == [True, True] and cudnn.enabled is False
+    finally:
+        cudnn.enabled = before
     assert not local_ai.vae_in_full_precision(pipe)  # once is enough
 
 
