@@ -574,6 +574,8 @@ def _load(kind: str, model: str, loader: Any, download: bool = True) -> Any:
     dtype = torch.float32 if fp32 else torch.float16
     if dev == "cuda" and needs_cudnn_benchmark(gpu()[0]):
         torch.backends.cudnn.benchmark = True
+        if not fp32:
+            attention_in_full_precision()
     pipe = _from_pretrained(loader, model, dtype, dev, download)
     if kind == "inpaint":
         # DPM++ 2M Karras: as good in 20 steps as the default sampler in 30 or more.
@@ -742,6 +744,43 @@ def _place(pipe: Any, dev: str, fp32: bool) -> None:
     pipe.to(dev)
 
 
+def attention_in_full_precision() -> bool:
+    """Attention worked out in fp32 inside the fp16 model, for GTX 16 cards.
+
+    On these cards the model's attention overflows in fp16 (a user's log: NaN in the picture
+    with the decoder already in fp32, then a black result). Every attention in diffusers, the
+    face identity adapter's and the ControlNets' included, calls
+    torch.nn.functional.scaled_dot_product_attention, so that one function is wrapped: fp16
+    inputs are widened, the answer narrowed back. It costs a few tens of MB on the card and
+    some speed, not the several GB of a whole model in fp32. True when it was wrapped now."""
+    try:
+        import torch
+        import torch.nn.functional as functional
+    except ImportError:
+        return False
+
+    sdpa = getattr(functional, "scaled_dot_product_attention", None)
+    if sdpa is None or getattr(sdpa, "_full_precision", False):
+        return False
+
+    def wide_sdpa(query: Any, key: Any, value: Any, *args: Any, **kwargs: Any) -> Any:
+        if query.dtype != torch.float16:
+            return sdpa(query, key, value, *args, **kwargs)
+        mask = kwargs.get("attn_mask")
+        if isinstance(mask, torch.Tensor) and mask.dtype == torch.float16:
+            kwargs["attn_mask"] = mask.float()
+        if args and isinstance(args[0], torch.Tensor) and args[0].dtype == torch.float16:
+            args = (args[0].float(), *args[1:])
+        return sdpa(query.float(), key.float(), value.float(), *args, **kwargs).to(torch.float16)
+
+    wide_sdpa._full_precision = True  # type: ignore[attr-defined]
+    functional.scaled_dot_product_attention = wide_sdpa
+    # Matrix products in fp16 also add up in fp32, not in fp16, on these cards.
+    torch.backends.cuda.matmul.allow_fp16_reduced_precision_reduction = False
+    _note("attention in fp32 inside the fp16 model (GTX 16 card)")
+    return True
+
+
 def vae_in_full_precision(pipe: Any) -> bool:
     """The picture decoder (VAE) in fp32 while the rest of the model stays in fp16.
 
@@ -763,7 +802,14 @@ def vae_in_full_precision(pipe: Any) -> bool:
     decode, encode = vae.decode, vae.encode
 
     def wide_decode(z: Any, *args: Any, **kwargs: Any) -> Any:
-        return decode(z.to(torch.float32), *args, **kwargs)
+        # Where a NaN starts, for the log: already in what the model made, or in the decoding.
+        if not torch.isfinite(z).all():
+            _note("NaN in the model's latents before decoding: the model (not the decoder) went wrong in fp16")
+        out = decode(z.to(torch.float32), *args, **kwargs)
+        sample = out[0] if isinstance(out, tuple) else getattr(out, "sample", None)
+        if isinstance(sample, torch.Tensor) and torch.isfinite(z).all() and not torch.isfinite(sample).all():
+            _note("NaN made by the decoder from finite latents")
+        return out
 
     def narrow(dist: Any) -> None:
         for name in ("parameters", "mean", "logvar", "std", "var"):

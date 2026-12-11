@@ -1049,3 +1049,20 @@ def test_the_picture_decoder_runs_in_full_precision_inside_a_half_precision_mode
     assert latents.dtype == torch.bfloat16
     assert vae.decode(latents).sample.dtype == torch.float32
     assert not local_ai.vae_in_full_precision(pipe)  # once is enough
+
+
+def test_attention_in_a_half_precision_model_is_worked_out_in_full_precision(monkeypatch):
+    # GTX 16 cards: fp16 attention overflowed into NaN. Wrapped, it is computed in fp32 and
+    # handed back in fp16, so the model around it is unchanged.
+    torch = pytest.importorskip("torch")
+    import torch.nn.functional as functional
+
+    seen = []
+    monkeypatch.setattr(functional, "scaled_dot_product_attention",
+                        lambda q, k, v, *a, **kw: seen.append(q.dtype) or (q.float() @ k.float().transpose(-1, -2)).softmax(-1) @ v.float())
+    monkeypatch.setattr(torch.backends.cuda.matmul, "allow_fp16_reduced_precision_reduction", True)
+    assert local_ai.attention_in_full_precision()
+    q = torch.full((1, 1, 2, 4), 300.0, dtype=torch.float16)  # q·k = 360000: past fp16's 65504
+    out = functional.scaled_dot_product_attention(q, q, q)
+    assert seen == [torch.float32] and out.dtype == torch.float16 and torch.isfinite(out).all()
+    assert not local_ai.attention_in_full_precision()  # once is enough
