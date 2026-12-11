@@ -304,3 +304,8 @@ textarea:focus { outline: none; }
 	border: 1px solid var(--border, #555);
 	border-radius: 6px;
 }
+.msg .cancel-btn {
+	margin-top: 6px; padding: 4px 14px; border-radius: 999px; border: 1px solid currentColor;
+	background: transparent; color: inherit; font: inherit; font-size: 0.85rem; cursor: pointer;
+}
+.msg .cancel-btn:disabled { opacity: 0.6; cursor: default; }

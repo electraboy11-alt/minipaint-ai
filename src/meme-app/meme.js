@@ -105,7 +105,18 @@ function watchProgress(el) {
 	bar.setAttribute('aria-label', 'İlerleme');
 	const text = document.createElement('span');
 	text.className = 'note';
-	el.append(bar, text);
+	// Stops the request on this computer (its worker is ended); the request then ends with "iptal edildi".
+	const cancel = document.createElement('button');
+	cancel.type = 'button';
+	cancel.className = 'cancel-btn';
+	cancel.textContent = 'İptal';
+	cancel.hidden = true;
+	cancel.addEventListener('click', () => {
+		cancel.disabled = true;
+		text.textContent = 'İptal ediliyor…';
+		cancelLocal();
+	});
+	el.append(bar, text, cancel);
 	let stopped = false;
 	let firstStep = null;
 	const tick = async () => {
@@ -113,7 +124,8 @@ function watchProgress(el) {
 		let s = null;
 		try { s = await (await fetch(backendUrl() + '/api/progress')).json(); } catch (e) { s = null; }
 		if (stopped) return;
-		if (s && s.busy) {
+		cancel.hidden = !(s && s.busy);
+		if (s && s.busy && !cancel.disabled) {
 			if (s.stage === 'load') {
 				text.textContent = 'Model yükleniyor… (' + Math.round(s.seconds) + ' sn)';
 				bar.hidden = true;
@@ -131,7 +143,16 @@ function watchProgress(el) {
 		setTimeout(tick, 1000);
 	};
 	setTimeout(tick, 700);
-	return () => { stopped = true; };
+	return () => { stopped = true; cancel.remove(); };
+}
+
+/** Asks the backend to stop what this computer is drawing or training. */
+async function cancelLocal() {
+	try {
+		await fetch(backendUrl() + '/api/cancel', { method: 'POST' });
+	} catch (e) {
+		/* the request itself reports how it ended */
+	}
 }
 
 function showError(el, text) {
@@ -2772,6 +2793,8 @@ function renderTuning(s) {
 	const text = $('tune-text');
 	const saved = s.saved && s.saved[mode] && Object.keys(s.saved[mode]).length;
 	$('tune-start').disabled = s.running;
+	$('tune-stop').hidden = !s.running;
+	$('tune-stop').disabled = false;
 	if (s.running) {
 		text.textContent = 'Eğitim sürüyor: deneme ' + (s.trial || 0) + '/' + (s.of || '…')
 			+ (s.trial ? ' · şimdiye kadarki en iyi puan ' + Math.round(s.best * 100) : '') + '. Pencereyi kapatabilirsin, arkada devam eder.';
@@ -2922,6 +2945,12 @@ function showPairs() {
 		}
 	});
 	$('tune-close').addEventListener('click', () => dialog.close());
+	$('tune-stop').addEventListener('click', async () => {
+		$('tune-stop').disabled = true;
+		$('tune-text').textContent = 'Eğitim durduruluyor…';
+		await cancelLocal();
+		refreshTuning();
+	});
 	$('tune-reset').addEventListener('click', () => chooseTuning($('tune-mode').value, null));
 	$('tune-start').addEventListener('click', async () => {
 		const text = $('tune-text');

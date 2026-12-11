@@ -32,6 +32,47 @@ WORKER = [os.path.join(HERE, "local_worker.py")]
 _lock = threading.Lock()
 _proc: subprocess.Popen | None = None
 _log_file: Any = None
+# A request whose worker says nothing (no progress, no answer) for this long is stopped: the
+# worker is ended and the next request starts a new one. Loading a model from a slow disk or
+# downloading one says nothing for minutes, so this is generous (LOCAL_STALL_MINUTES in .env).
+STALL_SECONDS = 15 * 60
+_ended: dict[str, str] = {}  # why the running request's worker was ended: "cancel" or "stall"
+_heard = [0.0]  # when the running request's worker last said something
+
+
+class Cancelled(RuntimeError):
+    """The user stopped the request (cancel)."""
+
+
+def stall_seconds() -> float:
+    try:
+        return max(60.0, float(os.environ.get("LOCAL_STALL_MINUTES", "")) * 60)
+    except ValueError:
+        return STALL_SECONDS
+
+
+def cancel() -> bool:
+    """Stops the running request by ending its worker (the next request starts a new one);
+    False when nothing was running."""
+    proc = _proc
+    if not _status["busy"] or proc is None or proc.poll() is not None:
+        return False
+    _ended["why"] = "cancel"
+    local_ai._note("request cancelled by the user: ending the worker")
+    proc.kill()
+    return True
+
+
+def _watch(proc: subprocess.Popen) -> None:
+    """Ends proc when the request it runs has been silent for stall_seconds()."""
+    limit = stall_seconds()
+    while _status["busy"] and _proc is proc and proc.poll() is None:
+        if time.time() - _heard[0] > limit:
+            _ended["why"] = "stall"
+            local_ai._note(f"worker silent for {limit / 60:.0f} minutes: ending it")
+            proc.kill()
+            return
+        time.sleep(min(5.0, limit / 10))
 
 # Windows exit codes worth naming.
 KNOWN_EXITS = {
@@ -151,11 +192,15 @@ def _answer(request: dict[str, Any]) -> dict[str, Any]:
         proc = _proc
         try:
             assert proc.stdin is not None and proc.stdout is not None
+            _ended.clear()
+            _heard[0] = time.time()
             _status.update(busy=True, stage="start", phase=None, step=0, steps=0, trial=0, of=0, best=0.0, since=time.time())
+            threading.Thread(target=_watch, args=(proc,), daemon=True).start()
             proc.stdin.write((json.dumps(request) + "\n").encode())
             proc.stdin.flush()
             while True:
                 line = proc.stdout.readline()
+                _heard[0] = time.time()
                 if not line or not _report(line):
                     break
         except (BrokenPipeError, OSError):
@@ -165,6 +210,12 @@ def _answer(request: dict[str, Any]) -> dict[str, Any]:
         if not line:
             code = proc.wait(timeout=30)
             _proc = None
+            why = _ended.pop("why", None)
+            if why == "cancel":
+                raise Cancelled("işlem iptal edildi")
+            if why == "stall":
+                raise RuntimeError(f"yapay zekâ işlemi {stall_seconds() / 60:.0f} dakikadır hiç ilerlemiyordu, durduruldu; "
+                                   f"bir daha dene. Son kayıt: {_tail() or '-'}")
             local_ai._note(f"worker died, {exit_reason(code)}")
             raise RuntimeError(f"yapay zekâ işlemi çöktü, {exit_reason(code)}. Son kayıt: {_tail() or '-'}")
     answer = json.loads(line)

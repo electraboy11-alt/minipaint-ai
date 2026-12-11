@@ -463,3 +463,51 @@ def test_the_speed_is_chosen_from_the_app_only(monkeypatch, tmp_path):
     assert client.post("/api/speed", data={"speed": "turbo"}).status_code == 422
     other = client.post("/api/speed", data={"speed": "quality"}, headers={"Origin": "https://evil.example"})
     assert other.status_code == 403 and client.get("/api/speed").json()["speed"] == "fast"
+
+
+def test_a_request_can_be_cancelled_and_the_next_starts_a_new_worker(tmp_path, monkeypatch):
+    """Cancel ends the worker mid-picture: the request says so, the app stays up."""
+    import threading
+    import time
+
+    import local_client
+
+    worker = tmp_path / "slow.py"
+    worker.write_text(
+        "import json, sys, time\n"
+        "sys.stdin.readline()\n"
+        "sys.stdout.write(json.dumps({'progress': 1, 'steps': 20}) + '\\n'); sys.stdout.flush()\n"
+        "time.sleep(60)\n"
+    )
+    monkeypatch.setattr(local_client, "WORKER", [str(worker)])
+    monkeypatch.setattr(local_client, "LOG", str(tmp_path / "worker.log"))
+    monkeypatch.setattr(local_client, "available", lambda: True)
+    monkeypatch.setenv("AI_PROVIDER", "local")
+    assert client.post("/api/cancel").json() == {"cancelled": False}  # nothing running
+    done = {}
+    t = threading.Thread(target=lambda: done.setdefault("r", client.post("/api/generate", json={"prompt": "a cat"})))
+    t.start()
+    for _ in range(200):
+        if client.get("/api/progress").json()["stage"] == "steps":
+            break
+        time.sleep(0.05)
+    assert client.post("/api/cancel").json() == {"cancelled": True}
+    t.join(10)
+    assert done["r"].status_code == 409 and "iptal" in done["r"].json()["detail"]
+    assert local_client._proc is None and not client.get("/api/progress").json()["busy"]
+
+
+def test_a_silent_worker_is_stopped(tmp_path, monkeypatch):
+    """A worker that hangs (no progress, no answer) is ended after the stall limit."""
+    import local_client
+
+    worker = tmp_path / "hang.py"
+    worker.write_text("import sys, time\nsys.stdin.readline()\ntime.sleep(60)\n")
+    monkeypatch.setattr(local_client, "WORKER", [str(worker)])
+    monkeypatch.setattr(local_client, "LOG", str(tmp_path / "worker.log"))
+    monkeypatch.setattr(local_client, "available", lambda: True)
+    monkeypatch.setattr(local_client, "stall_seconds", lambda: 0.5)
+    monkeypatch.setenv("AI_PROVIDER", "local")
+    r = client.post("/api/generate", json={"prompt": "a cat"})
+    assert r.status_code == 502 and "ilerlemiyordu" in r.json()["detail"]
+    assert local_client._proc is None

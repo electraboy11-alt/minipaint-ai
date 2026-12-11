@@ -39,6 +39,7 @@ Endpoints
                       POST /api/brain/settings saves the key, model, on/off (backend/.env)
 - POST /api/local-setup  start setup_local_ai.py (in its own window on Windows)
 - GET  /api/local-setup  {"running", "returncode"} of that setup
+- POST /api/cancel       stop the picture or training being made on this computer
 
 It also serves the pages (meme.html, the editor's index.html and the folders they load), so
 one process runs the whole app at http://localhost:8787/. Only those files are served; the
@@ -202,6 +203,8 @@ def local_call(fn: Callable[[], Any]) -> dict[str, Any]:
     except Exception as e:
         text = f"{type(e).__name__}: {e}"
         # Refused for a reason the user can act on (from the worker: "Blocked: ..."): just that.
+        if type(e).__name__ == "Cancelled":  # the user stopped it (local_client.cancel)
+            raise HTTPException(409, "işlem iptal edildi") from e
         if isinstance(e, local_ai.Blocked) or str(e).startswith("Blocked: "):
             raise HTTPException(422, str(e).removeprefix("Blocked: ")) from e
         if "out of memory" in text.lower():
@@ -851,6 +854,14 @@ def brain_save(request: Request, key: str | None = Form(None), model: str | None
     if key:  # a new key: tried at once, so a wrong one is said here and not at the first plan
         shown["test"] = brain.test(path, app.state.brain_get)
     return shown
+
+
+@app.post("/api/cancel")
+def cancel(request: Request) -> dict[str, Any]:
+    """Stops the picture (or training) being made on this computer: its worker is ended."""
+    check_own_origin(request)
+    stop = getattr(app.state.local, "cancel", None) if provider() == "local" else None
+    return {"cancelled": bool(stop and stop())}
 
 
 @app.get("/api/progress")
