@@ -29,6 +29,8 @@ import time
 import traceback
 import webbrowser
 
+import logs
+
 HOST = "127.0.0.1"
 PORT = int(os.environ.get("PORT", "8787"))
 URL = f"http://localhost:{PORT}/meme.html"
@@ -636,6 +638,8 @@ _crash_log = None
 
 
 def main() -> None:
+    for name in ("launch.log", "local-ai-worker.log", "setup-local.log"):
+        logs.rotate(os.path.join(HERE, name))
     give_streams()
     watch_crashes()
     args = sys.argv[1:]

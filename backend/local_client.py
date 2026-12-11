@@ -18,6 +18,8 @@ import threading
 import time
 from typing import Any
 
+import logs
+
 from PIL import Image
 
 import local_ai
@@ -67,6 +69,7 @@ def python() -> str:
 def _start() -> subprocess.Popen:
     global _log_file
     if _log_file is None or _log_file.closed:
+        logs.rotate(LOG)
         _log_file = open(LOG, "ab")
     _log_file.write(time.strftime("\n%Y-%m-%d %H:%M:%S worker start\n").encode())
     _log_file.flush()

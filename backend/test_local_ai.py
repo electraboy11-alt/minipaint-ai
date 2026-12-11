@@ -15,6 +15,8 @@ def card(monkeypatch, tmp_path):
     monkeypatch.setattr(local_ai, "device", lambda: "cuda")
     monkeypatch.delenv("LOCAL_GEN_MODEL", raising=False)
     monkeypatch.setattr(local_ai, "unload", lambda: None)
+    monkeypatch.setattr(local_ai, "total_ram_gb", lambda: 16.0)
+    monkeypatch.delenv("LOCAL_FP32", raising=False)
 
     def use(name: str, gb: float) -> None:
         monkeypatch.setattr(local_ai, "gpu", lambda: (name, gb))
@@ -43,6 +45,20 @@ def test_a_black_picture_is_retried_in_full_precision_and_remembered(card):
     assert not local_ai.is_black(out)
     assert local_ai.full_precision()  # kept for the next start
     assert local_ai.gen_model() == "stabilityai/sd-turbo"
+
+
+def test_a_computer_short_of_memory_is_not_switched_to_full_precision(card, monkeypatch):
+    # fp32 doubles the models in memory: on 8 GB it froze the whole computer, every picture.
+    card("NVIDIA GeForce GTX 1650", 4.0)
+    monkeypatch.setattr(local_ai, "total_ram_gb", lambda: 8.0)
+    results = iter([picture(0), picture(120)])
+    with pytest.raises(RuntimeError, match="fp32"):
+        local_ai._checked(lambda: next(results))
+    assert not local_ai.full_precision()
+    local_ai.remember_full_precision("an earlier version")  # remembered before this fix
+    assert not local_ai.full_precision()
+    monkeypatch.setenv("LOCAL_FP32", "1")  # asked for by hand: kept
+    assert local_ai.full_precision()
 
 
 def test_a_picture_black_also_in_full_precision_is_an_error(card):
@@ -948,3 +964,16 @@ def test_a_small_card_pauses_between_steps_and_a_big_one_does_not(card):
     assert local_ai._pause() > 0 and "callback_on_step_end" in local_ai._progress(object())
     card("NVIDIA GeForce RTX 4090", 24.0)
     assert local_ai._pause() == 0
+
+
+def test_a_grown_log_is_set_aside_and_a_small_one_kept(tmp_path):
+    import logs
+
+    big, small = tmp_path / "launch.log", tmp_path / "local-ai-worker.log"
+    big.write_bytes(b"x" * 2000)
+    small.write_bytes(b"y" * 10)
+    logs.rotate(str(big), limit=1000)
+    logs.rotate(str(small), limit=1000)
+    logs.rotate(str(tmp_path / "none.log"), limit=1000)  # no log yet: nothing happens
+    assert not big.exists() and (tmp_path / "launch.1.log").stat().st_size == 2000
+    assert small.read_bytes() == b"y" * 10

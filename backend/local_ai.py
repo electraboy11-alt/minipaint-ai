@@ -244,7 +244,21 @@ def full_precision() -> bool:
     """fp32 instead of fp16: on the processor, after a black picture in fp16, or when asked
     (LOCAL_FP32=1 in .env: to see whether a fault that is not a whole black picture, a dark
     patch or band, comes from the card's half-precision maths; slower, needs more memory)."""
-    return device() == "cpu" or bool(_state().get("fp32")) or os.getenv("LOCAL_FP32", "").strip() == "1"
+    if device() == "cpu" or os.getenv("LOCAL_FP32", "").strip() == "1":
+        return True
+    # Remembered after a black picture, but only where the memory allows it: an earlier version
+    # switched 8 GB computers to fp32 for good, and they then froze on every picture.
+    return bool(_state().get("fp32")) and fp32_affordable()
+
+
+# fp32 doubles the models in memory; with less than this the computer runs out and freezes.
+FP32_RAM_GB = 12.0
+
+
+def fp32_affordable() -> bool:
+    """Whether this computer has the memory to switch to fp32 by itself (0: memory unknown)."""
+    total = total_ram_gb()
+    return total == 0 or total >= FP32_RAM_GB
 
 
 def needs_cudnn_benchmark(name: str) -> bool:
@@ -623,7 +637,18 @@ def _ease(pipe: Any) -> None:
     driver (the screen flickers and a sound plays)."""
     if device() != "cuda" or gpu()[1] >= 6:
         return
-    for ease in ("enable_attention_slicing", "enable_vae_slicing"):
+    # Attention in pieces only without PyTorch's own memory-saving attention (SDPA, PyTorch 2):
+    # with it, slicing only slows the model down, and it clashes with the face identity
+    # adapter's attention (a slice_size error in a user's log, after which faces were not drawn again).
+    eases = ["enable_vae_slicing"]
+    try:
+        import torch.nn.functional as functional
+
+        if not hasattr(functional, "scaled_dot_product_attention"):
+            eases.insert(0, "enable_attention_slicing")
+    except ImportError:
+        pass
+    for ease in eases:
         fn = getattr(pipe, ease, None)
         if callable(fn):
             try:
@@ -775,6 +800,14 @@ def _checked(make: Any, drawn: Any = lambda out: out) -> Any:
     out = _make(make)
     _note(f"picture made ({memory()})")
     if is_black(drawn(out)) and device() == "cuda" and not full_precision():
+        if not fp32_affordable():
+            _note(f"black picture in fp16; not switching to fp32 with {total_ram_gb():.0f} GB memory")
+            raise RuntimeError(
+                "model boş (siyah) bir resim üretti: ekran kartının yarım hassasiyet (fp16) hatası. Bu bilgisayarın "
+                f"belleği ({total_ram_gb():.0f} GB) tam hassasiyete (fp32) yetmediği için kendiliğinden geçilmedi; "
+                "geçseydi bilgisayar donabilirdi. Bir kez daha dene; sık oluyorsa backend/.env dosyasına LOCAL_FP32=1 "
+                "yazabilirsin, ama o zaman diğer programları kapat (the model returned a black picture)"
+            )
         remember_full_precision("a black picture in fp16")
         unload()
         out = _make(make)
