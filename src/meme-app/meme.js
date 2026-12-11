@@ -7,6 +7,7 @@
 import { LINE_HEIGHT, MAX_BOX_SHARE, MAX_SIZE_SHARE, fit_caption } from '../js/libs/meme-fit.js';
 import { route, faceFrom, people, swapSays, wantsBrain, wantsErase, fromBrain, mergeCaption, recipeIn, capitals, EFFECTS, EXPRESSIONS, localPlan } from './router.js';
 import { readZip, sortPack } from './pack.js';
+import { endedByUser } from './ended.js';
 
 const BACKEND_KEY = 'ai_backend_url';
 // Served by the backend itself (the desktop launcher): talk to the same address. Served by
@@ -160,6 +161,19 @@ function showError(el, text) {
 	el.removeAttribute('aria-label');
 	el.textContent = text;
 	scrollDown();
+}
+
+/** A request that gave no picture: an error, or a quiet note when the user stopped it. */
+function showFailure(el, e) {
+	if (e && e.cancelled) {
+		el.className = 'msg bot';
+		el.removeAttribute('aria-label');
+		el.textContent = 'İptal ettin, bir şey değişmedi.';
+		el.setAttribute('role', 'status');
+		scrollDown();
+		return;
+	}
+	showError(el, (e && e.message) || String(e));
 }
 
 function showNote(el) {
@@ -326,6 +340,11 @@ async function callBackend(path, options) {
 	try { j = await r.json(); } catch (e) { j = null; }
 	if (!r.ok) {
 		const detail = j && j.detail ? (typeof j.detail === 'string' ? j.detail : JSON.stringify(j.detail)) : 'HTTP ' + r.status;
+		if (endedByUser(r.status, detail)) {
+			const stopped = new Error('İptal ettin.');
+			stopped.cancelled = true;
+			throw stopped;
+		}
 		throw new Error('İstek başarısız: ' + detail);
 	}
 	if (!j || !j.image) throw new Error('Sunucu görsel döndürmedi.');
@@ -648,7 +667,7 @@ async function submit(chosen = null, planned = null) {
 			}
 		}
 	} catch (e) {
-		showError(el, e.message || String(e));
+		showFailure(el, e);
 	} finally {
 		stopProgress();
 		busy = false;
@@ -2158,7 +2177,7 @@ $('fit-done').addEventListener('click', async () => {
 		showResult(el, canvas, 'Yapay zekâ sonucu: kafa ayarlandı');
 		showNote(el);
 	} catch (e) {
-		showError(el, e.message || String(e));
+		showFailure(el, e);
 	} finally {
 		stopProgress();
 		busy = false;

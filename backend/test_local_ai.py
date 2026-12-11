@@ -41,7 +41,7 @@ def test_small_cards_use_the_small_model_in_half_precision(card):
 def test_a_black_picture_is_retried_in_full_precision_and_remembered(card):
     card("NVIDIA GeForce RTX 3050", 8.0)
     assert local_ai.gen_model() == "stabilityai/sdxl-turbo"
-    results = iter([picture(0), picture(120)])
+    results = iter([picture(0), picture(0), picture(120)])  # black, black the safe way too, then fp32
     out = local_ai._checked(lambda: next(results))
     assert not local_ai.is_black(out)
     assert local_ai.full_precision()  # kept for the next start
@@ -53,7 +53,7 @@ def test_a_computer_short_of_memory_is_not_switched_to_full_precision(card, monk
     card("NVIDIA GeForce GTX 1650", 4.0)
     monkeypatch.setattr(local_ai, "total_ram_gb", lambda: 8.0)
     monkeypatch.setattr(local_ai, "cudnn_off_for_fp16", lambda: False)  # tried before, see below
-    results = iter([picture(0), picture(120)])
+    results = iter([picture(0), picture(0), picture(120)])
     with pytest.raises(RuntimeError, match="fp32"):
         local_ai._checked(lambda: next(results))
     assert not local_ai.full_precision()
@@ -61,6 +61,39 @@ def test_a_computer_short_of_memory_is_not_switched_to_full_precision(card, monk
     assert not local_ai.full_precision()
     monkeypatch.setenv("LOCAL_FP32", "1")  # asked for by hand: kept
     assert local_ai.full_precision()
+
+
+def test_a_black_picture_is_drawn_again_smaller_before_anything_else(card, monkeypatch):
+    # 8 GB of memory: no fp32. The retry is the safe way: smaller, and in one pass.
+    card("NVIDIA GeForce GTX 1650", 4.0)
+    monkeypatch.setattr(local_ai, "total_ram_gb", lambda: 8.0)
+    monkeypatch.setattr(local_ai, "cudnn_off_for_fp16", lambda: False)
+    sides, edits = [], []
+
+    def make():
+        sides.append(local_ai.work_side())
+        edits.append(local_ai.edit_side())
+        return picture(0 if len(sides) == 1 else 120)
+
+    out = local_ai._checked(make)
+    assert not local_ai.is_black(out) and not local_ai.full_precision()
+    assert sides[1] < sides[0] and edits[1] < edits[0]
+    assert local_ai.work_side() == sides[0]  # only that retry
+
+
+def test_a_black_picture_says_whether_fp16_overflowed(card, monkeypatch):
+    card("NVIDIA GeForce GTX 1650", 4.0)
+    monkeypatch.setattr(local_ai, "total_ram_gb", lambda: 8.0)
+    monkeypatch.setattr(local_ai, "cudnn_off_for_fp16", lambda: False)
+    with pytest.raises(RuntimeError, match="NaN kaydı yok"):
+        local_ai._checked(lambda: picture(0))
+
+    def overflowing():
+        local_ai._note("NaN in the model's latents before decoding")
+        return picture(0)
+
+    with pytest.raises(RuntimeError, match=r"taştı \(NaN\)"):
+        local_ai._checked(overflowing)
 
 
 def test_a_picture_black_also_in_full_precision_is_an_error(card):

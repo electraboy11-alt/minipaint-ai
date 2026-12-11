@@ -602,3 +602,15 @@ def test_a_blurred_face_has_less_detail():
     kps = [[80, 90], [120, 90], [100, 110], [85, 130], [115, 130]]
     soft = cv2.resize(cv2.resize(rgb, (50, 50), interpolation=cv2.INTER_AREA), (200, 200))
     assert faceswap.face_detail(soft, kps) < faceswap.face_detail(rgb, kps)
+
+
+def test_the_pose_is_drawn_the_same_from_an_array_or_a_list_of_points():
+    # The head's points come as a numpy array (face_points) or, from jaw_guide and older
+    # callers, as pairs: the pose ControlNet must get the same picture either way, never a
+    # tuple where a tensor or array is wanted.
+    pts = np.array([[20.0 + i, 30.0 + (i % 5)] for i in range(68)], dtype=np.float32)
+    box, size = (10, 20, 110, 120), (64, 64)
+    a = faceswap.pose_image(pts, box, size)
+    b = faceswap.pose_image([tuple(p) for p in pts.tolist()], box, size)
+    assert a.size == size and a.mode == "RGB"
+    assert a.tobytes() == b.tobytes() and a.getbbox() is not None

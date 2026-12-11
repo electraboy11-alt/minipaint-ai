@@ -1001,7 +1001,7 @@ def work_side() -> int:
     chosen = SPEEDS[speed()]
     if chosen["side"]:
         side = min(side, chosen["side"])
-    for cap in (_side_cap, side_override):
+    for cap in (_side_cap, side_override, SAFE_SIDE if _safe else None):
         if cap:
             side = min(side, cap)
     return side
@@ -1074,24 +1074,55 @@ def _precision_guards() -> list[str]:
     return [f"attention fp32: {'on' if on else 'off'}", f"cuDNN: {'off' if cudnn is False else 'on'}", *seen]
 
 
+# After a black picture in fp16 the picture is drawn once more the safe way before anything
+# else: cuDNN off (GTX 16 cards, cudnn_off_for_fp16), the decoder in fp32 as always, smaller
+# (SAFE_SIDE) and in one pass (no last touch, _refine). Only then full precision, and only on
+# a computer with the memory for it (fp32_affordable): on 8 GB fp32 froze the whole computer.
+SAFE_SIDE = 448
+_safe = False
+
+
+def _safe_make(make: Any) -> Any:
+    """make() drawn the safe way (see SAFE_SIDE)."""
+    global _safe
+    was = _safe
+    _safe = True
+    try:
+        return _make(make)
+    finally:
+        _safe = was
+
+
+def _black_cause() -> str:
+    """Why a picture came out black, in words, from what the fp32 guards saw (_precision_notes)."""
+    if any("NaN" in n for n in _precision_notes):
+        return "ekran kartının yarım hassasiyet (fp16) hesabı taştı (NaN)"
+    return "nedeni görülemedi (NaN kaydı yok)"
+
+
 def _checked(make: Any, drawn: Any = lambda out: out) -> Any:
     """Runs make() (which fetches its pipeline itself; see _make for running out of memory)
-    and handles a black result: once more in full precision, then an error. drawn(out) is
-    the part the model drew."""
+    and handles a black result: once more the safe way (SAFE_SIDE), then in full precision
+    where the computer has the memory, then an error. drawn(out) is the part the model drew.
+    A picture hidden by the safety checker is not handled here: _fill refuses it (Blocked)."""
     _note("making a picture")
     _precision_notes.clear()
     out = _make(make)
     _note(f"picture made ({memory()})")
-    if is_black(drawn(out)) and device() == "cuda" and not full_precision() and cudnn_off_for_fp16():
-        out = _make(make)
+    if is_black(drawn(out)) and device() == "cuda" and not full_precision():
+        cudnn = cudnn_off_for_fp16()
+        _note(f"black picture in fp16 ({_black_cause()}): drawn again at most {SAFE_SIDE} px in one pass"
+              f"{', cuDNN off' if cudnn else ''}")
+        out = _safe_make(make)
     if is_black(drawn(out)) and device() == "cuda" and not full_precision():
         if not fp32_affordable():
-            _note(f"black picture in fp16; not switching to fp32 with {total_ram_gb():.0f} GB memory")
+            _note(f"black picture in fp16 also the safe way; not switching to fp32 with {total_ram_gb():.0f} GB memory")
             raise RuntimeError(
-                "model boş (siyah) bir resim üretti: ekran kartının yarım hassasiyet (fp16) hatası. Bu bilgisayarın "
-                f"belleği ({total_ram_gb():.0f} GB) tam hassasiyete (fp32) yetmediği için kendiliğinden geçilmedi; "
-                "geçseydi bilgisayar donabilirdi. Bir kez daha dene; sık oluyorsa backend/.env dosyasına LOCAL_FP32=1 "
-                "yazabilirsin, ama o zaman diğer programları kapat (the model returned a black picture"
+                f"model boş (siyah) bir resim üretti, güvenli ayarla ({SAFE_SIDE} piksel, tek geçiş) yeniden "
+                f"denendiğinde de. Neden: {_black_cause()}. Bu bilgisayarın belleği ({total_ram_gb():.0f} GB) tam "
+                "hassasiyete (fp32) yetmediği için kendiliğinden geçilmedi; geçseydi bilgisayar donabilirdi. Bir kez "
+                "daha dene; sık oluyorsa backend/.env dosyasına LOCAL_FP32=1 yazabilirsin, ama o zaman diğer "
+                "programları kapat (the model returned a black picture"
                 + "".join("; " + n for n in _precision_guards()) + ")"
             )
         remember_full_precision("a black picture in fp16")
@@ -1127,7 +1158,7 @@ def generate(prompt: str, api_size: str) -> bytes:
     def make() -> Image.Image:
         pipe = _text2img()
         turbo = _is_turbo(gen_model())
-        w, h = size_for(api_size if api_size != "auto" else "1024x1024", side)
+        w, h = size_for(api_size if api_size != "auto" else "1024x1024", min(side, SAFE_SIDE) if _safe else side)
         return pipe(
             prompt=prompt,
             width=w,
@@ -1187,7 +1218,7 @@ def edit_side() -> int:
     """The long side a whole-picture edit is drawn at: 768 on a graphics card, 512 on the
     processor, held to the speed's size and the caps of work_side (memory, training)."""
     side = 512 if device() == "cpu" else 768
-    for cap in (SPEEDS[speed()]["side"], _side_cap, side_override):
+    for cap in (SPEEDS[speed()]["side"], _side_cap, side_override, SAFE_SIDE if _safe else None):
         if cap:
             side = min(side, cap)
     return side
@@ -1284,7 +1315,7 @@ def _fill(prompt: str, rgb: Image.Image, mask: Image.Image, strength: float | No
     if flagged:
         _refuse_hidden(None)
     drawn = result.images[0]
-    if (refine and dedicated and chosen["refine"] and (strength is None or strength > REFINE_STRENGTH + 0.15)
+    if (refine and dedicated and chosen["refine"] and not _safe and (strength is None or strength > REFINE_STRENGTH + 0.15)
             and os.environ.get("LOCAL_REFINE", "1") != "0"):
         drawn = _refine(pipe, prompt, drawn, crop, crop_area, w, h, person.crop(box) if control is not None else None,
                         face * (w / crop.size[0]) ** 2 if face else None, lines, identity)

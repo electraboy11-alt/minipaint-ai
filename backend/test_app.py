@@ -483,6 +483,8 @@ def test_a_request_can_be_cancelled_and_the_next_starts_a_new_worker(tmp_path, m
     monkeypatch.setattr(local_client, "LOG", str(tmp_path / "worker.log"))
     monkeypatch.setattr(local_client, "available", lambda: True)
     monkeypatch.setenv("AI_PROVIDER", "local")
+    notes = []
+    monkeypatch.setattr(local_client.local_ai, "_note", notes.append)
     assert client.post("/api/cancel").json() == {"cancelled": False}  # nothing running
     done = {}
     t = threading.Thread(target=lambda: done.setdefault("r", client.post("/api/generate", json={"prompt": "a cat"})))
@@ -493,7 +495,8 @@ def test_a_request_can_be_cancelled_and_the_next_starts_a_new_worker(tmp_path, m
         time.sleep(0.05)
     assert client.post("/api/cancel").json() == {"cancelled": True}
     t.join(10)
-    assert done["r"].status_code == 409 and "iptal" in done["r"].json()["detail"]
+    assert done["r"].status_code == 409 and done["r"].json()["detail"] == backend.CANCELLED  # the page's ended.js matches it
+    assert any("ended: cancelled by the user" in line for line in notes)  # apart from model errors in the log
     assert local_client._proc is None and not client.get("/api/progress").json()["busy"]
 
 
@@ -598,6 +601,12 @@ def test_on_windows_the_worker_runs_without_expandable_segments(monkeypatch):
     assert "PYTORCH_CUDA_ALLOC_CONF" not in local_client.worker_env(windows=True)
     assert "expandable_segments" in local_client.worker_env(windows=False)["PYTORCH_CUDA_ALLOC_CONF"]
     monkeypatch.setenv("PYTORCH_CUDA_ALLOC_CONF", "max_split_size_mb:128")  # the person's own setting stays
+    assert local_client.worker_env(windows=True)["PYTORCH_CUDA_ALLOC_CONF"] == "max_split_size_mb:128"
+    # Set in .env or Windows: taken out on Windows all the same, the rest kept.
+    monkeypatch.setattr(local_client.local_ai, "_note", lambda line: None)
+    monkeypatch.setenv("PYTORCH_CUDA_ALLOC_CONF", "expandable_segments:True")
+    assert "PYTORCH_CUDA_ALLOC_CONF" not in local_client.worker_env(windows=True)
+    monkeypatch.setenv("PYTORCH_CUDA_ALLOC_CONF", "max_split_size_mb:128, expandable_segments:True")
     assert local_client.worker_env(windows=True)["PYTORCH_CUDA_ALLOC_CONF"] == "max_split_size_mb:128"
 
 

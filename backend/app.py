@@ -108,6 +108,10 @@ def default_client() -> Any:
     return OpenAI(api_key=key)
 
 
+# The answer to a request the user stopped; the page matches it (src/meme-app/ended.js) and
+# shows a note, not an error.
+CANCELLED = "işlem iptal edildi"
+
 app = FastAPI(title="miniPaint AI backend")
 
 
@@ -204,8 +208,8 @@ def local_call(fn: Callable[[], Any]) -> dict[str, Any]:
     except Exception as e:
         text = f"{type(e).__name__}: {e}"
         # Refused for a reason the user can act on (from the worker: "Blocked: ..."): just that.
-        if type(e).__name__ == "Cancelled":  # the user stopped it (local_client.cancel)
-            raise HTTPException(409, "işlem iptal edildi") from e
+        if type(e).__name__ == "Cancelled":  # the user stopped it (local_client.cancel): not a model error
+            raise HTTPException(409, CANCELLED) from e
         if isinstance(e, local_ai.Blocked) or str(e).startswith("Blocked: "):
             raise HTTPException(422, str(e).removeprefix("Blocked: ")) from e
         if "out of memory" in text.lower():

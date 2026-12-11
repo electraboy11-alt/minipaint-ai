@@ -110,11 +110,24 @@ def python() -> str:
 def worker_env(windows: bool) -> dict:
     """The worker's environment. Elsewhere expandable segments reduce CUDA allocator
     fragmentation; on Windows PyTorch's expandable segments fail inside the allocator
-    ("!handles_.at(i) INTERNAL ASSERT FAILED ... CUDACachingAllocator.cpp"), so they are left off
-    there unless the person sets PYTORCH_CUDA_ALLOC_CONF themselves."""
+    ("!handles_.at(i) INTERNAL ASSERT FAILED ... CUDACachingAllocator.cpp:487", PyTorch 2.14
+    with CUDA 13), so there they are taken out even of a PYTORCH_CUDA_ALLOC_CONF set in .env
+    or Windows; the person's other allocator settings stay."""
     env = os.environ.copy()
     if not windows:
         env.setdefault("PYTORCH_CUDA_ALLOC_CONF", "expandable_segments:True")
+        return env
+    conf = env.get("PYTORCH_CUDA_ALLOC_CONF")
+    if conf is not None:
+        parts = [p.strip() for p in conf.split(",") if p.strip()]
+        kept = [p for p in parts if p.split(":")[0].strip().lower() != "expandable_segments"]
+        if len(kept) != len(parts):
+            local_ai._note(f"PYTORCH_CUDA_ALLOC_CONF={conf}: expandable_segments left out on Windows "
+                           "(it fails inside PyTorch's CUDA allocator there)")
+        if kept:
+            env["PYTORCH_CUDA_ALLOC_CONF"] = ",".join(kept)
+        else:
+            del env["PYTORCH_CUDA_ALLOC_CONF"]
     return env
 
 
@@ -225,8 +238,10 @@ def _answer(request: dict[str, Any]) -> dict[str, Any]:
             _proc = None
             why = _ended.pop("why", None)
             if why == "cancel":
+                local_ai._note("request ended: cancelled by the user (not a model error)")
                 raise Cancelled("işlem iptal edildi")
             if why == "stall":
+                local_ai._note(f"request ended: no progress for {stall_seconds() / 60:.0f} minutes, the worker was stopped")
                 raise RuntimeError(f"yapay zekâ işlemi {stall_seconds() / 60:.0f} dakikadır hiç ilerlemiyordu, durduruldu; "
                                    f"bir daha dene. Son kayıt: {_tail() or '-'}")
             local_ai._note(f"worker died, {exit_reason(code)}")
