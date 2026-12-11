@@ -674,9 +674,11 @@ HAIR_ROOM = 0.35  # short hair: how far past the old head's outline (eye distanc
 CHIN_ROOM = -0.3
 FADE = 0.15  # how far inside the head (eye distances) the swapped face fades out (see heads)
 # The swapped face reaches this far above the eyes (eye distances), fading out over the
-# second. From 0.45 the swapper's fringe came in over the brows as a dark slab (a user's meme);
-# at 0.2 it did not, and the face read as alike (ArcFace 0.822 -> 0.824).
-BELOW_TOP, BELOW_FADE = 0.2, 0.3
+# second. From 0.45 the swapper's fringe came in over the brows as a dark slab (a user's meme).
+# Lower takes the brows' identity away: on two drawings of that meme, 0.2 read less alike to
+# the independent judge (SFace 90 -> 79, 68 -> 65); 0.35 kept the slab out and read as alike
+# or more (SFace 90 and 71, ArcFace raw 0.822 -> 0.837, 0.833 -> 0.829).
+BELOW_TOP, BELOW_FADE = 0.35, 0.3
 
 
 def heads(target: Image.Image, source: Image.Image, everyone: bool = False, person: str | None = None,
