@@ -558,3 +558,15 @@ def test_the_desktop_icon_under_the_old_name_takes_the_new_one(tmp_path, monkeyp
     launch.rename_old_shortcuts(str(tmp_path))
     assert (tmp_path / (launch.NAME + ".lnk")).read_bytes() == b"link"
     assert len(list(tmp_path.iterdir())) == 1
+
+
+def test_a_new_icon_reaches_the_desktop_icon_file_only_when_there_is_one(tmp_path, monkeypatch):
+    import launch
+    monkeypatch.setattr(launch, "SYSTEM", "Linux")
+    monkeypatch.setattr(launch, "HERE", str(tmp_path))
+    launch.refresh_icon()
+    assert not list(tmp_path.iterdir())  # no shortcut made yet: nothing is drawn
+    old = tmp_path / ".app-icon.png"
+    old.write_bytes(b"old picture")
+    launch.refresh_icon()
+    assert old.read_bytes() != b"old picture" and old.read_bytes().startswith(b"\x89PNG")

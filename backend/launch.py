@@ -559,7 +559,8 @@ def profile_in_use() -> bool:
 
 
 def draw_icon(size: int):
-    """The app icon (same shapes as src/meme-app/icon.svg), as a Pillow image."""
+    """The app icon (same shapes as src/meme-app/icon.svg), as a Pillow image: a goofy face
+    with crossed eyes and its tongue out, on the page's yellow."""
     from PIL import Image, ImageDraw
 
     k = 4  # draw large, then scale down for smooth edges
@@ -567,19 +568,31 @@ def draw_icon(size: int):
     img = Image.new("RGBA", (s, s), (0, 0, 0, 0))
     d = ImageDraw.Draw(img)
     u = s / 256
-    top, bottom = (0x5B, 0x86, 0xFF), (0x2F, 0x56, 0xD6)
-    grad = Image.new("RGBA", (s, s))
-    gd = ImageDraw.Draw(grad)
-    for y in range(s):
-        t = y / max(1, s - 1)
-        gd.line([(0, y), (s, y)], fill=tuple(int(a + (b - a) * t) for a, b in zip(top, bottom)) + (255,))
-    mask = Image.new("L", (s, s), 0)
-    ImageDraw.Draw(mask).rounded_rectangle([8 * u, 8 * u, 248 * u, 248 * u], radius=56 * u, fill=255)
-    img.paste(grad, (0, 0), mask)
-    d.ellipse([50 * u, 50 * u, 206 * u, 206 * u], fill="white")
-    for cx in (100, 156):
-        d.ellipse([(cx - 11) * u, 101 * u, (cx + 11) * u, 123 * u], fill=(0x1C, 0x1C, 0x1E))
-    d.arc([88 * u, 106 * u, 168 * u, 186 * u], start=20, end=160, fill=(0x1C, 0x1C, 0x1E), width=int(13 * u))
+    ink, white, yellow, pink = (0x1C, 0x1C, 0x1E), "white", (0xF5, 0xB8, 0x33), (0xFF, 0x6B, 0x8B)
+
+    def box(cx, cy, rx, ry=None):
+        ry = rx if ry is None else ry
+        return [(cx - rx) * u, (cy - ry) * u, (cx + rx) * u, (cy + ry) * u]
+
+    def line(x1, y1, x2, y2, w):
+        d.line([x1 * u, y1 * u, x2 * u, y2 * u], fill=ink, width=int(w * u))
+        for x, y in ((x1, y1), (x2, y2)):  # round caps
+            d.ellipse(box(x, y, w / 2), fill=ink)
+
+    # The tile, its outline straddling the edge as an SVG stroke does.
+    d.rounded_rectangle([7 * u, 7 * u, 249 * u, 249 * u], radius=61 * u, fill=ink)
+    d.rounded_rectangle([17 * u, 17 * u, 239 * u, 239 * u], radius=51 * u, fill=yellow)
+    for cx, cy, r, px, py, pr in ((90, 104, 34, 104, 114, 13), (168, 98, 24, 158, 106, 9)):
+        d.ellipse(box(cx, cy, r + 4), fill=ink)
+        d.ellipse(box(cx, cy, r - 4), fill=white)
+        d.ellipse(box(px, py, pr), fill=ink)
+    line(146, 62, 194, 50, 10)
+    d.chord(box(130, 152, 66, 48), start=0, end=180, fill=ink)
+    for x in (96, 118):  # two buck teeth
+        d.rounded_rectangle([x * u, 150 * u, (x + 18) * u, 170 * u], radius=3 * u, fill=white)
+    d.ellipse(box(152, 196, 27, 25), fill=ink)
+    d.ellipse(box(152, 196, 21, 19), fill=pink)
+    line(152, 184, 152, 204, 5)
     return img.resize((size, size), Image.LANCZOS)
 
 
@@ -629,6 +642,22 @@ def rename_old_shortcuts(desktop: str = "") -> None:
                     os.replace(old, new)
         except OSError:
             pass
+
+
+def refresh_icon() -> None:
+    """Redraws the desktop icon's picture when it is already there, so a new icon in an
+    update reaches the desktop without making the shortcut again."""
+    name = ".app-icon.ico" if SYSTEM == "Windows" else ".app-icon.png"
+    path = os.path.join(HERE, name)
+    if not os.path.isfile(path):
+        return
+    try:
+        if SYSTEM == "Windows":
+            draw_icon(256).save(path, sizes=[(16, 16), (32, 32), (48, 48), (64, 64), (128, 128), (256, 256)])
+        else:
+            draw_icon(256).save(path)
+    except (OSError, ImportError, ValueError):
+        pass
 
 
 def install_shortcut() -> str:
@@ -764,6 +793,7 @@ def main() -> None:
             return
         if "--app" in args:
             rename_old_shortcuts()
+            refresh_icon()
         run(app_mode="--app" in args, after_update="--after-update" in args)
     except Exception as e:
         report(f"{NAME} açılamadı: {e}\n\nAyrıntı: {LOG}")
