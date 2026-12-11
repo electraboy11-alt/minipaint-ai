@@ -672,6 +672,7 @@ HAIR_ROOM = 0.35  # short hair: how far past the old head's outline (eye distanc
 # so the jaw's lower edge is the swapped face's. Down to the chin or below, the model drew the
 # photo's white shirt up over the jaw as a turtleneck (3 runs in 4 on a blurry meme).
 CHIN_ROOM = -0.3
+FADE = 0.15  # how far inside the head (eye distances) the swapped face fades out (see heads)
 
 
 def heads(target: Image.Image, source: Image.Image, everyone: bool = False, person: str | None = None,
@@ -735,7 +736,11 @@ def heads(target: Image.Image, source: Image.Image, everyone: bool = False, pers
             # neck (a turtleneck over the shirt). The swapped jaw, the photo's neck and collar stay.
             chin = float(max(-((p[i] - eyes) @ up) for p in (points, guide if guide is not None else points) for i in range(5, 12)))
             mask[-above_eyes > chin + span * CHIN_ROOM] = 0
-        below = np.clip((span * 0.45 - above_eyes) / (span * 0.3), 0, 1) * (mask > 0)
+        # Faded out inside the head's edge, not cut at it: cut straight at the chin (CHIN_ROOM)
+        # the swapped face met the drawn one in a hard line across the jaw (a user's photo).
+        fade = max(1, round(span * FADE))
+        inner = cv2.erode((mask > 0).astype(np.uint8), cv2.getStructuringElement(cv2.MORPH_ELLIPSE, (2 * fade + 1,) * 2))
+        below = np.clip((span * 0.45 - above_eyes) / (span * 0.3), 0, 1) * cv2.GaussianBlur(inner.astype(np.float32), (0, 0), fade / 2)
         out.append(Head(identity_of, Image.fromarray(mask), Image.fromarray((below * 255).astype(np.uint8)), points, own, guide))
     return out
 
@@ -1128,7 +1133,10 @@ def _texture(out: Any, head: Head, points: Any) -> Any:
     y0, x0 = int(cy) - half, int(cx) - half
     if half < 6 or y0 < 0 or x0 < 0 or y0 + 2 * half > rgb.shape[0] or x0 + 2 * half > rgb.shape[1]:
         return out
-    patch = np.ascontiguousarray(rgb[y0:y0 + 2 * half, x0:x0 + 2 * half])
+    # The middle half of it: a shadow or the edge of the jaw at a corner, tiled, came out as a
+    # row of dots across both cheeks (a user's photo).
+    q = half // 2
+    patch = np.ascontiguousarray(rgb[y0 + q:y0 + 2 * half - q, x0 + q:x0 + 2 * half - q])
     skin = cv2.inRange(cv2.cvtColor(patch, cv2.COLOR_RGB2YCrCb), (30, 133, 70), (255, 185, 140)) > 0
     if skin.mean() < 0.6:  # hair, a hand or a shadow over the cheek: no clean skin to take
         return out
@@ -1136,7 +1144,8 @@ def _texture(out: Any, head: Head, points: Any) -> Any:
     small = cv2.resize(patch, None, fx=min(1.0, k), fy=min(1.0, k), interpolation=cv2.INTER_AREA)
     light = cv2.cvtColor(small, cv2.COLOR_RGB2LAB)[..., 0].astype(np.float32)
     fine = light - cv2.GaussianBlur(light, (0, 0), 1.5)
-    fine = np.clip(fine, -2.5 * fine.std(), 2.5 * fine.std()) / max(20.0, float(light.mean()))  # no one spot repeated
+    # No one spot repeated: what stands out from the pores (an edge, a mark) is left out.
+    fine = np.where(np.abs(fine) > 2 * fine.std(), 0.0, fine) / max(20.0, float(light.mean()))
     tile = np.block([[fine, fine[:, ::-1]], [fine[::-1], fine[::-1, ::-1]]])
     h, w = out.shape[:2]
     field = np.tile(tile, (h // tile.shape[0] + 1, w // tile.shape[1] + 1))[:h, :w]

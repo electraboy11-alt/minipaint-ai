@@ -298,6 +298,9 @@ def test_a_head_to_draw_again_reaches_above_the_face_and_the_swapped_face_stays_
     assert head.getpixel((306, round(mouth_y) + 15)) == 255  # and the chin
     assert head.getpixel((20, 20)) == 0 and head.getpixel((306, 395)) == 0
     assert below.getpixel((306, round(mouth_y))) == 255 and below.getpixel((306, round(eyes_y) - 40)) == 0
+    # Faded out towards the head's edge, not cut there: no line where the swapped face ends.
+    bottom = max(y for y in range(photo.height) if head.getpixel((306, y)) == 255)
+    assert 0 < below.getpixel((306, bottom - 6)) < 255 and below.getpixel((306, bottom)) < 40
     # Put together: the swapped face below the brows, the drawn head (hair) above, and the
     # photo's own background round the drawn person.
     drawn, swapped = Image.new("RGB", photo.size, (90, 60, 30)), Image.new("RGB", photo.size, (220, 180, 150))
@@ -374,6 +377,17 @@ def test_the_new_face_gets_the_texture_of_the_person_s_own_skin_but_not_on_the_e
     assert cheek.std() > grey(new)[120:140, 50:70].std() + 1  # skin texture on the cheek
     eye = (round(points[38][0]), round(points[38][1]))
     assert (out[eye[1], eye[0]] == new[eye[1], eye[0]]).all() and (out[2, 2] == new[2, 2]).all()
+    # A shadow at the edge of the cheek in their photo is not tiled across the new face (a
+    # user's photo: a row of dots over both cheeks).
+    shaded = own.copy()
+    jaw, nose = layout(400)[3], layout(400)[31]
+    half = int(np.linalg.norm(jaw - nose) * 0.3)
+    cx, cy = (jaw + nose) / 2
+    y0, x0 = int(cy) - half, int(cx) - half
+    cv2.circle(shaded, (x0 + 4, y0 + 2 * half - 4), half // 3, (60, 40, 30), -1)
+    plain = grey(faceswap._texture(new, head, points))
+    dotted = grey(faceswap._texture(new, faceswap.Head(None, area, area, None, (shaded, layout(400))), points))
+    assert np.abs(dotted - plain).max() < 3
 
 
 def test_a_hand_in_front_of_the_face_is_found_but_not_the_lips_nor_a_face_not_changed(monkeypatch):
