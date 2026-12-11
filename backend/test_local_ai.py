@@ -1,6 +1,7 @@
 """local_ai's choices that need no model or graphics card: precision, model, black pictures."""
 
 import io
+import types
 import pytest
 from PIL import Image
 
@@ -51,6 +52,7 @@ def test_a_computer_short_of_memory_is_not_switched_to_full_precision(card, monk
     # fp32 doubles the models in memory: on 8 GB it froze the whole computer, every picture.
     card("NVIDIA GeForce GTX 1650", 4.0)
     monkeypatch.setattr(local_ai, "total_ram_gb", lambda: 8.0)
+    monkeypatch.setattr(local_ai, "cudnn_off_for_fp16", lambda: False)  # tried before, see below
     results = iter([picture(0), picture(120)])
     with pytest.raises(RuntimeError, match="fp32"):
         local_ai._checked(lambda: next(results))
@@ -1003,6 +1005,34 @@ def test_small_cards_keep_sdpa_and_slice_only_the_vae(card):
     assert calls == ["disable_attention", "vae_slicing"]
 
 
+def test_the_face_identity_adapters_attention_is_kept_when_a_controlnet_loads(card):
+    # A user's log: the pose ControlNet loaded while the adapter was in, slicing was "turned
+    # off" over it, and the head could not be drawn ("'tuple' object has no attribute 'shape'").
+    card("NVIDIA GeForce GTX 1650", 4.0)
+    calls = []
+
+    class IPAdapterAttnProcessor2_0:
+        pass
+
+    class SlicedAttnProcessor:
+        pass
+
+    class Pipe:
+        def __init__(self, processor):
+            self.unet = types.SimpleNamespace(attn_processors={"a": processor(), "b": processor()})
+
+        def disable_attention_slicing(self):
+            calls.append("disable_attention")
+
+        def enable_vae_slicing(self):
+            calls.append("vae_slicing")
+
+    local_ai._ease(Pipe(IPAdapterAttnProcessor2_0))
+    assert "disable_attention" not in calls
+    local_ai._ease(Pipe(SlicedAttnProcessor))
+    assert "disable_attention" in calls
+
+
 def test_low_memory_is_cleaned_before_a_request_and_too_little_is_refused(monkeypatch):
     gone = []
     monkeypatch.setattr(local_ai, "unload", lambda: gone.append("models"))
@@ -1060,12 +1090,16 @@ def test_attention_in_a_half_precision_model_is_worked_out_in_full_precision(mon
     seen = []
     monkeypatch.setattr(functional, "scaled_dot_product_attention",
                         lambda q, k, v, *a, **kw: seen.append(q.dtype) or (q.float() @ k.float().transpose(-1, -2)).softmax(-1) @ v.float())
-    monkeypatch.setattr(torch.backends.cuda.matmul, "allow_fp16_reduced_precision_reduction", True)
-    assert local_ai.attention_in_full_precision()
-    q = torch.full((1, 1, 2, 4), 300.0, dtype=torch.float16)  # q·k = 360000: past fp16's 65504
-    out = functional.scaled_dot_product_attention(q, q, q)
-    assert seen == [torch.float32] and out.dtype == torch.float16 and torch.isfinite(out).all()
-    assert not local_ai.attention_in_full_precision()  # once is enough
+    matmul = torch.backends.cuda.matmul
+    before = matmul.allow_fp16_reduced_precision_reduction  # a setting monkeypatch can't put back
+    try:
+        assert local_ai.attention_in_full_precision()
+        q = torch.full((1, 1, 2, 4), 300.0, dtype=torch.float16)  # q·k = 360000: past fp16's 65504
+        out = functional.scaled_dot_product_attention(q, q, q)
+        assert seen == [torch.float32] and out.dtype == torch.float16 and torch.isfinite(out).all()
+        assert not local_ai.attention_in_full_precision()  # once is enough
+    finally:
+        matmul.allow_fp16_reduced_precision_reduction = before
 
 
 def test_a_black_picture_on_a_gtx_16_card_is_made_again_with_cudnn_off(card, monkeypatch):

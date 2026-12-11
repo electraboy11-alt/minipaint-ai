@@ -846,8 +846,12 @@ def _ease(pipe: Any) -> None:
     # Attention in pieces only without PyTorch's own memory-saving attention (SDPA, PyTorch 2):
     # with it, slicing only slows the model down, and it clashes with the face identity
     # adapter's attention (a slice_size error in a user's log, after which faces were not drawn again).
+    # Only when some attention is in pieces: turning slicing off puts plain attention in every
+    # place, also over the face identity adapter's while it is loaded, and the model then fails
+    # with "'tuple' object has no attribute 'shape'" (a user's log: the pose ControlNet loaded
+    # for a head being drawn again, on a 4 GB card).
     disable = getattr(pipe, "disable_attention_slicing", None)
-    if callable(disable):
+    if callable(disable) and _sliced(pipe):
         try:
             disable()
         except Exception as e:
@@ -867,6 +871,15 @@ def _ease(pipe: Any) -> None:
                 fn()
             except Exception as e:  # not every pipeline has every part
                 _note(f"{ease} not available: {e}")
+
+
+def _sliced(pipe: Any) -> bool:
+    """Some of the model's attention is worked out in pieces (attention slicing); True when
+    that can't be told."""
+    procs = getattr(getattr(pipe, "unet", None), "attn_processors", None)
+    if not isinstance(procs, dict):
+        return True
+    return any("Sliced" in type(p).__name__ for p in procs.values())
 
 
 def _text2img() -> Any:
@@ -1518,7 +1531,10 @@ def _redraw_heads(picture: Image.Image, heads: list[Any], hair: str = "", glasse
                     best, alike = drawn, score
             picture = best
     except Exception as e:  # out of memory, hidden by the safety checker...: the swapper's face stays
-        _note(f"the head could not be drawn again, the swapped face is kept: {type(e).__name__}: {e}")
+        import traceback
+
+        _note(f"the head could not be drawn again, the swapped face is kept: {type(e).__name__}: {e}\n"
+              + traceback.format_exc(limit=-6))
         _redraw_missed(f"{type(e).__name__}: {str(e)[:200]}")
         return None
     return picture
