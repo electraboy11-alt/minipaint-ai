@@ -116,13 +116,17 @@ def main() -> int:
                         raise ValueError(f"unknown op {req.get('op')!r}")
                     answer = {"ok": True, "image": base64.b64encode(png).decode("ascii"), "prompt": prompt,
                               "advice": list(local_ai.advice) if req.get("op") == "swap" else []}
+                    broken = False
                 except Exception as e:
                     answer = {"ok": False, "error": f"{type(e).__name__}: {e}"}
+                    broken = gpu_broken(e)
                 try:
                     answers.write(json.dumps(answer) + "\n")
                     answers.flush()
                 except OSError:
                     return 0  # the app has quit (Windows reports a closed pipe as EINVAL)
+                if broken:
+                    return 0  # CUDA is left unusable in this process; the next request gets a fresh worker
                 if local_ai.after_request():
                     return 0  # release PyTorch/CUDA itself; the next request gets a fresh worker
         except Exception as e:
@@ -134,6 +138,17 @@ def main() -> int:
             except OSError:
                 return 0
     return 0
+
+
+def gpu_broken(e: BaseException) -> bool:
+    """True for a CUDA failure inside PyTorch, after which this process cannot use the card
+    again (an allocator assert, an illegal access); out-of-memory is not one of them."""
+    text = str(e)
+    if "out of memory" in text.lower():
+        return False
+    return isinstance(e, RuntimeError) and any(
+        k in text for k in ("INTERNAL ASSERT FAILED", "CUDACachingAllocator", "CUDA error", "illegal memory access", "cuDNN error", "CUBLAS_STATUS")
+    )
 
 
 def tune(req: dict, picture, tell) -> dict:

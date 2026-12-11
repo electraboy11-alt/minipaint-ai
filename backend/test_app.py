@@ -588,3 +588,21 @@ def test_on_windows_a_new_icon_is_drawn_under_a_new_name_and_the_shortcut_made_a
     assert [p.name for p in tmp_path.glob(".app-icon*")] == [launch.WIN_ICON]
     launch.refresh_icon()  # once the new icon is there, nothing is made again
     assert made == [1]
+
+
+def test_on_windows_the_worker_runs_without_expandable_segments(monkeypatch):
+    import local_client
+
+    # PyTorch's expandable segments failed inside its allocator on Windows (INTERNAL ASSERT).
+    monkeypatch.delenv("PYTORCH_CUDA_ALLOC_CONF", raising=False)
+    assert "PYTORCH_CUDA_ALLOC_CONF" not in local_client.worker_env(windows=True)
+    assert "expandable_segments" in local_client.worker_env(windows=False)["PYTORCH_CUDA_ALLOC_CONF"]
+    monkeypatch.setenv("PYTORCH_CUDA_ALLOC_CONF", "max_split_size_mb:128")  # the person's own setting stays
+    assert local_client.worker_env(windows=True)["PYTORCH_CUDA_ALLOC_CONF"] == "max_split_size_mb:128"
+
+
+def test_a_cuda_failure_ends_the_worker_but_running_out_of_memory_does_not():
+    import local_worker
+    assert local_worker.gpu_broken(RuntimeError('!handles_.at(i) INTERNAL ASSERT FAILED at "CUDACachingAllocator.cpp":487'))
+    assert not local_worker.gpu_broken(RuntimeError("CUDA out of memory. Tried to allocate 20.00 MiB"))
+    assert not local_worker.gpu_broken(ValueError("yüz bulunamadı"))

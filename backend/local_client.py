@@ -107,6 +107,17 @@ def python() -> str:
     return exe
 
 
+def worker_env(windows: bool) -> dict:
+    """The worker's environment. Elsewhere expandable segments reduce CUDA allocator
+    fragmentation; on Windows PyTorch's expandable segments fail inside the allocator
+    ("!handles_.at(i) INTERNAL ASSERT FAILED ... CUDACachingAllocator.cpp"), so they are left off
+    there unless the person sets PYTORCH_CUDA_ALLOC_CONF themselves."""
+    env = os.environ.copy()
+    if not windows:
+        env.setdefault("PYTORCH_CUDA_ALLOC_CONF", "expandable_segments:True")
+    return env
+
+
 def _start() -> subprocess.Popen:
     global _log_file
     if _log_file is None or _log_file.closed:
@@ -117,9 +128,7 @@ def _start() -> subprocess.Popen:
     # Windows: no console window, and a lower priority, so the computer stays usable while a
     # picture is drawn (local_ai.gentle does the same elsewhere).
     flags = (getattr(subprocess, "CREATE_NO_WINDOW", 0) | getattr(subprocess, "BELOW_NORMAL_PRIORITY_CLASS", 0)) if os.name == "nt" else 0
-    env = os.environ.copy()
-    # Reduce CUDA allocator fragmentation; it does not increase the model's memory allowance.
-    env.setdefault("PYTORCH_CUDA_ALLOC_CONF", "expandable_segments:True")
+    env = worker_env(os.name == "nt")
     return subprocess.Popen(
         [python(), *WORKER],
         cwd=HERE,
