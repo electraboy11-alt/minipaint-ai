@@ -29,6 +29,8 @@ Kullanıcıyla Türkçe konuş. Bu dosya her oturumda okunur; işçi ajanların 
 - Python: `cd backend` sonra `python -m pytest -q` (Windows: `.venv\Scripts\python -m pytest -q`)
 - Düzenlemeden sonra `.claude/hooks/quick-check.mjs` kendiliğinden hızlı denetim yapar: `src/meme-app`
   altındaki JS için `npm test`, `backend/*.py` için sözdizimi.
+- `.claude/hooks/guard.mjs` her araç çağrısından önce bakar: `backend/.env`'e dokunan okuma, düzenleme ya da
+  komut reddedilir; kurulum, eğitim, sınav ve paralel test komutları kullanıcıya sorulur.
 - Gerçek modelle denenmemiş bir şey için "çözüldü" ya da kesin hız iddiası yazma.
 
 ## Commit
