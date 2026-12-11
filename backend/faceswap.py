@@ -673,6 +673,10 @@ HAIR_ROOM = 0.35  # short hair: how far past the old head's outline (eye distanc
 # photo's white shirt up over the jaw as a turtleneck (3 runs in 4 on a blurry meme).
 CHIN_ROOM = -0.3
 FADE = 0.15  # how far inside the head (eye distances) the swapped face fades out (see heads)
+# The swapped face reaches this far above the eyes (eye distances), fading out over the
+# second. From 0.45 the swapper's fringe came in over the brows as a dark slab (a user's meme);
+# at 0.2 it did not, and the face read as alike (ArcFace 0.822 -> 0.824).
+BELOW_TOP, BELOW_FADE = 0.2, 0.3
 
 
 def heads(target: Image.Image, source: Image.Image, everyone: bool = False, person: str | None = None,
@@ -740,7 +744,7 @@ def heads(target: Image.Image, source: Image.Image, everyone: bool = False, pers
         # the swapped face met the drawn one in a hard line across the jaw (a user's photo).
         fade = max(1, round(span * FADE))
         inner = cv2.erode((mask > 0).astype(np.uint8), cv2.getStructuringElement(cv2.MORPH_ELLIPSE, (2 * fade + 1,) * 2))
-        below = np.clip((span * 0.45 - above_eyes) / (span * 0.3), 0, 1) * cv2.GaussianBlur(inner.astype(np.float32), (0, 0), fade / 2)
+        below = np.clip((span * BELOW_TOP - above_eyes) / (span * BELOW_FADE), 0, 1) * cv2.GaussianBlur(inner.astype(np.float32), (0, 0), fade / 2)
         out.append(Head(identity_of, Image.fromarray(mask), Image.fromarray((below * 255).astype(np.uint8)), points, own, guide))
     return out
 

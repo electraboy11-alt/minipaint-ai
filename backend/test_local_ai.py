@@ -125,6 +125,35 @@ def test_the_app_tells_the_card_and_model_without_loading_torch(monkeypatch, tmp
     assert local_ai.describe_without_torch()["device"] == "cpu"
 
 
+def test_what_a_fill_must_not_draw_reaches_the_model_within_its_77_tokens():
+    # The redraw's "no child face, no collar, no glasses" came after NEGATIVE, past the 77
+    # tokens the model reads, and were cut off.
+    from types import SimpleNamespace
+
+    class Words:  # a token for each word, and the start and end marks
+        model_max_length = 30
+
+        def __call__(self, text):
+            return SimpleNamespace(input_ids=[0] * (len(text.replace(",", " ").split()) + 2))
+
+    sent = {}
+
+    class Pipe:
+        tokenizer = Words()
+
+        def __call__(self, **kw):
+            sent.update(kw)
+            return SimpleNamespace(images=[Image.new("RGB", (64, 64))])
+
+    crop = Image.new("RGB", (64, 64))
+    local_ai._fill_once(Pipe(), "photo of a person", False, True, crop, Image.new("L", (64, 64), 255), 64, 64, 0.7,
+                        avoid=local_ai.CHILD_FACE + local_ai.NO_GLASSES)
+    negative = sent["negative_prompt"]
+    assert len(Words()(negative).input_ids) <= Words.model_max_length
+    assert "baby face" in negative and "sunglasses" in negative  # kept: they come first
+    assert negative.split(", ")[-1] in local_ai.NEGATIVE  # cut at a whole term
+
+
 def test_a_picture_black_also_in_full_precision_is_an_error(card):
     card("NVIDIA GeForce GTX 1650", 4.0)
     local_ai.remember_full_precision("test")

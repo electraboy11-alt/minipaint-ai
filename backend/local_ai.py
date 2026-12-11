@@ -2100,14 +2100,34 @@ def match_jpeg(filled: Image.Image, photo: Image.Image, area: Image.Image) -> Im
     return Image.composite(best, filled.convert("RGB"), area.convert("L").point(lambda v: 255 if v > 127 else 0))
 
 
+def fit_prompt(pipe: Any, text: str) -> str:
+    """text with whole comma-separated terms dropped from its end until the pipeline's text
+    encoder reads all of it (CLIP: 77 tokens): past that the words are cut off without a
+    word, often in the middle of a term."""
+    tokenizer = getattr(pipe, "tokenizer", None)
+    limit = getattr(tokenizer, "model_max_length", None)
+    if tokenizer is None or not isinstance(limit, int) or limit > 10000:
+        return text
+    terms = [t.strip() for t in text.split(",") if t.strip()]
+    while len(terms) > 1 and len(tokenizer(", ".join(terms)).input_ids) > limit:
+        terms.pop()
+    fitted = ", ".join(terms)
+    if fitted != ", ".join(t.strip() for t in text.split(",") if t.strip()):
+        _note(f"prompt cut to the model's {limit} tokens: {fitted[-60:]!r}")
+    return fitted
+
+
 def _fill_once(pipe: Any, prompt: str, turbo: bool, dedicated: bool, crop: Image.Image, crop_area: Image.Image,
                w: int, h: int, strength: float | None, control: Image.Image | None = None, identity: Any = None,
                scale: float = LINES_SCALE, end: float = LINES_END, avoid: str = "") -> Any:
     from PIL import ImageFilter
 
     kwargs: dict[str, Any] = {}
+    prompt = fit_prompt(pipe, prompt)
     if not turbo:
-        kwargs["negative_prompt"] = NEGATIVE + avoid
+        # What this fill must not draw first: the model reads 77 tokens, and NEGATIVE with the
+        # redraw's avoid ran to 92, so the child face, collar and glasses words were cut off.
+        kwargs["negative_prompt"] = fit_prompt(pipe, avoid.lstrip(", ") + ", " + NEGATIVE if avoid else NEGATIVE)
     if identity is not None:
         import torch
 
