@@ -60,7 +60,37 @@ function mended(word) {
 
 /** fold(text) with the mistyped words the rules hang on put right (see STEMS). */
 export function heard(text) {
-	return fold(text).replace(/[a-z]+/g, mended);
+	let t = fold(text)
+		.replace(/\bsagdan\s+birinci\b/g, 'sagdaki')
+		.replace(/\bsoldan\s+birinci\b/g, 'soldaki')
+		// "Soldan 2. kişi" is one ordinal, not both "left" and "second".
+		.replace(/\bsoldan\s+(?=(?:ikinci|ucuncu|dorduncu|besinci|altinci|yedinci|sekizinci|dokuzuncu|onuncu|[2-9]\.|10\.))/g, '');
+	return t.replace(/[a-z]+/g, mended);
+}
+
+// Turkish negation is grammatical, not another action keyword. Split clauses only when at
+// least one is negative, remove those clauses and keep the positive ones in their order.
+const NEGATIVE_SPLIT = /\s+(?:sonra|ardından|sonrasında|ayrıca|ve|hem|ama|fakat|ancak)\s+|[,;]/iu;
+const NEGATIVE_END = /(?:yapma|yapmayin|etme|etmeyin|ekleme|eklemeyin|silme|silmeyin|kaldirma|kaldirmayin|degistirme|degistirmeyin|koyma|koymayin|giydirme|giydirmeyin|netlestirme|netlestirmeyin|boyama|boyamayin|uzatma|uzatmayin|kisaltma|kisaltmayin|yazma|yazmayin|cizme|cizmeyin)(?:\s+(?:lutfen|tamam|abi|kanka))*\s*[.!?]*\s*$/;
+
+function negativeClause(clause) {
+	const t = fold(clause).trim();
+	return /(?:istemiyorum|istemiyoruz|istemezsen)/.test(t) || NEGATIVE_END.test(t);
+}
+
+/** The positive part of a command; noop when every clause asks us not to do something. */
+function positiveCommand(text) {
+	const original = String(text || '').trim();
+	if (!original) return { text: '', noop: false, negated: false };
+	const parts = original.split(NEGATIVE_SPLIT).map((part) => part.trim()).filter(Boolean);
+	if (!parts.some(negativeClause)) return { text: original, noop: false, negated: false };
+	const kept = parts.filter((part) => !negativeClause(part));
+	return { text: kept.join(' sonra '), noop: kept.length === 0, negated: true };
+}
+
+/** fold/typo repair after removing negated clauses. */
+function commandText(text) {
+	return heard(positiveCommand(text).text);
 }
 
 const has = (words) => new RegExp('(^|[^a-z])(' + words.join('|') + ')', 'i');
@@ -128,7 +158,7 @@ function dativeTarget(t, named) {
  * photo to put it on; null where the text does not say. `count`: how many photos there are
  * ("sonuncu" is the last). Null when no face word. */
 export function faceFrom(text, count = 2) {
-	const t = heard(text);
+	const t = commandText(text);
 	const at = t.search(SOURCE);
 	if (at < 0) return null;
 	const named = [];
@@ -216,7 +246,8 @@ const erased = (where) => ({ tool: 'erase', where, label: { top: 'Üstteki yazı
 
 /** Whether `text` asks for a painted part to be taken away ("bunu sil", "kaldır şunu" does not). */
 export function wantsErase(text) {
-	return ERASE_ALONE.test(heard(text));
+	const command = positiveCommand(text);
+	return !command.noop && ERASE_ALONE.test(commandText(command.text));
 }
 
 const PHOTO = ', photorealistic, natural lighting, sharp focus';
@@ -243,7 +274,7 @@ function placesIn(t) {
  * who, the first place named (whose body or face is changed). Each 'left', 'middle', 'right'
  * or '1'..'10' (counted from the left), null where the text does not say. */
 export function people(text) {
-	const t = heard(text);
+	const t = commandText(text);
 	const named = placesIn(t);
 	const at = t.search(SOURCE);
 	const goes = dativeTarget(t, named);
@@ -261,11 +292,11 @@ export function people(text) {
 // "Yüzlerini değiştir", "yer değiştirsinler": two people in one photo trade faces.
 const BOTH = has(['yuzlerini ?(degis|takas)', 'yuzleri ?(degis|takas)', 'kafalarini ?degis', 'yer ?degis', 'swap (their )?faces', 'face ?swap them']);
 // "biraz", "hafif": a smaller change; "çok", "aşırı": a bigger one.
-const LESS = has(['biraz', 'hafif', 'azicik', 'az\\b', 'cok az', 'a little', 'slightly', 'a bit']);
-const MORE = has(['cok\\b', 'asiri', 'iyice', 'daha da', 'epey', 'baya', 'very', 'extremely', 'much more']);
+const LESS = has(['biraz', 'birazcik', 'hafif', 'hafifce', 'azicik', 'az\\b', 'cok az', 'a little', 'slightly', 'a bit']);
+const MORE = has(['cok\\b', 'cok fazla', 'fazla\\b', 'asiri', 'iyice', 'daha da', 'epey', 'baya', 'very', 'extremely', 'much more']);
 // Said on its own: take the last change back, or make it again (another try).
-const UNDO = /^\W*(geri al|geri don|geriye al|eski hal|oncekine don|iptal|undo)\b/;
-const REPEAT = /^\W*(bir daha|bi daha|tekrar|yeniden|baska (bir )?(versiyon|tane|deneme)|again|one more|try again|retry)\b/;
+const UNDO = /^\W*(?:(?:bunu|sunu|son yaptigini|az oncekini)\s+)?(geri al|geri don|geriye al|eski hal|oncekine don|onceki haline getir|iptal|undo)\b/;
+const REPEAT = /^\W*(bir daha|bi daha|tekrar|yeniden|farkli yap|baska turlu|baska (bir )?(versiyon|tane|deneme|sonuc)|again|one more|try again|retry)\b/;
 
 /** strength made smaller by "biraz" and bigger by "çok" in t (never past 0.95). */
 function strengthFor(t, strength) {
@@ -273,6 +304,12 @@ function strengthFor(t, strength) {
 	if (LESS.test(t)) return Math.round(strength * 0.7 * 100) / 100;
 	if (MORE.test(t)) return Math.min(0.95, Math.round(strength * 1.2 * 100) / 100);
 	return strength;
+}
+
+function levelFor(t) {
+	if (/cok az/.test(t) || (LESS.test(t) && !MORE.test(t))) return 'less';
+	if (MORE.test(t) && !LESS.test(t)) return 'more';
+	return '';
 }
 
 // What the model is told, in English words it knows (the user's own words follow).
@@ -288,19 +325,43 @@ function styled(t, text) {
 	return (hit ? hit[1] : '') + text;
 }
 
-/**
- * The tool for `text` about a photo: { tool, area, strength, label, prompt } or, for a caption,
- * { tool: 'caption', caption: 'top | bottom', label }. `edit` means the whole picture.
- */
-export function route(text) {
+/** A caption with or without quotes: "üstüne Merhaba yaz", "alta yaz: GÜÇ". */
+function captionRequest(text) {
 	const t = heard(text);
-	if (t.length < 40 && UNDO.test(t)) return { tool: 'undo', label: 'Geri alındı' };
-	if (t.length < 40 && REPEAT.test(t)) return { tool: 'repeat', label: 'Bir daha deneniyor' };
 	const quoted = text.match(QUOTED);
 	if (quoted && WRITE.test(t)) {
 		const words = quoted[1].trim();
 		return { tool: 'caption', caption: BOTTOM.test(t) ? ' | ' + words : words, label: 'Yazı ekleniyor' };
 	}
+	// Multiple actions are handled by localPlan/the brain, not silently reduced to a caption.
+	if (/\b(?:sonra|ardından|sonrasında|ayrıca|ve|hem)\b/i.test(text)) return null;
+	const verb = '(?:yaz|yazsana|yazar\\s+mısın|yazabilir\\s+misin)';
+	// Without quotes the place is needed ("üstüne Merhaba yaz"): "komik bir şey yaz" asks for an
+	// idea, not for those words.
+	let m = text.match(new RegExp('^\\s*(üstüne|üste|üst|altına|alta|alt|yukarıya|aşağıya)\\s+(.+?)\\s+' + verb + '\\s*[.!?]?\\s*$', 'iu'));
+	if (!m) m = text.match(/^\s*(üstüne|üste|üst|altına|alta|alt|yukarıya|aşağıya)\s+yaz\s*[:\-]?\s+(.+?)\s*$/iu);
+	if (!m) m = text.match(/^\s*(yaz)\s*[:\-]\s+(.+?)\s*$/iu);
+	if (!m) return null;
+	const where = m[1] === 'yaz' ? '' : fold(m[1] || '');
+	const words = m[2].trim();
+	if (!words || /^(ustune|uste|ust|altina|alta|alt|yukariya|asagiya)$/.test(fold(words))) return null;
+	const bottom = /^(alt|altina|asagi)/.test(where);
+	return { tool: 'caption', caption: bottom ? ' | ' + words : words, label: 'Yazı ekleniyor' };
+}
+
+/**
+ * The tool for `text` about a photo: { tool, area, strength, label, prompt } or, for a caption,
+ * { tool: 'caption', caption: 'top | bottom', label }. `edit` means the whole picture.
+ */
+export function route(text) {
+	const command = positiveCommand(text);
+	if (command.noop) return { tool: 'noop', label: 'Olumsuz komut: fotoğrafta bir değişiklik yapılmadı' };
+	text = command.text;
+	const t = heard(text);
+	if (t.length < 40 && UNDO.test(t)) return { tool: 'undo', label: 'Geri alındı' };
+	if (t.length < 40 && REPEAT.test(t)) return { tool: 'repeat', label: 'Bir daha deneniyor' };
+	const caption = captionRequest(text);
+	if (caption) return caption;
 	if (ERASE.test(t) && TEXT.test(t) && !WRITE_NEW.test(t)) {
 		const top = TOP.test(t), bottom = BOTTOM.test(t);
 		return erased(top && !bottom ? 'top' : bottom && !top ? 'bottom' : 'all');
@@ -315,7 +376,7 @@ export function route(text) {
 	if (SHARPEN.test(t)) {
 		return { tool: 'sharpen', label: 'Netleştiriliyor: yapay zekâ eksik pikselleri çiziyor' };
 	}
-	const level = LESS.test(t) && !MORE.test(t) ? 'less' : MORE.test(t) && !LESS.test(t) ? 'more' : '';
+	const level = levelFor(t);
 	if (TOGETHER.test(t)) {
 		return planned({ tool: 'combine', kind: /alt alta/.test(t) ? 'stack' : 'side_by_side', with: 'previous', first: 'with' });
 	}
@@ -338,8 +399,7 @@ export function route(text) {
 	const who = people(text).who;
 	const feeling = EXPRESSIONS.find(([, , words]) => words.test(t));
 	if (feeling) {
-		const level = LESS.test(t) && !MORE.test(t) ? 'less' : MORE.test(t) && !LESS.test(t) ? 'more' : '';
-		return { tool: 'expression', expression: feeling[0], who, level, label: 'İfade değişiyor: ' + feeling[1] + ', kişi aynı kalır' };
+		return { tool: 'expression', expression: feeling[0], who, level: levelFor(t), label: 'İfade değişiyor: ' + feeling[1] + ', kişi aynı kalır' };
 	}
 	if (FACE_THING.test(t)) {
 		return { tool: 'face', area: 'face', who, strength: strengthFor(t, 0.75), prompt: text + PHOTO, label: 'Yüze ekleniyor' };
@@ -361,18 +421,36 @@ export function route(text) {
 	return { tool: 'edit', label: 'Tüm fotoğraf değişiyor' };
 }
 
+const COMMAND_SPLIT = /\s+(?:sonra|ardından|sonrasında|ayrıca|ve|hem)\s+/iu;
+
+/** A short plan made entirely of tools the rules know; null when any clause is ambiguous. */
+export function localPlan(text) {
+	const command = positiveCommand(text);
+	if (command.noop) return null;
+	let parts = command.text.split(COMMAND_SPLIT).map((part) => part.trim()).filter(Boolean);
+	if (parts.length < 2) parts = command.text.split(/\s*[;,]\s*/).map((part) => part.trim()).filter(Boolean);
+	if (parts.length < 2 || parts.length > 4) return null;
+	const tools = parts.map((part) => route(part));
+	// Never silently perform only the understood half of a request.
+	if (tools.some((tool) => ['edit', 'noop', 'undo', 'repeat'].includes(tool.tool))) return null;
+	return tools;
+}
+
 // The brain (backend brain.py, Gemini) is asked only for what these rules can't do well:
 // a request not understood, one with several steps, or one wanting ideas or an answer.
-const STEPS = has(['sonra', 'ardindan', 'daha sonra', 'bir de\\b', 'ustune de', 'ayrica', 'then', 'after that']);
+const STEPS = has(['sonra', 'ardindan', 'daha sonra', 'sonrasinda', 'yerine', 'bir de\\b', 'ustune de', 'ayrica', 'hem', 've\\b', 'then', 'after that']);
 const IDEAS = has(['komik', 'espri', 'fikir', 'oner', 'ne yazsam', 'ne yazayim', 'yazi bul', 'bir yazi', 'caption bul', 'ne yapalim', 'trend', 'idea', 'suggest', 'funny']);
 const QUESTION = /\?\s*$|^\W*(nasil|neden|niye|ne zaman|hangi|kac|yapabilir mi|ne yap|what|how|why|can you)\b/;
 
 /** Whether `text` goes to the brain: `routed` is route(text) (or null without a photo).
  * Undo, "bir daha" and a quoted caption stay here; so does a plain request the rules know. */
 export function wantsBrain(text, routed) {
-	const t = heard(text);
-	if (routed && ['undo', 'repeat', 'caption'].includes(routed.tool)) return false;
+	const command = positiveCommand(text);
+	if (command.noop) return false;
+	const t = heard(command.text);
+	if (localPlan(command.text)) return false;
 	if (STEPS.test(t) || IDEAS.test(t) || QUESTION.test(t)) return true;
+	if (routed && ['noop', 'undo', 'repeat', 'caption'].includes(routed.tool)) return false;
 	return !!routed && routed.tool === 'edit';
 }
 

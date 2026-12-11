@@ -208,6 +208,9 @@ def test_turkish_words_added_to_an_english_description_are_translated_alone(monk
     seen.clear()
     local_ai.english("güneş gözlüklü, şapkalı bir kedi")  # all Turkish: one piece, for context
     assert seen == ["güneş gözlüklü, şapkalı bir kedi"]
+    seen.clear()
+    assert local_ai.english("güneş gözlüklü, şapkalı bir kedi") == "<güneş gözlüklü, şapkalı bir kedi>"
+    assert seen == []  # the second identical request comes from the text cache
 
 
 def test_faces_are_given_in_the_photo_own_pixels_biggest_first(monkeypatch):
@@ -977,3 +980,52 @@ def test_a_grown_log_is_set_aside_and_a_small_one_kept(tmp_path):
     logs.rotate(str(tmp_path / "none.log"), limit=1000)  # no log yet: nothing happens
     assert not big.exists() and (tmp_path / "launch.1.log").stat().st_size == 2000
     assert small.read_bytes() == b"y" * 10
+
+
+def test_small_cards_keep_sdpa_and_slice_only_the_vae(card):
+    card("NVIDIA GeForce GTX 1650", 4.0)
+    calls = []
+
+    class Pipe:
+        def disable_attention_slicing(self):
+            calls.append("disable_attention")
+
+        def enable_attention_slicing(self):
+            calls.append("enable_attention")
+
+        def enable_vae_slicing(self):
+            calls.append("vae_slicing")
+
+        def enable_vae_tiling(self):
+            calls.append("vae_tiling")
+
+    local_ai._ease(Pipe())
+    assert calls == ["disable_attention", "vae_slicing"]
+
+
+def test_low_memory_is_cleaned_before_a_request_and_too_little_is_refused(monkeypatch):
+    gone = []
+    monkeypatch.setattr(local_ai, "unload", lambda: gone.append("models"))
+    monkeypatch.setattr(local_ai, "_unload_helpers", lambda: gone.append("helpers"))
+    monkeypatch.setattr(local_ai, "_note", lambda line: None)
+    monkeypatch.setattr(local_ai, "free_ram_gb", iter((2.0, 1.0)).__next__)
+    with pytest.raises(RuntimeError, match="RAM"):
+        local_ai.before_request()
+    assert gone == ["models", "helpers"]
+
+
+def test_the_face_is_drawn_again_at_every_speed(card, monkeypatch):
+    # The redraw makes the face the person's; the training's tries run at the fast speed.
+    card("NVIDIA GeForce GTX 1650", 4.0)
+    monkeypatch.delenv("LOCAL_REDRAW", raising=False)
+    for name in ("fast", "balanced"):
+        local_ai.set_speed(name)
+        assert local_ai.redraw_on(), name
+    monkeypatch.setenv("LOCAL_REDRAW", "0")
+    assert not local_ai.redraw_on()
+
+
+def test_hardware_lock_is_reentrant():
+    with local_ai._lock, local_ai._lock:
+        assert local_ai._lock._depth == 2
+    assert local_ai._lock._depth == 0

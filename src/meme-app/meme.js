@@ -5,7 +5,7 @@
  * no cost). Talks to the same Python backend as the editor (backend/), which holds the key.
  */
 import { LINE_HEIGHT, MAX_BOX_SHARE, MAX_SIZE_SHARE, fit_caption } from '../js/libs/meme-fit.js';
-import { route, faceFrom, people, swapSays, wantsBrain, wantsErase, fromBrain, mergeCaption, recipeIn, capitals, EFFECTS, EXPRESSIONS } from './router.js';
+import { route, faceFrom, people, swapSays, wantsBrain, wantsErase, fromBrain, mergeCaption, recipeIn, capitals, EFFECTS, EXPRESSIONS, localPlan } from './router.js';
 import { readZip, sortPack } from './pack.js';
 
 const BACKEND_KEY = 'ai_backend_url';
@@ -482,6 +482,11 @@ async function submit(chosen = null, planned = null) {
 	let meant = null;
 	if (!chosen && !planned && !captionMode) {
 		let asked = route(text);
+		if (asked.tool === 'noop') {
+			userMessage(text, current);
+			say(asked.label);
+			return true;
+		}
 		if (asked.tool === 'undo') {
 			userMessage(text, null);
 			prompt.value = '';
@@ -507,6 +512,15 @@ async function submit(chosen = null, planned = null) {
 			autoGrow();
 			say('Tarif: ' + recipe.name + ' (' + recipe.steps.length + ' adım)');
 			return runPlan(recipe.steps.map((step) => ({ step, tool: fromBrain(step) })));
+		}
+		// Several known actions: run them locally in order, without a language-model request.
+		const offlinePlan = !paintMask && !skipBrain ? localPlan(text) : null;
+		if (offlinePlan) {
+			userMessage(text, current);
+			prompt.value = '';
+			autoGrow();
+			say('Yerel plan: ' + offlinePlan.map((tool) => tool.label).join(' → '));
+			return runPlan(offlinePlan.map((tool) => ({ step: tool, tool })));
 		}
 		// Not understood by the words: matched by meaning on this computer ("spor salonundan
 		// çıkmış gibi" is "kaslı yap"), only when the match is clear; else as before.

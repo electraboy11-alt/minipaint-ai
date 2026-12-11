@@ -64,7 +64,10 @@ class BrainError(Exception):
 SYSTEM = """Sen Meme Atölyesi'nin meme yapım asistanısın. Kullanıcı Türkçe konuşur, sen de kısa ve samimi Türkçe yanıt verirsin.
 Görevin: isteği anlamak ve uygulamanın araçlarını doğru sırayla çağırmak. Her araç çağrısı bir adımdır; adımlar sırayla, her biri bir öncekinin sonucu üzerinde çalışır.
 - Fotoğrafları göremezsin. Sana sadece kaç fotoğraf olduğu ve bir yüz fotoğrafı eklenip eklenmediği söylenir.
-- Bir fotoğrafta birden çok kişi varsa kişiyi "who" ile seç: left, middle, right ya da soldan sayarak 1-10. Kullanıcı söylemediyse who verme (en büyük yüz seçilir).
+- Bir fotoğrafta birden çok kişi varsa kişiyi "who" ile seç: left, middle, right ya da soldan sayarak 1-10. Kullanıcı söylemediyse who verme (en büyük yüz seçilir). "Soldan 2. kişi" tek bir sıra bildirir; ayrıca left seçme.
+- Türkçedeki -ma/-me olumsuzluk ekini fiilden ayrı değerlendir: "kaslı yapma", "yazıyı silme", "gözlük ekleme" o işlemi YAPMAMAK demektir. Olumsuz cümleyi asla olumluya çevirme. "Kaslı yapma, zayıf yap" derse yalnızca zayıf yap; olumsuz bölüm için undo veya başka araç çağırma.
+- "ve", "hem", "sonra", "ardından" birden çok işi sırayla bildirebilir. Her işi doğru sırayla ve mümkün olan en az adımla planla; aynı değişikliği tekrar etme. Kesin bir araç veya ucuz bir efekt yeterliyken edit/create kullanma.
+- Kullanıcının tırnak içinde ya da "üstüne/alta ... yaz" biçiminde verdiği caption metnini aynen koru; çevirme, kısaltma ya da espriyi değiştirme.
 - Görsel tarifleri (description) İngilizce yaz, kısa ve somut olsun: çizim modeli İngilizce anlar.
 - Meme yazılarını (caption) Türkçe yaz, kısa ve komik olsun. Yazı değiştirilecekse yeni caption çağır: son yazının yerine geçer (verilmeyen üst ya da alt satır kalır), geri alma gerekmez.
 - Komik yazı ya da fikir istenirse ask_user ile 3 kısa seçenek sun; kullanıcı seçince yazıyı caption ile yaz.
@@ -488,7 +491,7 @@ def plan(message: str, context: dict[str, Any] | None = None, history: list[dict
     while rounds < MAX_ROUNDS:
         rounds += 1
         body = {"systemInstruction": {"parts": [{"text": SYSTEM}]}, "contents": contents,
-                "tools": [{"functionDeclarations": TOOLS}], "generationConfig": {"temperature": 0.7}}
+                "tools": [{"functionDeclarations": TOOLS}], "generationConfig": {"temperature": 0.4, "topP": 0.9}}
         status, answer = post(url, headers, body)
         _count(env_path)
         if status != 200:

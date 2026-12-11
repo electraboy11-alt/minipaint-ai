@@ -65,56 +65,74 @@ def main() -> int:
             continue
         try:
             req = json.loads(line)
-            prompt = local_ai.english(req.get("prompt", ""))
-            if req.get("op") == "generate":
-                png = local_ai.generate(prompt, req.get("size", "auto"))
-            elif req.get("op") == "meaning":
-                import meaning
-
-                tell({"ok": True, "match": meaning.match(str(req.get("text") or ""))})
-                continue
-            elif req.get("op") == "tune":
-                tell({"ok": True, **tune(req, picture, tell)})
-                continue
-            elif req.get("op") == "swap":
-                with tuning.applied("swap", tuning.saved("swap")):
-                    png = local_ai.swap(picture(req["image"]), picture(req["face"]), bool(req.get("everyone")),
-                                         req.get("mode") or "swap", req.get("person") or None,
-                                         req.get("source_person") or None, bool(req.get("both")),
-                                         req.get("adjust") or None, bool(req.get("preview")),
-                                         [picture(m) for m in req.get("more") or []], req.get("hair") or "")
-            elif req.get("op") == "expression":
-                with tuning.applied("expression", tuning.saved("expression")):
-                    png = local_ai.express(picture(req["image"]), str(req.get("expression") or ""), req.get("person") or None,
-                                           str(req.get("level") or ""))
-            elif req.get("op") == "sharpen":
-                png = local_ai.sharpen(picture(req["image"]))
-            elif req.get("op") == "erase":
-                import erase
-
-                if not os.path.isfile(erase.path()) and local_ai.on_stage:
-                    local_ai.on_stage("load", "silme modeli")  # fetched once (208 MB)
-                image, mask = picture(req["image"]), picture(req.get("mask"))
+            # The OS file lock also covers meaning/erase/tuning and direct test processes:
+            # two requests must never load models into this computer at the same time.
+            with local_ai._lock:
                 try:
-                    out = erase.erase(image, mask) if mask is not None else erase.erase_text(image, str(req.get("where") or "all"))
-                except erase.EraseError as e:
-                    raise local_ai.Blocked(str(e)) from e  # shown to the user as it is
-                png = local_ai._png(out)
-            elif req.get("op") == "edit":
-                png = local_ai.edit(prompt, picture(req["image"]), picture(req.get("mask")), req.get("strength"), req.get("lines") or False,
-                                     bool(req.get("keep_print")))
-            else:
-                raise ValueError(f"unknown op {req.get('op')!r}")
-            answer = {"ok": True, "image": base64.b64encode(png).decode("ascii"), "prompt": prompt,
-                      "advice": list(local_ai.advice) if req.get("op") == "swap" else []}
+                    local_ai.before_request()
+                    prompt = local_ai.english(req.get("prompt", ""))
+                    if req.get("op") == "generate":
+                        png = local_ai.generate(prompt, req.get("size", "auto"))
+                    elif req.get("op") == "meaning":
+                        import meaning
+
+                        tell({"ok": True, "match": meaning.match(str(req.get("text") or ""))})
+                        if local_ai.after_request():
+                            return 0
+                        continue
+                    elif req.get("op") == "tune":
+                        tell({"ok": True, **tune(req, picture, tell)})
+                        if local_ai.after_request():
+                            return 0
+                        continue
+                    elif req.get("op") == "swap":
+                        with tuning.applied("swap", tuning.saved("swap")):
+                            png = local_ai.swap(picture(req["image"]), picture(req["face"]), bool(req.get("everyone")),
+                                                 req.get("mode") or "swap", req.get("person") or None,
+                                                 req.get("source_person") or None, bool(req.get("both")),
+                                                 req.get("adjust") or None, bool(req.get("preview")),
+                                                 [picture(m) for m in req.get("more") or []], req.get("hair") or "")
+                    elif req.get("op") == "expression":
+                        with tuning.applied("expression", tuning.saved("expression")):
+                            png = local_ai.express(picture(req["image"]), str(req.get("expression") or ""),
+                                                   req.get("person") or None, str(req.get("level") or ""))
+                    elif req.get("op") == "sharpen":
+                        png = local_ai.sharpen(picture(req["image"]))
+                    elif req.get("op") == "erase":
+                        import erase
+
+                        if not os.path.isfile(erase.path()) and local_ai.on_stage:
+                            local_ai.on_stage("load", "silme modeli")  # fetched once (208 MB)
+                        image, mask = picture(req["image"]), picture(req.get("mask"))
+                        try:
+                            out = erase.erase(image, mask) if mask is not None else erase.erase_text(image, str(req.get("where") or "all"))
+                        except erase.EraseError as e:
+                            raise local_ai.Blocked(str(e)) from e  # shown to the user as it is
+                        png = local_ai._png(out)
+                    elif req.get("op") == "edit":
+                        png = local_ai.edit(prompt, picture(req["image"]), picture(req.get("mask")), req.get("strength"),
+                                             req.get("lines") or False, bool(req.get("keep_print")))
+                    else:
+                        raise ValueError(f"unknown op {req.get('op')!r}")
+                    answer = {"ok": True, "image": base64.b64encode(png).decode("ascii"), "prompt": prompt,
+                              "advice": list(local_ai.advice) if req.get("op") == "swap" else []}
+                except Exception as e:
+                    answer = {"ok": False, "error": f"{type(e).__name__}: {e}"}
+                try:
+                    answers.write(json.dumps(answer) + "\n")
+                    answers.flush()
+                except OSError:
+                    return 0  # the app has quit (Windows reports a closed pipe as EINVAL)
+                if local_ai.after_request():
+                    return 0  # release PyTorch/CUDA itself; the next request gets a fresh worker
         except Exception as e:
+            # Invalid JSON or a lock/IO failure gets the same JSON error response as before.
             answer = {"ok": False, "error": f"{type(e).__name__}: {e}"}
-        try:
-            answers.write(json.dumps(answer) + "\n")
-            answers.flush()
-        except OSError:
-            return 0  # the app has quit (Windows reports a closed pipe as EINVAL)
-        local_ai.after_request()
+            try:
+                answers.write(json.dumps(answer) + "\n")
+                answers.flush()
+            except OSError:
+                return 0
     return 0
 
 

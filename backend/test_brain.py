@@ -319,3 +319,13 @@ def test_python_the_brain_writes_is_checked_saved_and_used_never_run_here(env):
     again = Gemini(turn({"text": "Tamam."}))
     plan(env, again, "yine", photos=1)
     assert "Negatif [Python]" in again.sent[0][2]["contents"][-1]["parts"][0]["text"]
+
+
+def test_command_planning_is_deterministic_and_turkish_negation_is_explicit(env):
+    gemini = Gemini(turn({"text": "Olumsuz isteği uygulamıyorum."}))
+    plan(env, gemini, "kaslı yapma", photos=1)
+    body = gemini.sent[0][2]
+    assert body["generationConfig"]["temperature"] <= 0.5  # steady plans; still some play for jokes
+    instructions = body["systemInstruction"]["parts"][0]["text"]
+    assert "kaslı yapma" in instructions and "Olumsuz cümleyi asla olumluya çevirme" in instructions
+    assert "mümkün olan en az adımla" in instructions

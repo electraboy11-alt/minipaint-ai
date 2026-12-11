@@ -3,7 +3,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import fs from 'node:fs';
-import { route, faceFrom, swapSays, heard, wantsBrain, wantsErase, fromBrain, mergeCaption, recipeIn, capitals } from './router.js';
+import { route, faceFrom, swapSays, heard, wantsBrain, wantsErase, fromBrain, mergeCaption, recipeIn, capitals, localPlan } from './router.js';
 
 test('a face is put on another person in the same photo, by where they stand', () => {
 	assert.deepEqual(pick(route('soldaki adamın yüzünü sağdakine koy')), { tool: 'swap', from: 'left', to: 'right', both: false });
@@ -172,4 +172,50 @@ test('the words each meaning group adds take a request the rules missed to that 
 	for (const [name, group] of Object.entries(routes)) {
 		if (group.say) assert.notEqual(route(missed + ' ' + group.say).tool, 'edit', name);
 	}
+});
+
+test('negative Turkish commands never become positive actions', () => {
+	for (const text of ['kaslı yapma', 'yazıyı silme', 'gözlük ekleme', 'bunu değiştirme', 'bunu yapmak istemiyorum']) {
+		assert.equal(route(text).tool, 'noop', text);
+		assert.equal(wantsBrain(text, route(text)), false, text);
+	}
+	assert.equal(route('kaslı yapma, zayıf yap').tool, 'body');
+	assert.match(route('kaslı yapma, zayıf yap').prompt, /^slim/);
+	assert.equal(route('yazıyı silme, üstüne tatil yaz').tool, 'caption');
+	assert.equal(wantsErase('bunu silme'), false);
+});
+
+test('captions do not need quotes and keep the users exact words', () => {
+	assert.deepEqual([route('üstüne Merhaba yaz').tool, route('üstüne Merhaba yaz').caption], ['caption', 'Merhaba']);
+	assert.equal(route('alta GÜÇ BENDE yazsana').caption, ' | GÜÇ BENDE');
+	assert.equal(route('üstüne yaz: İşte böyle').caption, 'İşte böyle');
+	assert.equal(route('yaz: Küçük harfleri koru').caption, 'Küçük harfleri koru');
+	assert.equal(route('üstüne yaz').tool, 'edit');  // missing words: not an empty caption
+});
+
+test('known multi-step Turkish commands become a local plan in the right order', () => {
+	const plan = localPlan('kaslı yap ve üstüne GÜÇ BENDE yaz');
+	assert.equal(plan.length, 2);
+	assert.deepEqual([plan[0].tool, plan[1].tool, plan[1].caption], ['body', 'caption', 'GÜÇ BENDE']);
+	assert.equal(wantsBrain('kaslı yap ve üstüne GÜÇ BENDE yaz', route('kaslı yap ve üstüne GÜÇ BENDE yaz')), false);
+	const both = localPlan('hem kaslı hem yakışıklı yap');
+	assert.deepEqual(both.map((step) => step.tool), ['body', 'face']);
+	assert.equal(localPlan('siyah ve beyaz takım elbise giydir'), null);  // one look, not two commands
+});
+
+test('ordinals, follow-ups and intensity words are read as Turkish speakers say them', () => {
+	assert.equal(route('soldan 2. kişiyi kaslı yap').who, '2');
+	assert.equal(route('bunu geri al').tool, 'undo');
+	assert.equal(route('önceki haline getir').tool, 'undo');
+	assert.equal(route('farklı yap').tool, 'repeat');
+	assert.equal(route('çok az sinirli yap').level, 'less');
+	assert.equal(route('birazcık uykulu yap').level, 'less');
+	assert.ok(route('çok fazla kızart').strength > route('kızart').strength);
+});
+
+test('an unquoted caption needs its place; a request for an idea is not written as it is', () => {
+	assert.equal(route('üstüne Merhaba yaz').caption, 'Merhaba');
+	assert.notEqual(route('komik bir şey yaz').tool, 'caption');
+	assert.notEqual(route('bir şeyler yaz').tool, 'caption');
+	assert.equal(route('üstüne "bunu yapma" yaz').caption, 'bunu yapma'); // the quote is not a "don't"
 });
