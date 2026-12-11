@@ -100,6 +100,12 @@ def enlarge4(img: Image.Image, device: str) -> Image.Image:
     return Image.fromarray(out)
 
 
+def unload() -> None:
+    """Release the network and any GPU reference between local AI requests."""
+    global _model
+    _model = None
+
+
 def resize(img: Image.Image, size: tuple[int, int], device: str) -> Image.Image:
     """img at `size`: drawn by the network when that is a real enlargement, else resized."""
     if size[0] < img.width * WORTH and size[1] < img.height * WORTH:

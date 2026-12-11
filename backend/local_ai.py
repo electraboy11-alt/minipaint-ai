@@ -44,6 +44,8 @@ import io
 import json
 import os
 import re
+import sys
+import tempfile
 import threading
 import time
 from typing import Any
@@ -52,7 +54,70 @@ from PIL import Image, ImageChops
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 STATE = os.path.join(HERE, ".local-ai.json")
-_lock = threading.Lock()
+
+
+class _HardwareLock:
+    """One AI request across threads and processes, so two workers cannot fill an 8 GB PC.
+
+    The operating system releases the file lock if a worker crashes. The lock is reentrant:
+    a worker request and local_ai.generate/edit can both hold it without deadlocking.
+    """
+
+    def __init__(self) -> None:
+        self._thread = threading.RLock()
+        self._depth = 0
+        self._file: Any = None
+
+    def __enter__(self) -> "_HardwareLock":
+        self._thread.acquire()
+        if self._depth == 0:
+            try:
+                path = os.path.join(tempfile.gettempdir(), "meme-atolyesi-local-ai.lock")
+                self._file = open(path, "a+b")
+                if os.name == "nt":
+                    import msvcrt
+
+                    self._file.seek(0, os.SEEK_END)
+                    if self._file.tell() == 0:
+                        self._file.write(b"\0")
+                        self._file.flush()
+                    self._file.seek(0)
+                    msvcrt.locking(self._file.fileno(), msvcrt.LK_LOCK, 1)
+                else:
+                    import fcntl
+
+                    fcntl.flock(self._file.fileno(), fcntl.LOCK_EX)
+            except Exception:
+                if self._file is not None:
+                    self._file.close()
+                    self._file = None
+                self._thread.release()
+                raise
+        self._depth += 1
+        return self
+
+    def __exit__(self, *_args: Any) -> None:
+        self._depth -= 1
+        try:
+            if self._depth == 0 and self._file is not None:
+                try:
+                    if os.name == "nt":
+                        import msvcrt
+
+                        self._file.seek(0)
+                        msvcrt.locking(self._file.fileno(), msvcrt.LK_UNLCK, 1)
+                    else:
+                        import fcntl
+
+                        fcntl.flock(self._file.fileno(), fcntl.LOCK_UN)
+                finally:
+                    self._file.close()
+                    self._file = None
+        finally:
+            self._thread.release()
+
+
+_lock = _HardwareLock()
 _pipes: dict[str, Any] = {}
 
 
@@ -78,15 +143,15 @@ on_stage: Any = None
 # card it pauses this long after each step, so Windows gets the card to draw the screen
 # (a card busy without a break makes the desktop and the browser stutter).
 STEP_PAUSE = 0.03
-# After a request, when the computer has less free memory than this, the models are let go
-# (they load again for the next one): near the edge Windows moves memory to the disk, and
-# then everything freezes.
-LOW_RAM_GB = 1.5
+# Clean up before Windows starts thrashing. The old 1.5 GB threshold was reached only after
+# the desktop had already become unresponsive on the 8 GB GTX 1650 machine.
+LOW_RAM_GB = 2.5
+START_RAM_GB = 1.5
 
 
 def cores() -> int:
-    """The processor cores the models may use: all but one, left for the rest of the computer."""
-    return max(1, (os.cpu_count() or 2) - 1)
+    """At most four workers: the i5-10300H has four physical cores; leave logical cores free."""
+    return max(1, min(4, (os.cpu_count() or 2) - 1))
 
 
 def gentle() -> None:
@@ -104,19 +169,46 @@ def gentle() -> None:
         pass
 
 
-def after_request() -> None:
-    """Lets the models go when the computer is short of memory (see LOW_RAM_GB)."""
-    free = free_ram_gb()
-    if _pipes and 0 < free < LOW_RAM_GB:
-        _note(f"only {free:.1f} GB free memory ({memory()}): letting the models go until the next request")
-        import erase
-        import faceswap
-        import meaning
+def _unload_helpers() -> None:
+    """Release auxiliary models already imported, without importing anything new."""
+    for name in ("faceswap", "erase", "meaning", "upscale"):
+        module = sys.modules.get(name)
+        release = getattr(module, "unload", None)
+        if callable(release):
+            try:
+                release()
+            except Exception:
+                pass
 
+
+def before_request() -> None:
+    """Make room before loading a model, rather than after the computer starts thrashing."""
+    free = free_ram_gb()
+    if 0 < free < LOW_RAM_GB:
+        _note(f"only {free:.1f} GB free before the request: releasing cached models")
         unload()
-        faceswap.unload()
-        erase.unload()
-        meaning.unload()
+        _unload_helpers()
+        gc.collect()
+        free = free_ram_gb()
+    if 0 < free < START_RAM_GB:
+        raise RuntimeError(
+            f"başlamadan önce yalnızca {free:.1f} GB RAM boşta; tarayıcı ve oyunları kapatıp yeniden dene "
+            "(not enough free memory to start safely)"
+        )
+
+
+def after_request() -> bool:
+    """Release everything at low memory; True asks the worker to exit and free CUDA/PyTorch too."""
+    global _translator
+    free = free_ram_gb()
+    if not (0 < free < LOW_RAM_GB):
+        return False
+    _note(f"only {free:.1f} GB free memory ({memory()}): letting the models go until the next request")
+    unload()
+    _unload_helpers()
+    _translator = None
+    gc.collect()
+    return True
 
 
 def _pause() -> float:
@@ -360,6 +452,7 @@ TURKISH_WORDS = {
     "yapar", "mi", "mu", "da", "de", "ama", "cok", "en", "daha", "resmi", "fotograf",
 }
 _translator: tuple[Any, Any] | None = None
+_translations: dict[str, str] = {}  # small text-only cache; survives when the model is unloaded
 
 
 def looks_turkish(text: str) -> bool:
@@ -400,6 +493,9 @@ def english(prompt: str) -> str:
     any failure leave it as it is."""
     if not looks_turkish(prompt):
         return prompt
+    cached = _translations.get(prompt)
+    if cached is not None:
+        return cached
     parts = [p.strip() for p in prompt.split(",") if p.strip()]
     turkish = [looks_turkish(p) for p in parts]
     # An English description with Turkish words added ("a wizard..., gözlüklü"): only the
@@ -422,7 +518,10 @@ def english(prompt: str) -> str:
     else:
         text = ", ".join(next(done) or p if t else p for p, t in zip(pieces, turkish))
     _note(f"translated {prompt!r} -> {text!r}")
-    return text or prompt
+    _translations[prompt] = text or prompt
+    if len(_translations) > 128:  # bounded: repeated commands stay instant without unbounded growth
+        _translations.pop(next(iter(_translations)))
+    return _translations[prompt]
 
 
 def describe_without_torch() -> dict[str, Any]:
@@ -482,7 +581,8 @@ def _from_pretrained(loader: Any, model: str, dtype: Any, dev: str, download: bo
     for local_only in (True, False) if download else (True,):
         for variant in (("fp16", None) if dev in ("cuda", "mps") else (None,)):
             try:
-                return loader.from_pretrained(model, dtype=dtype, variant=variant, local_files_only=local_only)
+                return loader.from_pretrained(model, dtype=dtype, variant=variant, local_files_only=local_only,
+                                              low_cpu_mem_usage=True)
             except Exception as e:  # not cached, or no such variant
                 errors.append(f"{type(e).__name__}: {e}")
     raise RuntimeError(f"model {model} could not be loaded: {errors[-1] if errors else 'unknown error'}")
@@ -523,15 +623,18 @@ def _with_control(pipe: Any, model: str) -> Any | None:
         return None
     lines = StableDiffusionControlNetInpaintPipeline.from_pipe(pipe, controlnet=net)
     unet_device = getattr(getattr(pipe, "unet", None), "device", None)
-    if getattr(unet_device, "type", "cpu") == dev:
-        net.to(dev)  # the model sits on the card whole: the ControlNet joins it
+    if getattr(unet_device, "type", "cpu") == dev and gpu()[1] >= 6:
+        net.to(dev)  # enough room for the base model and ControlNet on a larger card
     else:
-        # The model is streamed through the card: stream both as one pipeline instead.
+        # Never add ControlNet to a model already filling a small card. Stream both through
+        # the GPU instead; this avoids the 3+ GB VRAM peaks seen on the 4 GB GTX 1650.
         for k in [k for k, v in _pipes.items() if v is pipe]:
             del _pipes[k]
         remove = getattr(pipe, "remove_all_hooks", None)
         if callable(remove):
             remove()
+        if getattr(unet_device, "type", "cpu") == dev:
+            lines.to("cpu")
         _place(lines, dev, fp32)
     lines.set_progress_bar_config(disable=True)
     _pipes[key] = lines
@@ -618,12 +721,20 @@ def _place(pipe: Any, dev: str, fp32: bool) -> None:
 
 
 def _ease(pipe: Any) -> None:
-    """Small cards: compute attention and decode in pieces. A little slower, but the card never
-    runs short of memory or busy for long stretches, which can make Windows reset the graphics
-    driver (the screen flickers and a sound plays)."""
+    """Small cards: slice/tile VAE work, but keep PyTorch's memory-efficient SDPA attention.
+
+    Diffusers warns that attention slicing on PyTorch 2.x can cause serious slowdowns. It also
+    broke IP-Adapter here (SlicedAttnProcessor missing slice_size), so it is explicitly removed.
+    """
     if device() != "cuda" or gpu()[1] >= 6:
         return
-    for ease in ("enable_attention_slicing", "enable_vae_slicing"):
+    disable = getattr(pipe, "disable_attention_slicing", None)
+    if callable(disable):
+        try:
+            disable()
+        except Exception as e:
+            _note(f"disable_attention_slicing not available: {e}")
+    for ease in ("enable_vae_slicing", "enable_vae_tiling"):
         fn = getattr(pipe, ease, None)
         if callable(fn):
             try:
@@ -1149,7 +1260,9 @@ POSE_SCALE = 1.3
 
 
 def redraw_on() -> bool:
-    return os.environ.get("LOCAL_REDRAW", "1") != "0"
+    # Fast modes skip the extra FaceID/OpenPose pass; LOCAL_REDRAW=1 can explicitly enable it.
+    default = "0" if speed() in ("superfast", "fast") else "1"
+    return os.environ.get("LOCAL_REDRAW", default) != "0"
 
 
 def _face_id_on(pipe: Any) -> bool:
@@ -1854,6 +1967,7 @@ def warm_up() -> list[str]:
     One at a time, so the setup needs no more memory than the app."""
     names = []
     with _lock:
+        before_request()
         _text2img()
         names.append(gen_model())
         unload()
@@ -1958,7 +2072,9 @@ def _ram(free: bool) -> float:
 
 
 def unload() -> None:
+    global _checker
     _pipes.clear()
+    _checker = None  # otherwise its ~0.6 GB weights survive every model switch
     gc.collect()
     try:
         import torch

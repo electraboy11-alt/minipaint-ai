@@ -192,6 +192,9 @@ def test_turkish_words_added_to_an_english_description_are_translated_alone(monk
     seen.clear()
     local_ai.english("güneş gözlüklü, şapkalı bir kedi")  # all Turkish: one piece, for context
     assert seen == ["güneş gözlüklü, şapkalı bir kedi"]
+    seen.clear()
+    assert local_ai.english("güneş gözlüklü, şapkalı bir kedi") == "<güneş gözlüklü, şapkalı bir kedi>"
+    assert seen == []  # the second identical request comes from the text cache
 
 
 def test_faces_are_given_in_the_photo_own_pixels_biggest_first(monkeypatch):
@@ -948,3 +951,49 @@ def test_a_small_card_pauses_between_steps_and_a_big_one_does_not(card):
     assert local_ai._pause() > 0 and "callback_on_step_end" in local_ai._progress(object())
     card("NVIDIA GeForce RTX 4090", 24.0)
     assert local_ai._pause() == 0
+
+
+def test_small_cards_keep_sdpa_and_slice_only_the_vae(card):
+    card("NVIDIA GeForce GTX 1650", 4.0)
+    calls = []
+
+    class Pipe:
+        def disable_attention_slicing(self):
+            calls.append("disable_attention")
+
+        def enable_attention_slicing(self):
+            calls.append("enable_attention")
+
+        def enable_vae_slicing(self):
+            calls.append("vae_slicing")
+
+        def enable_vae_tiling(self):
+            calls.append("vae_tiling")
+
+    local_ai._ease(Pipe())
+    assert calls == ["disable_attention", "vae_slicing", "vae_tiling"]
+
+
+def test_low_memory_is_cleaned_before_a_request_and_too_little_is_refused(monkeypatch):
+    gone = []
+    monkeypatch.setattr(local_ai, "unload", lambda: gone.append("models"))
+    monkeypatch.setattr(local_ai, "_unload_helpers", lambda: gone.append("helpers"))
+    monkeypatch.setattr(local_ai, "_note", lambda line: None)
+    monkeypatch.setattr(local_ai, "free_ram_gb", iter((2.0, 1.0)).__next__)
+    with pytest.raises(RuntimeError, match="RAM"):
+        local_ai.before_request()
+    assert gone == ["models", "helpers"]
+
+
+def test_fast_mode_skips_the_extra_face_identity_pass(card):
+    card("NVIDIA GeForce GTX 1650", 4.0)
+    local_ai.set_speed("fast")
+    assert not local_ai.redraw_on()
+    local_ai.set_speed("balanced")
+    assert local_ai.redraw_on()
+
+
+def test_hardware_lock_is_reentrant():
+    with local_ai._lock, local_ai._lock:
+        assert local_ai._lock._depth == 2
+    assert local_ai._lock._depth == 0

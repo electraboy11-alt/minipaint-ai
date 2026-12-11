@@ -73,6 +73,9 @@ def _start() -> subprocess.Popen:
     # Windows: no console window, and a lower priority, so the computer stays usable while a
     # picture is drawn (local_ai.gentle does the same elsewhere).
     flags = (getattr(subprocess, "CREATE_NO_WINDOW", 0) | getattr(subprocess, "BELOW_NORMAL_PRIORITY_CLASS", 0)) if os.name == "nt" else 0
+    env = os.environ.copy()
+    # Reduce CUDA allocator fragmentation; it does not increase the model's memory allowance.
+    env.setdefault("PYTORCH_CUDA_ALLOC_CONF", "expandable_segments:True")
     return subprocess.Popen(
         [python(), *WORKER],
         cwd=HERE,
@@ -80,6 +83,7 @@ def _start() -> subprocess.Popen:
         stdout=subprocess.PIPE,
         stderr=_log_file,
         creationflags=flags,
+        env=env,
     )
 
 
