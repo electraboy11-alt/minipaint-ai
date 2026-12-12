@@ -99,3 +99,34 @@ def test_the_exam_runs_from_the_page_and_gives_its_report(env, tmp_path):
         backend.app.state.brain_post = brain.default_post
         backend.app.state.exam_path = exam.REPORT
         backend.app.state.exam_pace = exam.PACE
+
+
+def test_an_ab_asks_every_case_with_both_settings_in_turn_and_shows_where_they_differ(env, tmp_path):
+    cases = tmp_path / "exam.json"
+    cases.write_text(json.dumps({"cases": [
+        {"id": c, "group": "yazı", "message": f"üstüne {c} yaz", "context": {"photos": 1},
+         "expect": {"steps": [{"tool": "caption", "text~": [c]}]}} for c in ("bir", "iki", "uc")]}), encoding="utf-8")
+    temps = []
+
+    def gemini(url, headers, body):
+        temps.append(body["generationConfig"]["temperature"])
+        if body["contents"][-1]["role"] == "user" and "functionResponse" in body["contents"][-1]["parts"][0]:
+            return turn({"text": "Tamam."})
+        asked = body["contents"][-1]["parts"][0]["text"].split()[-2]
+        steady = body["generationConfig"] == brain.SAMPLINGS["b"]
+        # b gets "iki" wrong, a gets "uc" wrong: one difference each way.
+        wrong = (steady and asked == "iki") or (not steady and asked == "uc")
+        return turn(call("caption", top="BAŞKA" if wrong else asked.upper()))
+
+    report = exam.run(env, gemini, pace=0, path=str(cases), samplings=("a", "b"))
+    a, b = brain.SAMPLINGS["a"]["temperature"], brain.SAMPLINGS["b"]["temperature"]
+    assert temps[::4] == [a, b, a]  # two requests a plan: each case starts with a, then b, then a again
+    assert (report["by"]["a"]["passed"], report["by"]["b"]["passed"]) == (2, 2) and report["by"]["a"]["requests"] == 6
+    text = exam.text(report)
+    assert "Ayar a (temperature 0.4" in text and "Ayar b (temperature 0.2" in text
+    assert "Farklı çıkan: 2 soru (a doğru b yanlış: 1, b doğru a yanlış: 1)" in text and "[iki]" in text and "[uc]" in text
+    # A limit in the middle of a case: that case is left out for both, so both are graded alike.
+    answers = iter([turn(call("caption", top="BIR")), turn({"text": "Tamam."})] * 2 + [turn(call("caption", top="IKI")),
+                   turn({"text": "Tamam."}), (429, {"error": {"message": "quota per day"}})])
+    report = exam.run(env, lambda url, headers, body: next(answers), pace=0, path=str(cases), samplings=("a", "b"))
+    assert report["by"]["a"]["total"] == report["by"]["b"]["total"] == 1 and report["stopped"]

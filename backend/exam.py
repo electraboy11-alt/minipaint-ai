@@ -152,36 +152,60 @@ def _plan_text(got: dict[str, Any]) -> str:
 
 
 def run(env_path: str, post: Callable[..., tuple[int, Any]] = brain.default_post, on_case: Callable[[int, int], None] | None = None,
-        pace: float = PACE, only: list[str] | None = None, path: str = SET) -> dict[str, Any]:
+        pace: float = PACE, only: list[str] | None = None, path: str = SET, samplings: tuple[str, ...] = (brain.SAMPLING,)) -> dict[str, Any]:
     """Plans every case and grades it; the report (see text()). Stops early, with what it has,
-    when the brain can't be reached or the free limit is spent (report["stopped"])."""
+    when the brain can't be reached or the free limit is spent (report["stopped"]).
+
+    With two samplings (the A/B, brain.SAMPLINGS) every case is planned with each, one after
+    the other, in turn first (so a slower minute or a limit falls on both alike); a case only
+    one of them got to is left out, so both are graded on the same cases."""
     todo = [c for c in cases(path) if not only or c["id"] in only]
     call = paced(post, pace)
+    sent = [0]
+
+    def counted(url: str, headers: dict[str, str], body: dict[str, Any]) -> tuple[int, Any]:
+        sent[0] += 1
+        return call(url, headers, body)
+
     results: list[dict[str, Any]] = []
     stopped = ""
     for n, case in enumerate(todo):
         if on_case:
             on_case(n, len(todo))
-        try:
-            got = brain.plan(case["message"], case.get("context") or {}, case.get("history") or [], env_path, call, keep=False)
-        except brain.BrainError as e:
-            if e.kind in ("key", "limit", "offline"):
-                stopped = str(e)
-                break
-            got = {"steps": [], "reply": f"(hata: {e})"}
-        why = grade(case, got)
-        results.append({"id": case["id"], "group": case["group"], "message": case["message"], "ok": not why, "why": why,
-                        "plan": _plan_text(got), "reply": str(got.get("reply") or "")[:200]})
-    groups: dict[str, list[int]] = {}
-    for r in results:
-        g = groups.setdefault(r["group"], [0, 0])
-        g[0] += r["ok"]
-        g[1] += 1
-    passed = sum(r["ok"] for r in results)
+        done = []
+        for sampling in samplings if n % 2 == 0 else tuple(reversed(samplings)):
+            before = sent[0]
+            try:
+                got = brain.plan(case["message"], case.get("context") or {}, case.get("history") or [], env_path, counted,
+                                 keep=False, sampling=sampling)
+            except brain.BrainError as e:
+                if e.kind in ("key", "limit", "offline"):
+                    stopped = str(e)
+                    break
+                got = {"steps": [], "reply": f"(hata: {e})"}
+            why = grade(case, got)
+            done.append({"id": case["id"], "group": case["group"], "message": case["message"], "sampling": sampling,
+                         "ok": not why, "why": why, "plan": _plan_text(got), "reply": str(got.get("reply") or "")[:200],
+                         "requests": sent[0] - before})
+        if stopped:
+            break
+        results += sorted(done, key=lambda r: samplings.index(r["sampling"]))
+    by = {}
+    for sampling in samplings:
+        mine = [r for r in results if r["sampling"] == sampling]
+        groups: dict[str, list[int]] = {}
+        for r in mine:
+            g = groups.setdefault(r["group"], [0, 0])
+            g[0] += r["ok"]
+            g[1] += 1
+        passed = sum(r["ok"] for r in mine)
+        by[sampling] = {"passed": passed, "total": len(mine), "score": round(100 * passed / len(mine)) if mine else 0,
+                        "groups": groups, "requests": sum(r["requests"] for r in mine), "settings": brain.SAMPLINGS[sampling]}
+    first = by[samplings[0]]
     return {"when": time.strftime("%Y-%m-%d %H:%M"), "model": brain.settings(env_path).get("model", ""),
-            "version": _version(), "passed": passed, "total": len(results), "of": len(todo),
-            "score": round(100 * passed / len(results)) if results else 0, "groups": groups,
-            "results": results, "stopped": stopped}
+            "version": _version(), "passed": first["passed"], "total": first["total"], "of": len(todo),
+            "score": first["score"], "groups": first["groups"], "results": results, "stopped": stopped,
+            "samplings": list(samplings), "by": by}
 
 
 def _version() -> str:
@@ -201,6 +225,8 @@ def text(report: dict[str, Any]) -> str:
     if report.get("stopped"):
         lines.append("Yarıda kaldı: " + report["stopped"])
     lines.append("Bölümler: " + " · ".join(f"{g} {ok}/{n}" for g, (ok, n) in report["groups"].items()))
+    if len(report.get("samplings") or []) > 1:
+        return "\n".join(lines[:1] + _ab_text(report))
     misses = [r for r in report["results"] if not r["ok"]]
     if misses:
         lines.append("")
@@ -212,6 +238,45 @@ def text(report: dict[str, Any]) -> str:
             if r["reply"]:
                 lines.append(f"  dediği: {r['reply']}")
     return "\n".join(lines)
+
+
+def _ab_text(report: dict[str, Any]) -> list[str]:
+    """The A/B part of the report: each sampling's score and requests, then the cases they
+    planned differently (right in one, wrong in the other) with both plans."""
+    a, b = report["samplings"][:2]
+    lines = ["A/B: aynı sorular iki ayarla, sırayla soruldu."]
+    for name in (a, b):
+        r = report["by"][name]
+        st = r["settings"]
+        lines.append(f"Ayar {name} (temperature {st['temperature']}, topP {st['topP']}): %{r['score']} ({r['passed']}/{r['total']} doğru), "
+                     f"{r['requests']} istek")
+    if report["total"] < report["of"]:
+        lines.append(f"{report['of']} sorudan {report['total']}'i iki ayarla da soruldu.")
+    if report.get("stopped"):
+        lines.append("Yarıda kaldı: " + report["stopped"])
+    lines.append("Bölümler: " + " · ".join(f"{g} {a} {ok}/{n}, {b} {report['by'][b]['groups'].get(g, [0, 0])[0]}/{n}"
+                                          for g, (ok, n) in report["by"][a]["groups"].items()))
+    pairs: dict[str, dict[str, Any]] = {}
+    for r in report["results"]:
+        pairs.setdefault(r["id"], {})[r["sampling"]] = r
+    differ = [p for p in pairs.values() if a in p and b in p and p[a]["ok"] != p[b]["ok"]]
+    both = [p for p in pairs.values() if a in p and b in p and not p[a]["ok"] and not p[b]["ok"]]
+    only_a = sum(p[a]["ok"] for p in differ)
+    lines.append(f"Farklı çıkan: {len(differ)} soru ({a} doğru {b} yanlış: {only_a}, {b} doğru {a} yanlış: {len(differ) - only_a}); "
+                 f"ikisinin de yanlış yaptığı: {len(both)}.")
+    lines.append("Not: her ayar her soruyu bir kez cevapladı; fark birkaç soruysa şans olabilir. Emin olmak için A/B'yi bir kez daha çalıştır.")
+    for title, group in (("Farklı çıkanlar:", differ), ("İkisinin de yanlış yaptığı:", both)):
+        if not group:
+            continue
+        lines += ["", title]
+        for p in group:
+            lines.append(f"- [{p[a]['id']}] \"{p[a]['message']}\"")
+            for name in (a, b):
+                r = p[name]
+                lines.append(f"  {name} {'doğru' if r['ok'] else 'yanlış'}: {r['plan']}")
+            wrong = p[a] if not p[a]["ok"] else p[b]
+            lines.append(f"  olması gereken: {wrong['why']}")
+    return lines
 
 
 def save(report: dict[str, Any], path: str = REPORT) -> None:

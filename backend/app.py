@@ -29,7 +29,8 @@ Endpoints
 - POST /api/tool      form: image (PNG), name, args? (JSON object of the tool's params), who?, tool? (JSON of a
                       tool the brain made for this request, not saved; checked like a saved one)
                       -> {"image": base64 PNG}: the tool run on the image; no AI model
-- POST /api/exam      starts the brain's exam (exam.py, exam.json); GET /api/exam follows it
+- POST /api/exam      starts the brain's exam (exam.py, exam.json; ?ab=true: each request planned with both
+                      brain.SAMPLINGS, to compare them); GET /api/exam follows it
                       -> {"running", "done", "of", "error", "report", "text"} (the last report)
 - POST /api/tune      form: mode (swap|expression), trials, images[] (PNG), targets[]?, face?, more[]?,
                       expression?, level?, person? -> starts training (tuning.py); GET /api/tune
@@ -799,9 +800,10 @@ app.state.exam = {"running": False, "done": 0, "of": 0, "error": None}
 
 
 @app.post("/api/exam")
-def exam_start(request: Request) -> dict[str, Any]:
+def exam_start(request: Request, ab: bool = False) -> dict[str, Any]:
     """Starts the brain's exam: every request in exam.json planned (nothing drawn, no tool
-    saved) and graded; GET /api/exam follows it and gives the last report."""
+    saved) and graded; GET /api/exam follows it and gives the last report. ab: each request
+    planned with both samplings (brain.SAMPLINGS a and b), about twice the requests."""
     check_own_origin(request)
     state = app.state.exam
     if state["running"]:
@@ -816,7 +818,8 @@ def exam_start(request: Request) -> dict[str, Any]:
 
     def work() -> None:
         try:
-            report = exam.run(env_path, app.state.brain_post, progress, app.state.exam_pace)
+            report = exam.run(env_path, app.state.brain_post, progress, app.state.exam_pace,
+                              samplings=tuple(brain.SAMPLINGS) if ab else (brain.SAMPLING,))
             exam.save(report, app.state.exam_path)
         except Exception as e:  # shown to the user; the trace goes to the console
             traceback.print_exception(type(e), e, e.__traceback__)

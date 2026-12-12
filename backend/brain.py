@@ -48,6 +48,10 @@ MAX_MADE = 3
 MAX_MAKE_TRIES = 4
 MAX_ROUNDS = 8  # requests in one plan (searches not counted); a plan not done by then is not run
 MAX_HISTORY = 10
+# How freely the model picks its words when planning. "a" is used; "b" is the steadier one
+# under test (the exam's A/B, exam.py): it replaces "a" only if the A/B shows it plans better.
+SAMPLINGS = {"a": {"temperature": 0.4, "topP": 0.9}, "b": {"temperature": 0.2, "topP": 0.8}}
+SAMPLING = "a"
 MAX_MESSAGE = 1000
 TIMEOUT = 30.0
 # Google's keys: "AIza…" (39 characters) and the newer kind with dots in it.
@@ -624,12 +628,13 @@ def _error(status: int, answer: Any) -> BrainError:
 
 def plan(message: str, context: dict[str, Any] | None = None, history: list[dict[str, Any]] | None = None,
          env_path: str = "", post: Callable[[str, dict[str, str], dict[str, Any]], tuple[int, Any]] = default_post,
-         keep: bool = True) -> dict[str, Any]:
+         keep: bool = True, sampling: str = SAMPLING) -> dict[str, Any]:
     """{"reply": text for the user, "steps": [{"tool", ...args}], "question": {"text",
     "options"} or None, "request": {"title", "wanted", "why"} or None (a tool the app lacks,
     for its developer), "made": the tools made for this request (never saved here), "looped"
     when the model made the same mistake twice and the plan was stopped} for `message`.
-    keep=False (the exam, exam.py): the user's saved tools are not told. Raises BrainError."""
+    keep=False (the exam, exam.py): the user's saved tools are not told. sampling: a key of
+    SAMPLINGS (the exam's A/B). Raises BrainError."""
     env = _env(env_path)
     key = (env.get("GEMINI_API_KEY") or "").strip()
     if not key:
@@ -641,7 +646,7 @@ def plan(message: str, context: dict[str, Any] | None = None, history: list[dict
     if waiting:  # a free limit was hit: nothing is sent until it is over
         raise _limit_error(waiting["scope"], waiting["seconds"])
     try:
-        return _plan(message, context, history, env_path, post, keep, key, model)
+        return _plan(message, context, history, env_path, post, keep, key, model, SAMPLINGS[sampling])
     except BrainError as e:
         if e.kind == "limit":
             _pause(key, model, e)
@@ -650,7 +655,7 @@ def plan(message: str, context: dict[str, Any] | None = None, history: list[dict
 
 def _plan(message: str, context: dict[str, Any] | None, history: list[dict[str, Any]] | None, env_path: str,
           post: Callable[[str, dict[str, str], dict[str, Any]], tuple[int, Any]], keep: bool, key: str,
-          model: str) -> dict[str, Any]:
+          model: str, sampling: dict[str, float]) -> dict[str, Any]:
     url = API.format(model=model)
     headers = {"x-goog-api-key": key, "Content-Type": "application/json"}
     post = _guarded(post)
@@ -670,7 +675,7 @@ def _plan(message: str, context: dict[str, Any] | None, history: list[dict[str, 
     while rounds < MAX_ROUNDS:
         rounds += 1
         body = {"systemInstruction": {"parts": [{"text": SYSTEM}]}, "contents": contents,
-                "tools": [{"functionDeclarations": TOOLS}], "generationConfig": {"temperature": 0.4, "topP": 0.9}}
+                "tools": [{"functionDeclarations": TOOLS}], "generationConfig": dict(sampling)}
         status, answer = post(url, headers, body)
         _count(env_path)
         if status != 200:

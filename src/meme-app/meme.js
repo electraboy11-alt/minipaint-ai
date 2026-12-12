@@ -3165,11 +3165,13 @@ loadTools();
 		$('exam-box').hidden = !s;  // an older backend: no exam
 		if (!s) return;
 		const t = $('exam-text');
-		$('exam-start').disabled = s.running || (settings && !settings.enabled);
+		$('exam-start').disabled = $('exam-ab').disabled = s.running || (settings && !settings.enabled);
 		if (s.running) t.textContent = 'Sınav sürüyor: ' + s.done + '/' + s.of + ' soru…';
 		else if (s.error) t.textContent = s.error;
 		else if (settings && !settings.enabled) t.textContent = 'Sınav için önce beyni aç.';
-		else t.textContent = s.report ? 'Son sınav: %' + s.report.score + ' (' + s.report.passed + '/' + s.report.total + ')' : 'Henüz sınav yapılmadı.';
+		else if (s.report && (s.report.samplings || []).length > 1) {
+			t.textContent = 'Son A/B: ' + s.report.samplings.map((k) => k + ' %' + s.report.by[k].score + ' (' + s.report.by[k].passed + '/' + s.report.by[k].total + ')').join(' · ');
+		} else t.textContent = s.report ? 'Son sınav: %' + s.report.score + ' (' + s.report.passed + '/' + s.report.total + ')' : 'Henüz sınav yapılmadı.';
 		$('exam-report').hidden = !s.text;
 		$('exam-report').textContent = s.text || '';
 		$('exam-copy').hidden = !s.text;
@@ -3177,11 +3179,12 @@ loadTools();
 		if (s.running && dialog.open) examPoll = setTimeout(() => refreshExam(settings), 3000);
 	}
 	$('exam-copy').addEventListener('click', (e) => copyText($('exam-report').textContent, e.currentTarget));
-	$('exam-start').addEventListener('click', async () => {
+	async function startExam(ab) {
 		const t = $('exam-text');
+		if (ab && !window.confirm('A/B: her istek iki ayarla sorulur. Yaklaşık 20-25 dakika sürer ve günlük ücretsiz haktan 200-300 istek harcar. Başlasın mı?')) return;
 		t.textContent = 'Başlatılıyor…';
 		try {
-			const r = await fetch(backendUrl() + '/api/exam', { method: 'POST' });
+			const r = await fetch(backendUrl() + '/api/exam' + (ab ? '?ab=true' : ''), { method: 'POST' });
 			const j = await r.json().catch(() => null);
 			if (!r.ok) throw new Error(j && j.detail ? (typeof j.detail === 'string' ? j.detail : JSON.stringify(j.detail)) : 'HTTP ' + r.status);
 			if (j && j.of) $('exam-count').textContent = j.of;
@@ -3190,7 +3193,9 @@ loadTools();
 			return;
 		}
 		refreshExam(await load());
-	});
+	}
+	$('exam-start').addEventListener('click', () => startExam(false));
+	$('exam-ab').addEventListener('click', () => startExam(true));
 	$('brain-cancel').addEventListener('click', () => { dialog.close(); button.focus(); });
 	// Enter in a box would close the dialog (a form in a dialog) without saving: save instead.
 	$('brain-form').addEventListener('submit', (e) => { e.preventDefault(); save.click(); });
