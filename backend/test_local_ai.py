@@ -805,7 +805,7 @@ def test_hair_from_a_hair_photo_is_kept_while_the_head_round_it_is_drawn_again(c
     given = []
     monkeypatch.setattr(local_ai, "_redraw_heads", lambda pic, heads, words, glasses, kept=None: given.append(kept))
     with_hair = Image.new("RGB", (60, 60))
-    monkeypatch.setattr(faceswap, "hair_in", lambda img: "their hair" if img is with_hair else None)
+    monkeypatch.setattr(faceswap, "hair_in", lambda img, long=False: "their hair" if img is with_hair else None)
     monkeypatch.setattr(faceswap, "put_hair", lambda pic, ph, got, h: (pic, h, hair) if got == "their hair" else None)
     monkeypatch.setenv("LOCAL_SWAP_BLEND", "1")
     local_ai.swap(photo, Image.new("RGB", (50, 50)), hair_photo=with_hair)

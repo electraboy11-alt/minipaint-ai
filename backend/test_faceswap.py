@@ -555,6 +555,35 @@ def test_hair_from_another_photo_lands_above_the_new_face_lit_as_this_photo_and_
     assert faceswap.hair_in(source) is None
 
 
+def test_hair_of_a_turned_selfie_lands_over_the_face_middle_and_a_strand_down_the_neck_is_left(monkeypatch):
+    import faces
+
+    source = Image.new("RGB", (400, 400), (90, 70, 60))
+    src_face = face_at(100, 100, 200)
+    k = np.array(src_face["kps"])
+    eyes, mouth = (k[0] + k[1]) / 2, (k[3] + k[4]) / 2
+    hair = np.zeros((400, 400), bool)
+    hair[60:int(eyes[1]) - 20, int(eyes[0]) - 20:int(eyes[0]) + 140] = True  # the hair off to one side: a turned head
+    strand = (int(mouth[1]) + 40, int(eyes[0]) + 100)
+    hair[int(eyes[1]) - 20:strand[0] + 20, strand[1] - 5:strand[1] + 5] = True  # down past the mouth, joined to it
+    monkeypatch.setattr(faceswap, "_part_in_photo", lambda rgb, kps, label: hair.copy() if label == faceswap.HAIR_LABEL else None)
+    photo = Image.new("RGB", (600, 500), (60, 50, 40))
+    old_face = face_at(250, 150, 112)
+    monkeypatch.setattr(faces, "find", lambda img: [src_face] if img.size == source.size else [old_face])
+
+    got = faceswap.hair_in(source)
+    assert got is not None and not got[1][strand]  # short hair: not down the neck
+    assert faceswap.hair_in(source, long=True)[1][strand]  # long hair may be
+    area = Image.new("L", photo.size, 0)
+    area.paste(255, (200, 60, 420, 300))
+    out, _, _ = faceswap.put_hair(photo, photo, got, faceswap.Head(None, area, area, None))
+    put = np.nonzero(np.any(np.asarray(out) != np.asarray(photo), axis=2))
+    t = np.array(old_face["kps"])
+    middle = ((t[0] + t[1]) / 2)[0]
+    assert abs(np.median(put[1]) - middle) < 0.15 * (t[1][0] - t[0][0]) * 4  # over the face, not off to its side
+    assert put[0].max() < ((t[3] + t[4]) / 2)[1]  # nothing below the mouth
+
+
 def test_short_hair_is_drawn_near_the_old_head_long_hair_in_the_whole_oval(models, monkeypatch):
     import faces
 

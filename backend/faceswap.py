@@ -543,6 +543,21 @@ HAIR_ZOOM = 0.7  # read again this much smaller when the hair runs past the read
 HAIR_TINT = 0.5  # how far the hair's colour goes to this photo's light (the brightness all the way)
 HAIR_EDGE = 0.12  # of the eye distance: the hair's edge drawn by the model, so it sits in the photo
 HAIR_GAIN = (0.35, 2.5)  # the light of the hair's photo brought at most this far to this one's
+# Short hair reaches no lower than this (face heights, eyes to mouth, below the eyes): in a
+# mirror selfie the parser took a dark strand down the neck for hair.
+HAIR_LOWEST = 0.8
+
+
+def _face_frame(kps: Any) -> tuple[Any, Any, Any, float]:
+    """The face's eyes (middle), its up (eyes from the mouth) and right, as unit vectors, and
+    its height (eyes to mouth): unlike the eyes' distance, that hardly changes as a head turns."""
+    import numpy as np
+
+    k = np.asarray(kps, dtype=np.float64)
+    eyes, mouth = (k[0] + k[1]) / 2, (k[3] + k[4]) / 2
+    height = max(2.0, float(np.linalg.norm(eyes - mouth)))
+    up = (eyes - mouth) / height
+    return eyes, up, np.array([-up[1], up[0]]), height
 
 
 def _parts(rgb: Any, kps: Any, zoom: float = 1.0) -> tuple[Any, Any] | None:
@@ -587,9 +602,10 @@ def _part_in_photo(rgb: Any, kps: Any, label: int) -> Any | None:
     return got
 
 
-def hair_in(photo: Image.Image) -> tuple[Any, Any, Any] | None:
+def hair_in(photo: Image.Image, long: bool = False) -> tuple[Any, Any, Any] | None:
     """The hair of the biggest face in `photo`: (its RGB, the hair (bool), the face's kps), or
-    None when no face, no model or (nearly) no hair is found."""
+    None when no face, no model or (nearly) no hair is found. Only the hair joined to the
+    head; short hair (not `long`) no lower than HAIR_LOWEST."""
     import numpy as np
 
     import faces
@@ -604,7 +620,38 @@ def hair_in(photo: Image.Image) -> tuple[Any, Any, Any] | None:
     # The read face is about 4.4 eye distances wide (FFHQ): hair measured against it.
     if hair is None or np.count_nonzero(hair) < HAIR_MIN * (span * 4.4) ** 2:
         return None
+    import cv2
+
+    eyes, up, _, height = _face_frame(face["kps"])
+    if not long:
+        yy, xx = np.mgrid[:hair.shape[0], :hair.shape[1]]
+        hair &= ((xx - eyes[0]) * up[0] + (yy - eyes[1]) * up[1]) > -HAIR_LOWEST * height
+    count, labels, stats, _ = cv2.connectedComponentsWithStats(hair.astype(np.uint8), connectivity=8)
+    if count < 2:
+        return None
+    hair = labels == 1 + int(np.argmax(stats[1:, cv2.CC_STAT_AREA]))  # the head's hair, not specks round it
     return rgb, hair, np.array(face["kps"], dtype=np.float64)
+
+
+def _hair_matrix(src_hair: Any, src_kps: Any, kps: Any) -> Any:
+    """2x3: the hair's photo -> this one. Sized and turned by the faces' height (eyes to
+    mouth), and the hair's middle (above the eyes) put over this face's middle: lined up by
+    the eyes alone, a head turned in a selfie (to the phone) took its hair a face's width
+    to the side."""
+    import numpy as np
+
+    s_eyes, s_up, s_right, s_height = _face_frame(src_kps)
+    t_eyes, t_up, t_right, t_height = _face_frame(kps)
+    ys, xs = np.nonzero(src_hair)
+    rel = np.stack([xs - s_eyes[0], ys - s_eyes[1]], 1)
+    top = rel[rel @ s_up > 0]
+    middle = float(np.median((top if len(top) else rel) @ s_right))
+    anchor = s_eyes + s_right * middle
+    scale = t_height / s_height
+    # Rotation taking the hair photo's up to this face's up.
+    cos, sin = float(s_up @ t_up), float(s_up[0] * t_up[1] - s_up[1] * t_up[0])
+    rot = scale * np.array([[cos, -sin], [sin, cos]])
+    return np.hstack([rot, (t_eyes - rot @ anchor)[:, None]])
 
 
 def _skin_light(rgb: Any, kps: Any) -> Any | None:
@@ -618,8 +665,8 @@ def _skin_light(rgb: Any, kps: Any) -> Any | None:
 
 
 def put_hair(picture: Image.Image, photo: Image.Image, hair: tuple[Any, Any, Any], head: Head) -> tuple[Image.Image, Head, Image.Image] | None:
-    """The hair of another photo (hair_in) on `head` in `picture`: lined up by the face (its
-    eyes, nose and mouth on those of the face that was there in `photo`), lit as this photo
+    """The hair of another photo (hair_in) on `head` in `picture`: lined up by the face (see
+    _hair_matrix) on the face that was there in `photo`, lit as this photo
     (the skins' light compared: the brightness all the way, the colour HAIR_TINT), kept off
     the face itself (that is the swap's). Returns the picture with the hair on, the head with
     its area grown to take all of the hair in, and the hair to keep as it is when the head is
@@ -641,9 +688,7 @@ def put_hair(picture: Image.Image, photo: Image.Image, hair: tuple[Any, Any, Any
     face = min(found, key=lambda f: float(np.linalg.norm(np.mean(np.array(f["kps"])[:2], axis=0) - middle)))
     kps = np.array(face["kps"], dtype=np.float64)
     span = max(4.0, float(np.linalg.norm(kps[1] - kps[0])))
-    m, _ = cv2.estimateAffinePartial2D(src_kps.astype(np.float32), kps.astype(np.float32), method=cv2.LMEDS)
-    if m is None:
-        return None
+    m = _hair_matrix(src_hair, src_kps, kps)
     size = (picture.width, picture.height)
     moved = cv2.warpAffine(src, m, size, flags=cv2.INTER_LINEAR, borderMode=cv2.BORDER_REFLECT).astype(np.float32)
     on = cv2.warpAffine(src_hair.astype(np.uint8) * 255, m, size, flags=cv2.INTER_LINEAR, borderValue=0) > 127

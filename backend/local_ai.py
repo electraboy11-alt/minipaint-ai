@@ -1781,7 +1781,7 @@ def swap(image: Image.Image, face: Image.Image | None, everyone: bool = False, m
             # Hair from another photo: read once, put on each head below.
             hair_got = None
             if hair_photo is not None and mode == "swap" and blend and redraw_on() and not both:
-                hair_got = faceswap.hair_in(hair_photo)
+                hair_got = faceswap.hair_in(hair_photo, long=(hair or "").startswith(("long", "wavy")))
                 if hair_got is None:
                     advice.append("Saç fotoğrafında saç bulunamadı (yüz ya da saç görünmüyor), saçı model çizdi. "
                                   "Saçın tamamen göründüğü, yüzün önden çekildiği bir fotoğraf seç.")
