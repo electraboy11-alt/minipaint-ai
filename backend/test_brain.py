@@ -95,6 +95,16 @@ def test_what_the_photos_are_like_and_how_the_last_steps_went_go_as_words_never_
         assert words in sent, words
 
 
+def test_the_face_photo_s_pose_and_light_against_the_edited_face_are_told_only_with_a_face_photo(env):
+    look = {"current": {"height": 600, "faces": [{"size": 0.4, "turn": 0.4, "light": 170}]},
+            "face": {"height": 600, "faces": [{"size": 0.4, "turn": -0.4, "light": 60}]}}
+    for face_photo, told in ((True, True), (False, False)):
+        gemini = Gemini(turn({"text": "Tamam."}))
+        plan(env, gemini, "yüzümü koy", photos=1, face_photo=face_photo, look=look)
+        sent = json.dumps(gemini.sent[0][2]["contents"], ensure_ascii=False)  # not the instructions
+        assert ("ters yöne dönük" in sent and "çok daha karanlık" in sent) == told
+
+
 def test_a_picture_pasted_into_any_text_is_taken_out_and_unknown_context_never_goes(env):
     blob = "iVBORw0KGgo" + "A" * 400
     pasted = f"data:image/png;base64,{blob}"

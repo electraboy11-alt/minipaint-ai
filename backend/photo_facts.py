@@ -116,3 +116,57 @@ def describe(facts: dict[str, Any], what: str = "Düzenlenen fotoğraf") -> str:
         parts.append(" ".join(filter(None, [name, ", ".join(words)])) or f"{n + 1}. yüz")
     count = len(found) + int(more)
     return head + f"; {count} yüz: " + "; ".join(parts) + (f"; ve {int(more)} yüz daha" if more else "") + "."
+
+
+LIGHT_GAP = 45  # faces this much apart in mean lightness (0-255) differ in light at a glance
+TURN_GAP = 0.3  # faces this far apart in turn (eye distances) are posed differently
+FEWER_PIXELS = 0.5  # a face photo's face less tall than this share of the face it goes on gives it too little detail
+
+
+def compare(current: dict[str, Any], face: dict[str, Any]) -> str:
+    """How the face photo's face (the biggest, as the swap takes it) differs from each face in
+    the edited photo, in a few Turkish words for the brain: turned the other way or much more,
+    much darker or brighter, blurry against a sharp one, too few pixels for a big face. ""
+    when either has no measured face. Only numbers are read (both come from the page)."""
+    import faceswap
+
+    def number(v: Any) -> float | None:
+        return float(v) if isinstance(v, (int, float)) and not isinstance(v, bool) else None
+
+    def faces_of(facts: Any) -> list[dict[str, Any]]:
+        if not isinstance(facts, dict):
+            return []
+        return [f for f in facts.get("faces") or [] if isinstance(f, dict)][:MAX_FACES]
+
+    def pixels(f: dict[str, Any], facts: dict[str, Any]) -> float | None:
+        size, height = number(f.get("size")), number(facts.get("height"))
+        return size * height if size is not None and height else None
+
+    targets, sources = faces_of(current), faces_of(face)
+    if not targets or not sources:
+        return ""
+    src = max(sources, key=lambda f: number(f.get("size")) or 0.0)
+    s_turn, s_light, s_detail = (number(src.get(k)) for k in ("turn", "light", "detail"))
+    s_pixels = pixels(src, face)
+    parts = []
+    for n, f in enumerate(targets):
+        said = []
+        turn, light, detail = (number(f.get(k)) for k in ("turn", "light", "detail"))
+        if turn is not None and s_turn is not None:
+            if min(abs(turn), abs(s_turn)) >= FRONT and turn * s_turn < 0:
+                said.append("ters yöne dönük")
+            elif abs(turn - s_turn) >= TURN_GAP:
+                said.append("dönüklükleri çok farklı")
+        if light is not None and s_light is not None and abs(light - s_light) >= LIGHT_GAP:
+            said.append("yüz fotoğrafındaki çok daha " + ("karanlık" if s_light < light else "aydınlık"))
+        if detail is not None and s_detail is not None and s_detail < faceswap.LOW_DETAIL <= detail:
+            said.append("yüz fotoğrafındaki bulanık, bu net")
+        own = pixels(f, current)
+        if own and s_pixels is not None and s_pixels < own * FEWER_PIXELS:
+            said.append("yüz fotoğrafındaki yüz bundan çok küçük (ayrıntı az)")
+        if said:
+            where = str(f.get("place") or "")
+            name = PLACE_WORDS.get(where) or (f"soldan {where}." if where.isdigit() else "")
+            parts.append((f"{name} yüzle: " if name else "") + ", ".join(said))
+    head = "Yüz fotoğrafı ile düzenlenen fotoğraftaki yüz (yerel ölçüm): "
+    return head + ("; ".join(parts) if parts else "belirgin poz/ışık farkı yok") + "."

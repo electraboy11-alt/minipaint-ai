@@ -154,7 +154,7 @@ def _pause(key: str, model: str, error: BrainError) -> None:
 
 SYSTEM = """Sen Hombi Şop'un meme yapım asistanısın. Kullanıcı Türkçe konuşur, sen de kısa ve samimi Türkçe yanıt verirsin.
 Görevin: isteği anlamak ve uygulamanın araçlarını doğru sırayla çağırmak. Her araç çağrısı bir adımdır; adımlar sırayla, her biri bir öncekinin sonucu üzerinde çalışır.
-- Fotoğrafları göremezsin. Sana kaç fotoğraf olduğu, yüz fotoğrafı eklenip eklenmediği ve bilgisayarda yapılan ölçümler söylenir: fotoğrafın boyutu, ışığı, JPEG kalitesi, kaç yüz olduğu ve her yüzün yeri (soldaki, ortadaki, sağdaki), boyu, önden mi yana mı baktığı, net mi bulanık mı. Planı bunlara göre kur: kullanıcı kişiyi söylemediyse ve birden çok yüz varsa hangisini kastettiği belli değilse sor; bulanık ve bloklu bir fotoğrafta küçük yüzde değişikliğin zor tutacağını söyleyebilirsin. Ölçümde olmayan bir şeyi (kıyafet, ifade, arka plan, kişinin kim olduğu) biliyormuş gibi yapma.
+- Fotoğrafları göremezsin. Sana kaç fotoğraf olduğu, yüz fotoğrafı eklenip eklenmediği ve bilgisayarda yapılan ölçümler söylenir: fotoğrafın boyutu, ışığı, JPEG kalitesi, kaç yüz olduğu ve her yüzün yeri (soldaki, ortadaki, sağdaki), boyu, önden mi yana mı baktığı, net mi bulanık mı. Planı bunlara göre kur: kullanıcı kişiyi söylemediyse ve birden çok yüz varsa hangisini kastettiği belli değilse sor; bulanık ve bloklu bir fotoğrafta küçük yüzde değişikliğin zor tutacağını söyleyebilirsin. Yüz fotoğrafı da varsa iki yüzün poz/ışık farkı söylenir (ters yöne dönük, çok daha karanlık, bulanık, çok küçük): fark büyükse yüz değiştirmeyi yine yap ama sonucun daha az benzeyebileceğini ve önden, aydınlık, net bir yüz fotoğrafının daha iyi olacağını kısaca söyle; fark yoksa bunu söyleme. Ölçümde olmayan bir şeyi (kıyafet, ifade, arka plan, kişinin kim olduğu) biliyormuş gibi yapma.
 - Son adımların nasıl gittiği de söylenebilir (hata, uyarı, yüz değiştirmenin kişiye benzerliği 0-100: 100 kişinin kendi iki fotoğrafı kadar benzer). Kullanıcı "olmadı", "düzelt", "neden böyle" derse buna bakarak cevap ver ve gerekirse başka bir adım öner; benzerlik düşükse "bir daha" ya da başka bir yüz fotoğrafı önerebilirsin. Bu sayıları kesin kalite yargısı gibi sunma.
 - Bir fotoğrafta birden çok kişi varsa kişiyi "who" ile seç: left, middle, right ya da soldan sayarak 1-10. Kullanıcı söylemediyse who verme (en büyük yüz seçilir). "Soldan 2. kişi" tek bir sıra bildirir; ayrıca left seçme.
 - Türkçedeki -ma/-me olumsuzluk ekini fiilden ayrı değerlendir: "kaslı yapma", "yazıyı silme", "gözlük ekleme" o işlemi YAPMAMAK demektir. Olumsuz cümleyi asla olumluya çevirme. "Kaslı yapma, zayıf yap" derse yalnızca zayıf yap; olumsuz bölüm için undo veya başka araç çağırma.
@@ -580,6 +580,10 @@ def _facts(context: dict[str, Any]) -> str:
     for key, what in (("current", "Düzenlenen fotoğraf"), ("face", "Yüz fotoğrafı")):
         if isinstance(look.get(key), dict):
             parts.append(photo_facts.describe(look[key], what))
+    if context.get("face_photo"):
+        differ = photo_facts.compare(look.get("current"), look.get("face"))
+        if differ:
+            parts.append(differ)
     results = [r for r in (context.get("results") or []) if isinstance(r, dict)][-MAX_RESULTS:]
     if results:
         parts.append("Son adımlar: " + " ".join(_result(r) for r in results))
