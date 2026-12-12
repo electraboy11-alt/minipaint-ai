@@ -1222,3 +1222,71 @@ def test_a_black_picture_on_a_gtx_16_card_is_made_again_with_cudnn_off(card, mon
     # Black again with cuDNN already off: the error says which guards were on.
     with pytest.raises(RuntimeError, match="cuDNN: off"):
         local_ai._checked(lambda: picture(0))
+
+
+def test_swap_steps_are_saved_only_when_asked_and_a_failing_save_does_not_stop_the_swap(tmp_path, monkeypatch):
+    from PIL import Image
+
+    monkeypatch.setattr(local_ai, "DEBUG_DIR", str(tmp_path / "debug"))
+    monkeypatch.setattr(local_ai, "_stage_dir", None)
+    monkeypatch.delenv("LOCAL_DEBUG_STAGES", raising=False)
+    local_ai._stage("1_rough_swap", Image.new("RGB", (8, 8)))
+    assert not (tmp_path / "debug").exists()  # off by default: no photo on the disk
+    monkeypatch.setenv("LOCAL_DEBUG_STAGES", "1")
+    local_ai._stage("1_rough_swap", Image.new("RGB", (8, 8)))
+    local_ai._stage("3_head_drawn", None)  # a step that did not happen
+    saved = list((tmp_path / "debug").rglob("*.png"))
+    assert [p.name for p in saved] == ["1_rough_swap.png"]
+    monkeypatch.setattr(local_ai, "_stage_dir", str(tmp_path / "debug" / "missing" / "deeper"))
+    local_ai._stage("2_x", Image.new("RGB", (8, 8)))  # cannot be written: noted, not raised
+
+
+def test_a_mouth_closed_by_the_swap_is_told_under_the_result(monkeypatch):
+    import numpy as np
+    from PIL import Image
+    import faceswap
+
+    def face(gap):
+        p = np.zeros((68, 2))
+        p[48], p[54] = (110, 160), (150, 160)
+        p[62], p[66] = (130, 158), (130, 158 + gap)
+        return p
+
+    head = types.SimpleNamespace(points=face(14), area=Image.new("L", (8, 8), 255))
+    monkeypatch.setattr(faceswap, "_new_points", lambda out, h: face(2))
+    local_ai.advice.clear()
+    local_ai._mouth_check(Image.new("RGB", (8, 8)), [head])
+    assert any("ağız" in a for a in local_ai.advice)
+    local_ai.advice.clear()
+    monkeypatch.setattr(faceswap, "_new_points", lambda out, h: face(13))
+    local_ai._mouth_check(Image.new("RGB", (8, 8)), [head])
+    assert local_ai.advice == []
+
+
+def test_grain_and_jpeg_reach_what_the_edge_drawing_drew_past_the_face(monkeypatch):
+    import faceswap
+
+    photo = Image.new("RGB", (120, 120), (90, 90, 90))
+    area = Image.new("L", photo.size, 0)
+    area.paste(255, (40, 40, 80, 80))
+    monkeypatch.setenv("LOCAL_REDRAW", "0")
+    monkeypatch.setattr(faceswap, "available", lambda: True)
+    monkeypatch.setattr(faceswap, "missing", lambda: [])
+    monkeypatch.setattr(faceswap, "advise", lambda *a: [])
+    monkeypatch.setattr(faceswap, "swap", lambda picture, *a, **k: (picture.copy(), area.copy()))
+    monkeypatch.setattr(faceswap, "occluders", lambda rgb, a: None)
+    monkeypatch.setattr(faceswap, "unload", lambda: None)
+
+    def blend(picture, a, **k):  # the edge drawn a little past the face's area, below it
+        out = picture.copy()
+        out.paste((200, 180, 160), (40, 80, 80, 90))
+        return out
+
+    monkeypatch.setattr(local_ai, "_blend_face", blend)
+    seen = {}
+    monkeypatch.setattr(local_ai, "match_grain", lambda out, rgb, where: seen.setdefault("grain", where) and out)
+    monkeypatch.setattr(local_ai, "match_jpeg", lambda out, rgb, where: seen.setdefault("jpeg", where) and out)
+    local_ai.swap(photo, Image.new("RGB", (50, 50)))
+    for step in ("grain", "jpeg"):
+        assert seen[step].getpixel((60, 85)) == 255  # drawn past the face: matched too
+        assert seen[step].getpixel((60, 60)) == 255 and seen[step].getpixel((5, 5)) == 0

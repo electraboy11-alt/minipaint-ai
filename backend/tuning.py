@@ -115,6 +115,30 @@ def saved(mode: str, path: str = TUNED) -> dict[str, float]:
         return {}
 
 
+# Opt-in profiles (LOCAL_SWAP_PROFILE in backend/.env): settings that go over the saved ones
+# (tuned.json, kept as it is) while the profile is on. "natural": the head drawn more lightly
+# (less of the face the model's own, plastic) and its pose guide no stronger than drawn;
+# what the profile does not name (tone) stays as saved.
+PROFILES: dict[str, dict[str, dict[str, float]]] = {
+    "natural": {"swap": {"redraw_strength": 0.5, "pose_scale": 1.0, "blend": 0.18}},
+}
+
+
+def profile() -> str | None:
+    """The profile switched on (LOCAL_SWAP_PROFILE), None when none or an unknown one."""
+    name = os.environ.get("LOCAL_SWAP_PROFILE", "").strip().lower()
+    return name if name in PROFILES else None
+
+
+def in_use(mode: str, path: str = TUNED) -> dict[str, float]:
+    """The values a request of `mode` runs with: the saved ones, and over them the profile's."""
+    values = saved(mode, path)
+    name = profile()
+    if name is not None:
+        values.update(checked(mode, PROFILES[name].get(mode, {})))
+    return values
+
+
 def save(mode: str, values: dict[str, float] | None, path: str = TUNED) -> None:
     """Keeps `values` as `mode`'s defaults; None goes back to the code's own."""
     try:

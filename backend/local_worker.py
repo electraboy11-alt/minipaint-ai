@@ -86,7 +86,9 @@ def main() -> int:
                             return 0
                         continue
                     elif req.get("op") == "swap":
-                        with tuning.applied("swap", tuning.saved("swap")):
+                        if tuning.profile():
+                            local_ai._note(f"swap profile {tuning.profile()}: {tuning.in_use('swap')}")
+                        with tuning.applied("swap", tuning.in_use("swap")):
                             png = local_ai.swap(picture(req["image"]), picture(req["face"]), bool(req.get("everyone")),
                                                  req.get("mode") or "swap", req.get("person") or None,
                                                  req.get("source_person") or None, bool(req.get("both")),

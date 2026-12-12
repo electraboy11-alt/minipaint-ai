@@ -334,6 +334,19 @@ def test_a_head_to_draw_again_reaches_above_the_face_and_the_swapped_face_stays_
     assert near(((side + 296) // 2, round(eyes_y)), (30, 90, 40))
 
 
+def test_a_talking_mouth_that_comes_out_closed_is_noticed_and_a_still_one_is_not():
+    def face(gap):
+        p = np.zeros((68, 2))
+        p[48], p[54] = (110, 160), (150, 160)  # the mouth's corners, 40 apart
+        p[62], p[66] = (130, 158), (130, 158 + gap)
+        return p
+
+    assert faceswap.mouth_closed(face(14), face(2))  # talking in the photo, shut after
+    assert not faceswap.mouth_closed(face(14), face(10))  # still open
+    assert not faceswap.mouth_closed(face(1), face(0))  # it was closed already
+    assert not faceswap.mouth_closed(face(14), None)  # the new face not found: nothing said
+
+
 def test_a_talking_turned_face_is_told_so_and_a_still_one_is_not():
     def face(mouth_gap, nose_x, right_eye_y=100):
         p = np.zeros((68, 2))

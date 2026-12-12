@@ -77,6 +77,22 @@ def test_saved_values_are_held_to_their_ranges_and_can_be_removed(tmp_path):
     assert tuning.saved("swap", path) == {}
 
 
+def test_the_natural_profile_goes_over_the_saved_swap_settings_only_when_switched_on(tmp_path, monkeypatch):
+    path = str(tmp_path / "tuned.json")
+    tuning.save("swap", {"redraw_strength": 0.83, "blend": 0.23, "pose_scale": 1.55, "tone": 0.97}, path)
+    tuning.save("expression", {"strength": 0.9}, path)
+    monkeypatch.delenv("LOCAL_SWAP_PROFILE", raising=False)
+    assert tuning.in_use("swap", path) == tuning.saved("swap", path)  # off: as trained
+    monkeypatch.setenv("LOCAL_SWAP_PROFILE", "bogus")
+    assert tuning.profile() is None and tuning.in_use("swap", path) == tuning.saved("swap", path)
+    monkeypatch.setenv("LOCAL_SWAP_PROFILE", " Natural ")
+    on = tuning.in_use("swap", path)
+    assert on["redraw_strength"] < 0.83 and on["pose_scale"] < 1.55 and on["blend"] < 0.23
+    assert on["tone"] == 0.97  # what the profile does not name stays as trained
+    assert tuning.in_use("expression", path) == tuning.saved("expression", path)  # the swap alone
+    assert tuning.saved("swap", path)["redraw_strength"] == 0.83  # tuned.json is not changed
+
+
 def test_similarity_rises_as_the_result_nears_the_target():
     rng = np.random.default_rng(3)
     target = Image.fromarray(rng.integers(0, 255, (200, 300, 3), dtype=np.uint8))

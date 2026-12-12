@@ -624,6 +624,26 @@ def face_points(rgb: Any, face: dict[str, Any]) -> Any | None:
     return cv2.transform(points[None], cv2.invertAffineTransform(m))[0]
 
 
+MOUTH_OPEN = 0.18  # the lips this far apart (of the mouth's width): an open, talking mouth
+
+
+def mouth_gap(points: Any) -> float:
+    """How far the lips are apart (inner lips, points 62 and 66), of the mouth's width."""
+    import numpy as np
+
+    p = np.asarray(points, dtype=np.float64)
+    return float(np.linalg.norm(p[66] - p[62]) / (np.linalg.norm(p[54] - p[48]) or 1.0))
+
+
+def mouth_closed(old_points: Any, new_points: Any) -> bool:
+    """The old face's mouth was open (MOUTH_OPEN) and the new face's is less than half as open:
+    the swap took away its expression (talking, laughing)."""
+    if old_points is None or new_points is None:
+        return False
+    was = mouth_gap(old_points)
+    return was > MOUTH_OPEN and mouth_gap(new_points) < was / 2
+
+
 def expression(points: Any) -> str:
     """The face's pose and expression in the words an image model knows (", mouth open, ..."),
     from its 68 points: what the head drawn again is told, with the points themselves."""
@@ -632,7 +652,7 @@ def expression(points: Any) -> str:
     p = np.asarray(points, dtype=np.float64)
     eyes = float(np.linalg.norm(p[45] - p[36])) or 1.0
     words = []
-    if np.linalg.norm(p[66] - p[62]) / (np.linalg.norm(p[54] - p[48]) or 1.0) > 0.18:
+    if mouth_gap(p) > MOUTH_OPEN:
         words.append("mouth open, talking")
     if abs(p[30][0] - (p[36][0] + p[45][0]) / 2) / eyes > 0.12:
         words.append("face turned to the side")

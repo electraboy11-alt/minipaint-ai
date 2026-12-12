@@ -1000,6 +1000,31 @@ def _round8(v: float) -> int:
     return max(64, int(round(v / 8)) * 8)
 
 
+# LOCAL_DEBUG_STAGES=1 (backend/.env): each step of a face swap saved as a PNG in
+# backend/debug/<time>/ (the rough swap, the head's area, the head drawn again, the second
+# swap, settled, the edge drawn over, the result), to see which step spoils what. Off by
+# default: the user's photos are written to the disk. PNG keeps no camera data (EXIF).
+DEBUG_DIR = os.path.join(os.path.dirname(os.path.abspath(__file__)), "debug")
+_stage_dir: str | None = None
+
+
+def _stage(name: str, img: Image.Image | None) -> None:
+    """Saves one step of the swap when LOCAL_DEBUG_STAGES=1; never fails the swap."""
+    global _stage_dir
+    if img is None or os.environ.get("LOCAL_DEBUG_STAGES", "") != "1":
+        return
+    try:
+        if _stage_dir is None:
+            import time
+
+            _stage_dir = os.path.join(DEBUG_DIR, time.strftime("%Y%m%d-%H%M%S"))
+            os.makedirs(_stage_dir, exist_ok=True)
+            _note(f"swap steps saved in {_stage_dir}")
+        img.save(os.path.join(_stage_dir, f"{name}.png"))
+    except Exception as e:  # a full disk, no permission: the swap goes on
+        _note(f"a swap step could not be saved: {type(e).__name__}: {e}")
+
+
 def _png(img: Image.Image) -> bytes:
     buf = io.BytesIO()
     img.save(buf, format="PNG")
@@ -1611,6 +1636,33 @@ def _redraw_heads(picture: Image.Image, heads: list[Any], hair: str = "", glasse
     return picture
 
 
+def _mouth_check(picture: Image.Image, heads: list[Any]) -> None:
+    """Says (log and under the result) when a face that was talking in the photo comes out
+    with its mouth closed (faceswap.mouth_closed); measured, nothing changed."""
+    import numpy as np
+
+    import faceswap
+
+    for head in heads:
+        try:
+            new = faceswap._new_points(np.asarray(picture.convert("RGB")), head)
+        except Exception as e:  # the points model missing: nothing said
+            _note(f"the mouth could not be measured: {type(e).__name__}: {e}")
+            return
+        if head.points is None or new is None:
+            continue
+        was, now = faceswap.mouth_gap(head.points), faceswap.mouth_gap(new)
+        _note(f"mouth open {was:.2f} in the photo, {now:.2f} after the swap (of its width)")
+        if faceswap.mouth_closed(head.points, new):
+            advice.append("Fotoğraftaki ağız açıktı (konuşuyordu), sonuçta neredeyse kapandı. "
+                          "“bir daha” ile yeniden dene; sonra istersen “şaşkın yap” gibi bir ifadeyle ağzı açtırabilirsin.")
+
+
+def changed_area(before: Image.Image, after: Image.Image) -> Image.Image:
+    """White where `after` differs from `before` (more than JPEG-level noise): what a step drew."""
+    return ImageChops.difference(before.convert("RGB"), after.convert("RGB")).convert("L").point(lambda v: 255 if v > 3 else 0)
+
+
 def _redraw_missed(why: str) -> None:
     """Says under the result that only the rough swap was done (the head was not drawn
     again, the step that makes the face, hair and skin fit) and why: not shown as a full result."""
@@ -1653,6 +1705,8 @@ def swap(image: Image.Image, face: Image.Image | None, everyone: bool = False, m
     with _lock:
         if faceswap.missing():
             faceswap.download(lambda what: on_stage("load", what) if on_stage is not None else None)
+        global _stage_dir
+        _stage_dir = None  # each swap its own folder (LOCAL_DEBUG_STAGES)
         _note(f"{'pasting' if mode == 'paste' else 'swapping'} a face into {rgb.size}{', everyone' if everyone else ''}")
         advice.clear()
         if mode == "swap" and not preview and not both:
@@ -1691,13 +1745,18 @@ def swap(image: Image.Image, face: Image.Image | None, everyone: bool = False, m
                     filled = got[3] if filled is None else ImageChops.lighter(filled, got[3])
                     return got[0], got[1]
                 got, changed = faceswap.swap(picture, face, enlarge, everyone, to, take, more=more)
+                _stage("1_rough_swap", got)
                 if not blend or not redraw_on():
                     return got, changed
                 try:
                     heads = faceswap.heads(got, face, everyone, to, take, picture, more, hair_room(hair))
                 except faceswap.SwapError:  # the new face not found again: kept as swapped
                     return got, changed
+                for n, one_head in enumerate(heads):
+                    _stage(f"2_head_area_{n}", one_head.area)
+                    _stage(f"2_below_brows_{n}", one_head.below)
                 again = _redraw_heads(got, heads, hair_words(hair), glasses)
+                _stage("3_head_drawn", again)
                 if again is None:
                     return got, changed
                 for one_head in heads:
@@ -1708,7 +1767,10 @@ def swap(image: Image.Image, face: Image.Image | None, everyone: bool = False, m
                     final, last = faceswap.swap(again, face, enlarge, everyone, to, take, passes=1, more=more)
                 except faceswap.SwapError:  # the drawn face not found: it is kept as drawn
                     final, last = again, Image.new("L", again.size, 0)
+                _stage("4_second_swap", final)
                 settled, clean, kept = faceswap.settle_keeping(again, final, last, picture, heads)
+                _stage("5_settled", settled)
+                _mouth_check(settled, heads)
                 seen = faceswap.verdict(settled, face, heads, more, take)
                 _note(f"alike to the person before settling {clean:.2f}, after {kept:.2f} (ArcFace, raw)"
                       + ("" if seen is None else f"; on the common scale ArcFace {seen.arcface:.0f}, SFace "
@@ -1729,19 +1791,29 @@ def swap(image: Image.Image, face: Image.Image | None, everyone: bool = False, m
             raise Blocked(str(e)) from e
         faceswap.unload()  # the graphics card's memory goes to the inpainting model
         # "paste" draws nothing: the face is the photo's own pixels, fitted (see faceswap.paste).
+        touched = None  # what the edge drawing changed: it draws a little past the face's area
         if mode != "paste" and blend:
+            before = out.convert("RGB")
             out = (_blend_face(out, area, HEAD_PROMPT, HEAD_BLEND, seam=True, extra=filled) if mode == "head"
                    else _blend_face(out, area, seam=True))
+            touched = changed_area(before, out)
+            _stage("6_edge_drawn", out)
         if redrawn is not None:
             area = ImageChops.lighter(area.convert("L"), redrawn.convert("L"))
         # What was in front of the old face (a hand, a phone, a microphone) is put back over
         # the new one, as it was in the photo.
         front = faceswap.occluders(rgb, area) if not preview else None
-    out = match_grain(out, rgb, area.point(lambda v: 255 if v > 127 else 0))
+    # Grain and JPEG over all that was drawn: past the face's area the edge drawing was left
+    # smooth, a straight line across the chin between it and the blocky meme.
+    finish = area.convert("L").point(lambda v: 255 if v > 127 else 0)
+    if touched is not None:
+        finish = ImageChops.lighter(finish, touched)
+    out = match_grain(out, rgb, finish)
     if not preview:
-        out = match_jpeg(out, rgb, area)
+        out = match_jpeg(out, rgb, finish)
     if front is not None:
         out = Image.composite(rgb, out, front)
+    _stage("7_result", out)
     return _png(out)
 
 
