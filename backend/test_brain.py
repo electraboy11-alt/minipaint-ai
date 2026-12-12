@@ -183,7 +183,7 @@ def test_a_plan_stops_after_the_most_steps(env):
     gemini = Gemini(*[turn(call("sharpen")) for _ in range(brain.MAX_STEPS + 3)])
     out = plan(env, gemini, "durmadan netleştir", photos=1)
     assert len(out["steps"]) == brain.MAX_STEPS
-    assert len(gemini.sent) == brain.MAX_STEPS + 1 and out["reply"]
+    assert len(gemini.sent) == min(brain.MAX_STEPS + 1, brain.MAX_ROUNDS) and "ilk" in out["reply"]
 
 
 @pytest.mark.parametrize("status, kind", [(429, "limit"), (403, "key"), (404, "answer"), (500, "answer")])
@@ -372,6 +372,18 @@ def grounded(text, *sources):
                                  "groundingMetadata": {"groundingChunks": chunks}}]}
 
 
+def test_a_plan_not_done_in_its_requests_is_stopped_and_runs_nothing(env):
+    # A step, then a different mistake each time until the requests run out.
+    gemini = Gemini(turn(call("caption", top="YAZI")),
+                    *[turn(call("use_tool", name=f"yok {n}")) for n in range(brain.MAX_ROUNDS + 2)])
+    out = plan(env, gemini, "durmadan dene", photos=1)
+    assert len(gemini.sent) == brain.MAX_ROUNDS and out["unfinished"] and out["steps"] == []
+    # A plan the model ends in time runs as before.
+    gemini = Gemini(*[turn(call("caption", top=f"YAZI {n}")) for n in range(brain.MAX_ROUNDS - 1)], turn({"text": "Bitti."}))
+    out = plan(env, gemini, "yaz", photos=1)
+    assert len(out["steps"]) == brain.MAX_ROUNDS - 1 and not out.get("unfinished")
+
+
 def test_a_web_search_asks_google_search_and_its_findings_go_back_to_the_model_and_the_user(env):
     gemini = Gemini(turn(call("web_search", query="bu hafta trend meme")),
                     grounded("Bu hafta 'mutlu kedi' memesi çok paylaşılıyor.", ("example.com", "https://example.com/kedi")),
@@ -385,10 +397,10 @@ def test_a_web_search_asks_google_search_and_its_findings_go_back_to_the_model_a
     assert body["tools"] == [{"google_search": {}}] and "systemInstruction" not in body and headers["x-goog-api-key"] == KEY
     found = gemini.sent[2][2]["contents"][-1]["parts"][0]["functionResponse"]["response"]
     assert "mutlu kedi" in found["summary"]
-    # Past the limit a search is refused, and the plan goes on.
-    answers = [p["functionResponse"]["response"] for p in gemini.sent[4][2]["contents"][-1]["parts"]]
-    assert "summary" in answers[0] and "error" in answers[1] and answers[2]["ok"]
-    assert len(out["searches"]) == brain.MAX_SEARCHES
+    # Past the limit (one search a request) a search is refused, and the plan goes on.
+    answers = [p["functionResponse"]["response"] for p in gemini.sent[3][2]["contents"][-1]["parts"]]
+    assert "error" in answers[0] and "error" in answers[1] and answers[2]["ok"]
+    assert len(out["searches"]) == brain.MAX_SEARCHES == 1 and len(gemini.sent) == 4
 
 
 def test_a_failed_search_is_told_to_the_model_not_the_end_of_the_plan(env):

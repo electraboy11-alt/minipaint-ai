@@ -42,11 +42,11 @@ import photo_facts
 API = "https://generativelanguage.googleapis.com/v1beta/models/{model}:generateContent"
 DEFAULT_MODEL = "gemini-flash-lite-latest"
 MAX_STEPS = 8
-MAX_SEARCHES = 2
+MAX_SEARCHES = 1
 MAX_FOUND = 1500
 MAX_MADE = 3
 MAX_MAKE_TRIES = 4
-MAX_ROUNDS = 16
+MAX_ROUNDS = 8  # requests in one plan (searches not counted); a plan not done by then is not run
 MAX_HISTORY = 10
 MAX_MESSAGE = 1000
 TIMEOUT = 30.0
@@ -750,6 +750,12 @@ def _plan(message: str, context: dict[str, Any] | None, history: list[dict[str, 
                 reply = reply or f"İstek çok adımlı; ilk {MAX_STEPS} adımı yapıyorum."
             break
         contents.append({"role": "user", "parts": answers})
+    else:
+        if len(steps) >= MAX_STEPS:  # a long plan, one step a request: its first MAX_STEPS run
+            reply = reply or f"İstek çok adımlı; ilk {MAX_STEPS} adımı yapıyorum."
+        else:  # still trying after MAX_ROUNDS requests: half a plan is not run
+            return {"reply": "Beyin bu isteği planlamayı bitiremedi, durdurdum. Daha kısa ya da adım adım yazar mısın?",
+                    "steps": [], "question": None, "request": None, "searches": searches, "made": [], "unfinished": True}
     return {"reply": reply, "steps": steps, "question": question, "request": request, "searches": searches,
             "made": [{"kind": "ops", **t} for t in made]}
 
