@@ -1068,6 +1068,15 @@ def out_of_memory(e: BaseException) -> bool:
     return any(w in words for w in ("outofmemory", "out of memory", "not enough memory", "alloc_failed", "failed to allocate"))
 
 
+def _without_frames(e: BaseException) -> BaseException:
+    """e with its traceback and those of the exceptions it came from dropped."""
+    seen = e
+    while seen is not None:
+        seen.__traceback__ = None
+        seen = seen.__cause__ or seen.__context__
+    return e
+
+
 def _make(make: Any) -> Any:
     """make(), and after running out of memory: the memory freed (the models unloaded) and
     make() once more with the models sitting tighter on the card (see _tight), the picture
@@ -1078,7 +1087,10 @@ def _make(make: Any) -> Any:
     except Exception as e:
         if not out_of_memory(e):
             raise
-        first = e
+        # Without its traceback: the traceback keeps every frame of the failed drawing alive,
+        # with the model and its working memory on the card, so unload() freed nothing (a
+        # user's log: 0.4 of 4 GB free on the card after "freeing memory", then a crash).
+        first = _without_frames(e)
     while device() == "cuda" and _tight < TIGHT_STEPS:
         _tight += 1
         how = "only the running part" if _tight == 1 else "streamed piece by piece"

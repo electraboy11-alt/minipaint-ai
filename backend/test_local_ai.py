@@ -1015,6 +1015,38 @@ def test_running_out_of_memory_draws_again_smaller_then_says_so(card, monkeypatc
         local_ai._checked(broken)
 
 
+def test_memory_held_by_the_failed_drawing_is_let_go_before_drawing_again(card, monkeypatch):
+    import gc
+    import weakref
+
+    card("NVIDIA GeForce GTX 1650", 4.0)
+    monkeypatch.setattr(local_ai, "_side_cap", None)
+    monkeypatch.setattr(local_ai, "_tight", 0)
+    monkeypatch.setattr(local_ai, "_note", lambda line: None)
+
+    class Model:  # stands for the pipeline and its working memory on the card
+        pass
+
+    held = []
+
+    def draw():
+        model = Model()
+        held.append(weakref.ref(model))
+        raise RuntimeError("CUDA out of memory. Tried to allocate 58.00 MiB")
+
+    alive = []
+
+    def make():
+        if not held:
+            draw()
+        gc.collect()  # what unload() does
+        alive.append(held[0]() is not None)
+        return picture(200)
+
+    assert local_ai._checked(make) is not None
+    assert alive == [False]  # the failed drawing's model was freed before the retry
+
+
 def test_a_card_that_ran_out_keeps_less_of_the_model_on_it(card, monkeypatch):
     card("NVIDIA GeForce GTX 1650", 4.0)
     calls = []
