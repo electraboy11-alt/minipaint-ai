@@ -505,7 +505,9 @@ def test_a_small_dark_or_turned_face_photo_is_told_but_a_good_one_is_not(monkeyp
             (Image.new("RGB", (310, 300), (200, 160, 140)), face(50, 50, 200), 0),
             (Image.new("RGB", (310, 300), (200, 160, 140)), face(50, 50, 60), 1),  # small
             (Image.new("RGB", (310, 300), (30, 25, 20)), face(50, 50, 200), 1),  # dark
-            (Image.new("RGB", (310, 300), (200, 160, 140)), face(50, 50, 200, turned=1.0), 1)):
+            (Image.new("RGB", (310, 300), (200, 160, 140)), face(50, 50, 200, turned=1.0), 1),
+            # half turned: one cheek hidden, though not yet near profile (where the jaw isn't measured)
+            (Image.new("RGB", (310, 300), (200, 160, 140)), face(50, 50, 200, turned=0.5), 1)):
         monkeypatch.setattr(faces, "find", lambda img, f=found: [f] if img.size == (310, 300) else [face(50, 50, 200)])
         assert len(faceswap.advise(target, source)) == expect
 

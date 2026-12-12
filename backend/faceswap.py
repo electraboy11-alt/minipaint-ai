@@ -221,17 +221,6 @@ def who(source: Image.Image, face: dict[str, Any], more: list[Image.Image] | Non
     return (mean / np.linalg.norm(mean)).astype(np.float32)
 
 
-def turn(kps: Any) -> float:
-    """How far the face is turned to the side (its five points): the nose's distance from the
-    middle of the eyes, along the eyes, in eye distances; 0 facing the camera."""
-    import numpy as np
-
-    k = np.asarray(kps, dtype=np.float64)
-    across = k[1] - k[0]
-    span = float(np.linalg.norm(across)) or 1.0
-    return float((k[2] - (k[0] + k[1]) / 2) @ (across / span)) / span
-
-
 SMALL_FACE = 90  # px: a face smaller than this in the face photo gives little to go by
 DARK_FACE = 70  # mean lightness (0-255) of a face too dark to show its features
 TURNED = 0.35  # a face turned this much (see turn) shows one cheek and hides the other
@@ -950,7 +939,7 @@ def heads(target: Image.Image, source: Image.Image, everyone: bool = False, pers
 JAW = range(2, 15)  # the jaw line below the ears (the ears' points 0, 1, 15, 16 stay)
 JAW_PULL = 0.6  # how far the old jaw line goes to the person's own shape
 JAW_MOVE = 0.06  # at most this share of the face's width each point moves
-TURNED = 0.6  # faces turned more than this (eye distances, see turn) are not measured: near profile
+PROFILE = 0.6  # faces turned more than this (eye distances, see turn) are not measured: near profile
 
 
 def jaw_guide(points: Any, own: Any, kps: Any, own_kps: Any) -> Any | None:
@@ -964,13 +953,13 @@ def jaw_guide(points: Any, own: Any, kps: Any, own_kps: Any) -> Any | None:
     camera is taken, as its true shape, and mirrored (the far side is squeezed by the turn).
     It goes onto both sides of the old face as that face shows them: its far side squeezed as
     much as it was. Only outward, never into the old face (see below). None without the points
-    or for a face nearly in profile (TURNED). Bounded (JAW_MOVE), so the head still sits on the
+    or for a face nearly in profile (PROFILE). Bounded (JAW_MOVE), so the head still sits on the
     neck."""
     import numpy as np
 
     if points is None or own is None or kps is None or own_kps is None:
         return None
-    if abs(turn(np.asarray(kps))) > TURNED or abs(turn(np.asarray(own_kps))) > TURNED:
+    if abs(turn(np.asarray(kps))) > PROFILE or abs(turn(np.asarray(own_kps))) > PROFILE:
         return None
 
     def frame(p: Any) -> tuple[Any, Any, float, Any, float]:

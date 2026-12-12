@@ -108,7 +108,7 @@ def describe(facts: dict[str, Any], what: str = "Düzenlenen fotoğraf") -> str:
         if size is not None:
             words.append("küçük" if size < SMALL else "büyük (yakın çekim)" if size > BIG else "orta boy")
         if turn is not None:
-            words.append("önden" if abs(turn) < FRONT else "yana dönük" if abs(turn) < faceswap.TURNED else "neredeyse profilden")
+            words.append("önden" if abs(turn) < FRONT else "yana dönük" if abs(turn) < faceswap.PROFILE else "neredeyse profilden")
         if detail is not None:
             words.append("bulanık" if detail < faceswap.LOW_DETAIL else "net")
         if face_light is not None and face_light < DARK:
