@@ -768,6 +768,52 @@ class FaceIdPipe(FillPipe):
         return out
 
 
+def test_hair_from_a_hair_photo_is_kept_while_the_head_round_it_is_drawn_again(card, monkeypatch):
+    np = pytest.importorskip("numpy")
+    import faceswap
+
+    card("NVIDIA GeForce GTX 1650", 4.0)
+    photo = Image.new("RGB", (300, 300), (10, 120, 40))
+    area = Image.new("L", photo.size, 0)
+    area.paste(255, (100, 50, 200, 250))
+    hair = Image.new("L", photo.size, 0)
+    hair.paste(255, (110, 55, 190, 100))
+    head = faceswap.Head(np.ones(512, np.float32), area, Image.new("L", photo.size, 0), None)
+    painted = []
+
+    def fill(prompt, rgb, mask, *a, **k):
+        painted.append(np.asarray(mask.getchannel("A")) < 128)  # transparent = drawn
+        return rgb, rgb
+
+    monkeypatch.setattr(local_ai, "_inpaint", lambda: (object(), True))
+    monkeypatch.setattr(local_ai, "_face_id_on", lambda pipe: True)
+    monkeypatch.setattr(local_ai, "_face_id_off", lambda pipe: None)
+    monkeypatch.setattr(local_ai, "_checked", lambda make, drawn=None: make())
+    monkeypatch.setattr(local_ai, "_fill", fill)
+    monkeypatch.setattr(faceswap, "likeness", lambda *a: 0.5)
+    assert local_ai._redraw_heads(photo, [head], kept=[hair]) is not None
+    assert painted[0][150, 150] and not painted[0][70, 150]  # the face drawn, the kept hair not
+    assert not painted[0][10, 10]  # nor anything outside the head
+
+    # Through the swap: the hair photo's hair is put on the head before it is drawn again.
+    monkeypatch.setattr(faceswap, "available", lambda: True)
+    monkeypatch.setattr(faceswap, "missing", lambda: [])
+    monkeypatch.setattr(faceswap, "swap", lambda picture, *a, **k: (picture.copy(), area.copy()))
+    monkeypatch.setattr(faceswap, "advise", lambda *a: [])
+    monkeypatch.setattr(faceswap, "glasses", lambda *a: None)
+    monkeypatch.setattr(faceswap, "heads", lambda *a: [head])
+    given = []
+    monkeypatch.setattr(local_ai, "_redraw_heads", lambda pic, heads, words, glasses, kept=None: given.append(kept))
+    with_hair = Image.new("RGB", (60, 60))
+    monkeypatch.setattr(faceswap, "hair_in", lambda img: "their hair" if img is with_hair else None)
+    monkeypatch.setattr(faceswap, "put_hair", lambda pic, ph, got, h: (pic, h, hair) if got == "their hair" else None)
+    monkeypatch.setenv("LOCAL_SWAP_BLEND", "1")
+    local_ai.swap(photo, Image.new("RGB", (50, 50)), hair_photo=with_hair)
+    assert given[-1] == [hair]
+    local_ai.swap(photo, Image.new("RGB", (50, 50)), hair_photo=Image.new("RGB", (60, 60)))  # no hair found in it
+    assert given[-1] is None and any("Saç fotoğrafında saç bulunamadı" in a for a in local_ai.advice)
+
+
 def test_a_swapped_head_is_drawn_again_as_the_person_then_swapped_once_more(card, monkeypatch):
     pytest.importorskip("cv2")
     np = pytest.importorskip("numpy")

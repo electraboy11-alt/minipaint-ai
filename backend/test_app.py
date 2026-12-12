@@ -126,10 +126,11 @@ class FakeLocal:
         return png(*image.size)
 
     def swap(self, image, face, everyone=False, mode="swap", person=None, source_person=None, both=False,
-             adjust=None, preview=False, more=None, hair=""):
+             adjust=None, preview=False, more=None, hair="", hair_photo=None):
         self.calls.append(("swap", image.size, face and face.size, everyone, mode, person, source_person, both))
         self.adjusted = (adjust, preview)
         self.more, self.hair = [m.size for m in more or []], hair
+        self.hair_photo = hair_photo and hair_photo.size
         if face and face.size == (1, 1):
             raise RuntimeError("Blocked: yüz fotoğrafında yüz bulamadım")
         if more:
@@ -402,9 +403,10 @@ def test_an_expression_is_changed_on_this_computer_and_only_one_it_knows(local, 
 def test_more_photos_of_the_person_and_their_hair_reach_the_swap_and_advice_comes_back(local, fake):
     files = [("image", ("i.png", png(8, 6), "image/png")), ("face", ("f.png", png(4, 4), "image/png")),
              ("more_faces", ("m1.png", png(5, 5), "image/png")), ("more_faces", ("m2.png", png(6, 6), "image/png"))]
-    r = client.post("/api/swap", files=files, data={"hair": "short-curly:black"})
+    r = client.post("/api/swap", files=files + [("hair_photo", ("h.png", png(7, 7), "image/png"))],
+                    data={"hair": "short-curly:black"})
     assert r.status_code == 200 and r.json()["advice"] == ["Yüz fotoğrafı karanlık."]
-    assert local.more == [(5, 5), (6, 6)] and local.hair == "short-curly:black"
+    assert local.more == [(5, 5), (6, 6)] and local.hair == "short-curly:black" and local.hair_photo == (7, 7)
     assert client.post("/api/swap", files=files, data={"hair": "purple-mohawk"}).status_code == 422
     many = files[:2] + [("more_faces", (f"m{i}.png", png(5, 5), "image/png")) for i in range(5)]
     assert client.post("/api/swap", files=many).status_code == 422

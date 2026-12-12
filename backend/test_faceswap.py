@@ -517,6 +517,44 @@ def test_glasses_are_found_where_the_face_parser_sees_them_and_a_speck_is_not_gl
     assert faceswap.glasses(photo) is None
 
 
+def test_hair_from_another_photo_lands_above_the_new_face_lit_as_this_photo_and_off_the_face(monkeypatch):
+    import cv2
+
+    import faces
+
+    size = faceswap.PARSING_SIZE
+    parts = np.zeros((1, 19, size, size), dtype=np.float32)
+    parts[0, faceswap.SKIN_LABEL] = 1
+    parts[0, faceswap.HAIR_LABEL, 60:300, 150:360] = 2  # over the head, down into the face
+    monkeypatch.setattr(faceswap, "_parsing_model", lambda: Session(parts))
+    source = Image.new("RGB", (400, 400), (200, 160, 140))  # a bright selfie
+    photo = Image.new("RGB", (600, 400), (60, 50, 40))  # a dark meme
+    src_face, old_face = face_at(100, 100, 200), face_at(250, 120, 112)
+    monkeypatch.setattr(faces, "find", lambda img: [src_face] if img.size == source.size else [old_face])
+    m, _ = cv2.estimateAffinePartial2D(np.float32(old_face["kps"]), np.float32(faceswap.FFHQ) * size)
+    at = lambda x, y: tuple(round(v) for v in cv2.transform(np.float32([[[x, y]]]), cv2.invertAffineTransform(m))[0, 0])
+
+    hair = faceswap.hair_in(source)
+    assert hair is not None
+    k = np.array(old_face["kps"])
+    points = np.array([[x, y] for x in (k[0][0] - 5, k[1][0] + 5) for y in (k[0][1] - 5, k[3][1] + 5)])  # the old face
+    area = Image.new("L", photo.size, 0)
+    area.paste(255, (240, 140, 370, 260))
+    head = faceswap.Head(None, area, Image.new("L", photo.size, 0), points)
+    out, grown, keep = faceswap.put_hair(photo, photo, hair, head)
+
+    top, edge = at(255, 150), at(255, 61)  # in the hair; at its very edge
+    face = tuple(round(v) for v in k[2])
+    assert out.getpixel(top) != photo.getpixel(top)  # the hair is put on
+    assert sum(out.getpixel(top)) < sum(source.getpixel((0, 0)))  # darker, lit as the meme
+    assert out.getpixel(face) == photo.getpixel(face)  # not over the face: that is the swap's
+    assert grown.area.getpixel(edge) == 255 and area.getpixel(edge) == 0  # the head takes in all the hair
+    assert keep.getpixel(top) == 255 and keep.getpixel(edge) == 0  # its edge is left to the model
+
+    parts[0, faceswap.HAIR_LABEL] = 0  # a bald head: no hair to take
+    assert faceswap.hair_in(source) is None
+
+
 def test_short_hair_is_drawn_near_the_old_head_long_hair_in_the_whole_oval(models, monkeypatch):
     import faces
 

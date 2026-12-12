@@ -11,7 +11,7 @@ Endpoints
 - POST /api/edit      form: image (PNG), mask (PNG)?, prompt, size?, strength?, lines? person|photo|figure, keep_print? (local)
                       -> {"image": base64 PNG}
 - POST /api/sharpen   form: image (PNG) -> {"image": base64 PNG}, sharper (local only)
-- POST /api/swap      form: image (PNG), face (PNG), everyone?, mode? swap|paste|head, more_faces?, hair?
+- POST /api/swap      form: image (PNG), face (PNG), everyone?, mode? swap|paste|head, more_faces?, hair?, hair_photo?
                       -> {"image": base64 PNG, "advice"?: [...]}, the face put on (local only)
 - POST /api/expression  form: image (PNG), expression (sleepy, surprised, ...), person?, level? less|more
                       -> {"image": base64 PNG}, the face with another expression (local only)
@@ -405,7 +405,7 @@ async def swap(image: UploadFile = File(...), face: UploadFile | None = File(Non
                both: bool = Form(False), adjust_x: float = Form(0.0), adjust_y: float = Form(0.0),
                adjust_scale: float = Form(1.0), adjust_angle: float = Form(0.0),
                preview: bool = Form(False), more_faces: list[UploadFile] | None = File(None),
-               hair: str = Form("")) -> dict[str, Any]:
+               hair: str = Form(""), hair_photo: UploadFile | None = File(None)) -> dict[str, Any]:
     """image with the face of the person in `face` put on its biggest face (on every face with
     `everyone`), on this computer (see local_ai.swap). mode "swap": their identity drawn into
     this face; "paste": their face itself; "head": their head, hair and face. person /
@@ -413,7 +413,8 @@ async def swap(image: UploadFile = File(...), face: UploadFile | None = File(Non
     without `face` it is taken from image itself; both: two faces in image trade places.
     adjust_*: the user's own fit of the new head (mode "head", see faceswap.ADJUST); preview:
     quickly, nothing drawn by a model. more_faces: other photos of the same person (at most
-    faceswap.MORE_PHOTOS, mode "swap"); hair: their hair ("style:colour", local_ai.HAIR).
+    faceswap.MORE_PHOTOS, mode "swap"); hair: their hair ("style:colour", local_ai.HAIR);
+    hair_photo: a photo whose hair goes on the new head (mode "swap", faceswap.put_hair).
     Local mode only. The answer's "advice" says what would make a better result."""
     if mode not in local_ai.SWAP_MODES:
         raise HTTPException(422, "mode must be swap, paste or head")
@@ -435,12 +436,13 @@ async def swap(image: UploadFile = File(...), face: UploadFile | None = File(Non
     elif not (both or source_person):
         raise HTTPException(422, "face is needed (or source_person, a face in image)")
     more = [(await read_png(m, "more_faces"))[2] for m in more_faces or []]
+    hair_img = (await read_png(hair_photo, "hair_photo"))[2] if hair_photo is not None else None
     if provider() != "local":
         raise HTTPException(400, "yüz değiştirme sadece bilgisayarındaki yapay zekâyla çalışır (face swap needs AI_PROVIDER=local)")
     engine = local_engine()
     return await run_in_threadpool(local_call, lambda: engine.swap(img, face_img, everyone, mode, person or None,
                                                                    source_person or None, both, adjust, preview,
-                                                                   more, hair))
+                                                                   more, hair, hair_img))
 
 
 @app.get("/api/speed")

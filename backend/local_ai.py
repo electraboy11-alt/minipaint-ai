@@ -1616,11 +1616,13 @@ def _face_id_off(pipe: Any) -> None:
         unload()
 
 
-def _redraw_heads(picture: Image.Image, heads: list[Any], hair: str = "", glasses: bool = False) -> Image.Image | None:
+def _redraw_heads(picture: Image.Image, heads: list[Any], hair: str = "", glasses: bool = False,
+                  kept: list[Image.Image | None] | None = None) -> Image.Image | None:
     """picture with each head (faceswap.heads) drawn again with its identity, or None when
     that can't be done here (no inpainting model or no adapter). hair: the person's hair in
     the prompt's words (hair_words). glasses: the person wears glasses (in their photo);
-    without, glasses are kept off the head drawn (the old face's own may linger otherwise)."""
+    without, glasses are kept off the head drawn (the old face's own may linger otherwise).
+    kept: for each head, what is not drawn again (white: hair from another photo, put_hair)."""
     import faceswap
 
     if not heads:
@@ -1652,9 +1654,12 @@ def _redraw_heads(picture: Image.Image, heads: list[Any], hair: str = "", glasse
     # person, another 0.69 (ArcFace). With "tries" (see SPEEDS) the most alike is kept.
     tries = SPEEDS[speed()]["tries"]
     try:
-        for head in heads:
+        for i, head in enumerate(heads):
             mask = Image.new("RGBA", picture.size, (0, 0, 0, 255))
-            mask.putalpha(head.area.convert("L").point(lambda v: 0 if v > 127 else 255))  # transparent = drawn
+            drawn_area = head.area.convert("L").point(lambda v: 255 if v > 127 else 0)
+            if kept and kept[i] is not None:
+                drawn_area = ImageChops.subtract(drawn_area, kept[i].convert("L"))
+            mask.putalpha(drawn_area.point(lambda v: 0 if v > 127 else 255))  # transparent = drawn
             best, alike = picture, -2.0
             for n in range(tries):
                 drawn, _ = _checked(lambda: draw(picture, mask, head), drawn=lambda r: r[1])
@@ -1710,7 +1715,8 @@ def _redraw_missed(why: str) -> None:
 def swap(image: Image.Image, face: Image.Image | None, everyone: bool = False, mode: str = "swap",
          person: str | None = None, source_person: str | None = None, both: bool = False,
          adjust: dict[str, float] | None = None, preview: bool = False,
-         more: list[Image.Image] | None = None, hair: str = "") -> bytes:
+         more: list[Image.Image] | None = None, hair: str = "",
+         hair_photo: Image.Image | None = None) -> bytes:
     """`image` with the face of the person in `face`. mode "swap": their identity drawn into
     this face (its pose, expression and light stay; see faceswap.swap). "paste": their face
     itself, bent, lit and coloured to sit on this head, no pixel drawn by a model
@@ -1724,8 +1730,10 @@ def swap(image: Image.Image, face: Image.Image | None, everyone: bool = False, m
     adjust: the user's own fit of a new head (faceswap.head). preview: quickly, nothing drawn
     by a model (while the user fits the head). more: other photos of the same person (mode
     "swap"; their identities are averaged, see faceswap.who). hair: the person's hair
-    (HAIR, "style:colour"), told to the model that draws the head again. What would make a
-    better result (another photo) is left in `advice`."""
+    (HAIR, "style:colour"), told to the model that draws the head again. hair_photo: a photo
+    whose hair is put on the new head (mode "swap", see faceswap.put_hair) instead of hair
+    the model makes up; the model draws only round it. What would make a better result
+    (another photo) is left in `advice`."""
     import faceswap
     import upscale
 
@@ -1770,6 +1778,15 @@ def swap(image: Image.Image, face: Image.Image | None, everyone: bool = False, m
                                        drawn=lambda r: r[1])[0].convert("RGB")
                     except Exception as e:  # the head drawn again keeps them off anyway
                         _note(f"the glasses could not be taken off: {type(e).__name__}: {e}")
+            # Hair from another photo: read once, put on each head below.
+            hair_got = None
+            if hair_photo is not None and mode == "swap" and blend and redraw_on() and not both:
+                hair_got = faceswap.hair_in(hair_photo)
+                if hair_got is None:
+                    advice.append("Saç fotoğrafında saç bulunamadı (yüz ya da saç görünmüyor), saçı model çizdi. "
+                                  "Saçın tamamen göründüğü, yüzün önden çekildiği bir fotoğraf seç.")
+            elif hair_photo is not None and mode == "swap" and not both:
+                advice.append("Saç fotoğrafı kullanılmadı: kafayı yeniden çizme adımı kapalı (LOCAL_REDRAW=0).")
             filled = None  # a side of the face filled from its other side (head): drawn over
             redrawn = None  # the heads drawn again (swap)
 
@@ -1792,7 +1809,20 @@ def swap(image: Image.Image, face: Image.Image | None, everyone: bool = False, m
                 for n, one_head in enumerate(heads):
                     _stage(f"2_head_area_{n}", one_head.area)
                     _stage(f"2_below_brows_{n}", one_head.below)
-                again = _redraw_heads(got, heads, hair_words(hair), glasses)
+                kept = None
+                if hair_got is not None:
+                    kept = []
+                    for n, one_head in enumerate(heads):
+                        put = faceswap.put_hair(got, picture, hair_got, one_head)
+                        if put is None:
+                            kept.append(None)
+                            continue
+                        got, heads[n], keep = put
+                        kept.append(keep)
+                        _stage(f"2_hair_{n}", keep)
+                    _note(f"hair from the hair photo put on {sum(k is not None for k in kept)} of {len(heads)} head(s)")
+                    _stage("2_hair_on", got)
+                again = _redraw_heads(got, heads, hair_words(hair), glasses, kept)
                 _stage("3_head_drawn", again)
                 if again is None:
                     return got, changed

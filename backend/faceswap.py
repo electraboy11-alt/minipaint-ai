@@ -537,6 +537,137 @@ def glasses(photo: Image.Image, place: str | None = None) -> Image.Image | None:
     return Image.fromarray(np.where(back > 127, 255, 0).astype(np.uint8))
 
 
+SKIN_LABEL, HAIR_LABEL = 1, 17  # BiSeNet's skin and hair (CelebAMask-HQ's order, as GLASSES_LABEL)
+HAIR_MIN = 0.02  # of the read face: less hair than this is no hair to take (bald, or a hat)
+HAIR_ZOOM = 0.7  # read again this much smaller when the hair runs past the read face's edge
+HAIR_TINT = 0.5  # how far the hair's colour goes to this photo's light (the brightness all the way)
+HAIR_EDGE = 0.12  # of the eye distance: the hair's edge drawn by the model, so it sits in the photo
+HAIR_GAIN = (0.35, 2.5)  # the light of the hair's photo brought at most this far to this one's
+
+
+def _parts(rgb: Any, kps: Any, zoom: float = 1.0) -> tuple[Any, Any] | None:
+    """The face at kps read by BiSeNet: (the 2x3 matrix photo -> the read face, its parts
+    PARSING_SIZE square, one label each), or None without the model. zoom < 1: the face read
+    smaller, more of what is round it (hair) in the read square."""
+    import cv2
+    import numpy as np
+
+    model = _parsing_model()
+    if model is None:
+        return None
+    size = PARSING_SIZE
+    spot = (np.array(FFHQ, dtype=np.float32) - 0.5) * zoom + 0.5
+    m, _ = cv2.estimateAffinePartial2D(np.array(kps, dtype=np.float32), spot * size, method=cv2.LMEDS)
+    if m is None:
+        return None
+    crop = cv2.warpAffine(rgb, m, (size, size), borderMode=cv2.BORDER_REFLECT).astype(np.float32) / 255
+    blob = ((crop - (0.485, 0.456, 0.406)) / (0.229, 0.224, 0.225)).transpose(2, 0, 1)[None].astype(np.float32)
+    return m, model.run(None, {model.get_inputs()[0].name: blob})[0][0].argmax(0)
+
+
+def _part_in_photo(rgb: Any, kps: Any, label: int) -> Any | None:
+    """Where the face's part `label` is in the photo (bool, the photo's size), read once more
+    smaller (HAIR_ZOOM) when it runs past the read square's edge (big hair); None without the model."""
+    import cv2
+    import numpy as np
+
+    got = None
+    for zoom in (1.0, HAIR_ZOOM):
+        read = _parts(rgb, kps, zoom)
+        if read is None:
+            return None
+        m, parts = read
+        on = (parts == label).astype(np.uint8) * 255
+        back = cv2.warpAffine(on, cv2.invertAffineTransform(m), (rgb.shape[1], rgb.shape[0]), flags=cv2.INTER_LINEAR,
+                              borderValue=0) > 127
+        got = back if got is None else got | back
+        edge = np.concatenate([on[0], on[-1], on[:, 0], on[:, -1]])
+        if np.count_nonzero(edge) < 0.02 * edge.size:
+            break
+    return got
+
+
+def hair_in(photo: Image.Image) -> tuple[Any, Any, Any] | None:
+    """The hair of the biggest face in `photo`: (its RGB, the hair (bool), the face's kps), or
+    None when no face, no model or (nearly) no hair is found."""
+    import numpy as np
+
+    import faces
+
+    found = [f for f in faces.find(photo.convert("RGB")) if f.get("kps") is not None]
+    if not found:
+        return None
+    face = max(found, key=lambda f: f["w"] * f["h"])
+    rgb = np.asarray(photo.convert("RGB"))
+    hair = _part_in_photo(rgb, face["kps"], HAIR_LABEL)
+    span = float(np.linalg.norm(np.subtract(face["kps"][1], face["kps"][0])))
+    # The read face is about 4.4 eye distances wide (FFHQ): hair measured against it.
+    if hair is None or np.count_nonzero(hair) < HAIR_MIN * (span * 4.4) ** 2:
+        return None
+    return rgb, hair, np.array(face["kps"], dtype=np.float64)
+
+
+def _skin_light(rgb: Any, kps: Any) -> Any | None:
+    """The mean colour (RGB, float) of the face's skin, or None when too little is seen."""
+    import numpy as np
+
+    skin = _part_in_photo(rgb, kps, SKIN_LABEL)
+    if skin is None or np.count_nonzero(skin) < 50:
+        return None
+    return rgb[skin].astype(np.float64).mean(axis=0)
+
+
+def put_hair(picture: Image.Image, photo: Image.Image, hair: tuple[Any, Any, Any], head: Head) -> tuple[Image.Image, Head, Image.Image] | None:
+    """The hair of another photo (hair_in) on `head` in `picture`: lined up by the face (its
+    eyes, nose and mouth on those of the face that was there in `photo`), lit as this photo
+    (the skins' light compared: the brightness all the way, the colour HAIR_TINT), kept off
+    the face itself (that is the swap's). Returns the picture with the hair on, the head with
+    its area grown to take all of the hair in, and the hair to keep as it is when the head is
+    drawn again (white; its edge, HAIR_EDGE, is left to the model so it sits in the photo).
+    None when the old face is not found or the hair lands on nothing."""
+    import cv2
+    import numpy as np
+
+    import faces
+
+    src, src_hair, src_kps = hair
+    old = np.asarray(photo.convert("RGB"))
+    found = [f for f in faces.find(photo.convert("RGB")) if f.get("kps") is not None]
+    area = np.asarray(head.area.convert("L")) > 127
+    if not found or not area.any():
+        return None
+    ys, xs = np.nonzero(area)
+    middle = np.array([xs.mean(), ys.mean()])
+    face = min(found, key=lambda f: float(np.linalg.norm(np.mean(np.array(f["kps"])[:2], axis=0) - middle)))
+    kps = np.array(face["kps"], dtype=np.float64)
+    span = max(4.0, float(np.linalg.norm(kps[1] - kps[0])))
+    m, _ = cv2.estimateAffinePartial2D(src_kps.astype(np.float32), kps.astype(np.float32), method=cv2.LMEDS)
+    if m is None:
+        return None
+    size = (picture.width, picture.height)
+    moved = cv2.warpAffine(src, m, size, flags=cv2.INTER_LINEAR, borderMode=cv2.BORDER_REFLECT).astype(np.float32)
+    on = cv2.warpAffine(src_hair.astype(np.uint8) * 255, m, size, flags=cv2.INTER_LINEAR, borderValue=0) > 127
+    if head.points is not None:  # not over the face: below the brows the swapped face belongs
+        hull = np.zeros(on.shape, np.uint8)
+        cv2.fillConvexPoly(hull, cv2.convexHull(np.round(head.points).astype(np.int32)), 1)
+        on &= hull == 0
+    if np.count_nonzero(on) < 20:
+        return None
+    theirs, ours = _skin_light(src, src_kps), _skin_light(old, kps)
+    if theirs is not None and ours is not None:
+        gain = np.clip(ours / np.maximum(theirs, 1.0), *HAIR_GAIN)
+        light = float(np.clip(ours.mean() / max(theirs.mean(), 1.0), *HAIR_GAIN))
+        moved = moved * (light * (gain / light) ** HAIR_TINT)
+    alpha = cv2.GaussianBlur(on.astype(np.float32), (0, 0), max(1.0, span * 0.03))[..., None]
+    out = np.asarray(picture.convert("RGB"), dtype=np.float32) * (1 - alpha) + np.clip(moved, 0, 255) * alpha
+    edge = max(1, round(span * HAIR_EDGE))
+    keep = cv2.erode(on.astype(np.uint8), cv2.getStructuringElement(cv2.MORPH_ELLIPSE, (2 * edge + 1,) * 2))
+    grown = area | (cv2.dilate(on.astype(np.uint8), cv2.getStructuringElement(cv2.MORPH_ELLIPSE, (2 * edge + 1,) * 2)) > 0)
+    return (Image.fromarray(np.clip(out, 0, 255).round().astype(np.uint8)),
+            head._replace(area=Image.fromarray(grown.astype(np.uint8) * 255)),
+            Image.fromarray(keep * 255))
+
+
 OCCLUSION_SIZE = 256  # the face as XSeg reads it
 
 

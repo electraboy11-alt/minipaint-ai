@@ -93,7 +93,8 @@ def main() -> int:
                                                  req.get("mode") or "swap", req.get("person") or None,
                                                  req.get("source_person") or None, bool(req.get("both")),
                                                  req.get("adjust") or None, bool(req.get("preview")),
-                                                 [picture(m) for m in req.get("more") or []], req.get("hair") or "")
+                                                 [picture(m) for m in req.get("more") or []], req.get("hair") or "",
+                                                 picture(req["hair_photo"]) if req.get("hair_photo") else None)
                     elif req.get("op") == "expression":
                         with tuning.applied("expression", tuning.saved("expression")):
                             png = local_ai.express(picture(req["image"]), str(req.get("expression") or ""),
