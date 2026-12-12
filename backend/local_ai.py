@@ -138,6 +138,11 @@ _face_id_missing = False
 _side_cap: int | None = None
 side_override: int | None = None  # set by training (tuning.applied): its tries drawn this small
 OOM_SIDES = (512, 384)  # tried in turn after running out of memory, each smaller than before
+# How tightly the models sit on the card (see _place), raised by _make after running out of
+# memory before any picture is drawn smaller: 1 only the running part on the card, 2 streamed
+# piece by piece. Kept until the app restarts, like _side_cap.
+_tight = 0
+TIGHT_STEPS = 2
 # The inpainting model's safety checker, run by _flagged instead of by the pipeline, which
 # would black the picture out before it can be looked at.
 _checker: tuple[Any, Any] | None = None  # the line-keeping ControlNet could not be had this run
@@ -756,6 +761,14 @@ def _place(pipe: Any, dev: str, fp32: bool) -> None:
         _ease(pipe)
         if not fp32:
             vae_in_full_precision(pipe)
+        if _tight >= 2:
+            # Ran out of memory with only the running part on the card: stream it piece by
+            # piece (slower, same picture).
+            pipe.enable_sequential_cpu_offload()
+            return
+        if _tight >= 1:
+            pipe.enable_model_cpu_offload()
+            return
         if _model_gb(pipe) < mem * 0.7:
             # It fits on the card with room to work: move it there whole, which also frees
             # the computer's memory.
@@ -1057,14 +1070,26 @@ def out_of_memory(e: BaseException) -> bool:
 
 def _make(make: Any) -> Any:
     """make(), and after running out of memory: the memory freed (the models unloaded) and
-    make() once more at each smaller size of OOM_SIDES; then a clear error."""
-    global _side_cap
+    make() once more with the models sitting tighter on the card (see _tight), the picture
+    kept as large; then at each smaller size of OOM_SIDES; then a clear error."""
+    global _side_cap, _tight
     try:
         return make()
     except Exception as e:
         if not out_of_memory(e):
             raise
         first = e
+    while device() == "cuda" and _tight < TIGHT_STEPS:
+        _tight += 1
+        how = "only the running part" if _tight == 1 else "streamed piece by piece"
+        _note(f"out of memory ({type(first).__name__}; {memory()}); freeing memory and drawing again "
+              f"with the model {how} on the graphics card")
+        unload()
+        try:
+            return make()
+        except Exception as e:
+            if not out_of_memory(e):
+                raise
     for side in OOM_SIDES:
         if side >= work_side():
             continue

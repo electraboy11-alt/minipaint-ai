@@ -970,18 +970,34 @@ def test_a_head_not_drawn_again_is_said_under_the_result(monkeypatch):
 def test_running_out_of_memory_draws_again_smaller_then_says_so(card, monkeypatch):
     card("NVIDIA GeForce GTX 1650", 4.0)
     monkeypatch.setattr(local_ai, "_side_cap", None)
+    monkeypatch.setattr(local_ai, "_tight", 0)
+    monkeypatch.setattr(local_ai, "device", lambda: "cuda")
     monkeypatch.setattr(local_ai, "_note", lambda line: None)
     first = local_ai.work_side()
-    sides = []
+    tries = []
 
     def make():
+        tries.append((local_ai.work_side(), local_ai._tight))
+        if len(tries) <= local_ai.TIGHT_STEPS:
+            raise RuntimeError("CUDA out of memory. Tried to allocate 20.00 MiB")
+        return picture(200)
+
+    assert local_ai._checked(make) is not None
+    # First the model sits tighter on the card, the picture as large as before...
+    assert [side for side, _ in tries[:local_ai.TIGHT_STEPS + 1]] == [first] * (local_ai.TIGHT_STEPS + 1)
+    assert [t for _, t in tries] == sorted(t for _, t in tries) and tries[-1][1] > tries[0][1]
+
+    monkeypatch.setattr(local_ai, "_tight", local_ai.TIGHT_STEPS)
+    sides = []
+
+    def make_small():
         sides.append(local_ai.work_side())
         if len(sides) == 1:
             raise RuntimeError("CUDA out of memory. Tried to allocate 20.00 MiB")
         return picture(200)
 
-    assert local_ai._checked(make) is not None
-    assert sides[1] < first  # drawn again at a smaller size
+    assert local_ai._checked(make_small) is not None
+    assert sides[1] < first  # ...and only then drawn again at a smaller size
     assert local_ai.work_side() == sides[1]  # and kept smaller for the next pictures
 
     monkeypatch.setattr(local_ai, "_side_cap", None)
@@ -997,6 +1013,30 @@ def test_running_out_of_memory_draws_again_smaller_then_says_so(card, monkeypatc
 
     with pytest.raises(ValueError):  # other failures are not taken for memory
         local_ai._checked(broken)
+
+
+def test_a_card_that_ran_out_keeps_less_of_the_model_on_it(card, monkeypatch):
+    card("NVIDIA GeForce GTX 1650", 4.0)
+    calls = []
+
+    class Pipe:
+        components = {}
+
+        def to(self, dev):
+            calls.append("whole")
+
+        def enable_model_cpu_offload(self):
+            calls.append("running part")
+
+        def enable_sequential_cpu_offload(self):
+            calls.append("streamed")
+
+    monkeypatch.setattr(local_ai, "_ease", lambda pipe: None)
+    monkeypatch.setattr(local_ai, "vae_in_full_precision", lambda pipe: None)
+    for tight in range(local_ai.TIGHT_STEPS + 1):
+        monkeypatch.setattr(local_ai, "_tight", tight)
+        local_ai._place(Pipe(), "cuda", False)
+    assert calls == ["whole", "running part", "streamed"]  # a small model fits whole until then
 
 
 def test_a_new_picture_on_a_small_card_is_drawn_small_and_enlarged(card, monkeypatch):
