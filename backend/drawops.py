@@ -652,12 +652,21 @@ def find(env_path: str, name: str) -> dict[str, Any] | None:
 
 
 def save(env_path: str, tool: Any) -> dict[str, Any]:
-    """Checks and keeps `tool` (replacing one of the same name); returns it with its id."""
+    """Checks and keeps `tool`; returns it with its id. A tool of the same name is never
+    replaced: the new one gets the next free name ("Balon-2", "Balon-3")."""
     good = checked(tool)
-    rid = _slug(good["name"])
-    kept = [t for t in all_tools(env_path) if t["id"] != rid]
+    kept = all_tools(env_path)
     if len(kept) >= MAX_TOOLS:
         raise ToolError(f"en fazla {MAX_TOOLS} araç kaydedilebilir; önce birini sil")
+    ids = {t["id"] for t in kept}
+    names = {t["name"].casefold() for t in kept}
+    name, n = good["name"], 1
+    while _slug(name) in ids or name.casefold() in names:
+        n += 1
+        suffix = f"-{n}"
+        name = good["name"][:40 - len(suffix)] + suffix
+    good["name"] = name
+    rid = _slug(name)
     kept.append({"id": rid, **good})
     with open(_path(env_path), "w", encoding="utf-8") as f:
         json.dump(kept, f, ensure_ascii=False, indent=1)

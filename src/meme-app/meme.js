@@ -859,8 +859,11 @@ async function lookAt(canvas) {
 let brainOn = false;
 /** The recipes (backend /api/recipes): the app's and the user's own. */
 let recipeList = [];
-/** The tools the brain made (backend /api/tools): drawing steps, or Python run in the cage. */
+/** The tools the user saved (backend /api/tools): drawing steps, or Python run in the cage. */
 let toolList = [];
+/** Tools the brain made in this session and the user has not saved: used by their plans, kept
+ * only while the page is open ("Aracı kaydet" under the plan saves one). */
+let madeTools = [];
 /** The conversation with the brain so far (text only), for "yazıyı değiştir" and the like. */
 const brainHistory = [];
 /** Set to run a message with the word rules after the brain could not answer it. */
@@ -914,7 +917,10 @@ async function askBrain(text, fixing = false) {
 		answer.request ? '[talep: ' + answer.request.title + ']' : '',
 		answer.question ? '[soru: ' + answer.question.text + ' ' + (answer.question.options || []).join(' / ') + ']' : ''].filter(Boolean).join(' ') });
 	while (brainHistory.length > 20) brainHistory.shift();
-	if ((answer.made || []).length) await loadTools();
+	for (const t of answer.made || []) {
+		const key = t.name.toLocaleLowerCase('tr');
+		madeTools = madeTools.filter((m) => m.name.toLocaleLowerCase('tr') !== key).concat([t]).slice(-10);
+	}
 	showPlan(el, answer, steps, text);
 	cageFailure = null;
 	// Several steps: shown first, run when the user says so (one step runs at once).
@@ -933,6 +939,39 @@ async function askBrain(text, fixing = false) {
 }
 
 /** "Tarif olarak kaydet" under the brain's plan: a name, then the steps are kept (backend). */
+/** "Aracı kaydet" under a plan that made a tool: kept in the + menu (Araçlar) only when the
+ * user says so. A saved tool of the same name is never replaced: the new one is "ad-2". */
+function offerTool(el, tool) {
+	const actions = document.createElement('div');
+	actions.className = 'actions';
+	const save = document.createElement('button');
+	save.type = 'button';
+	save.textContent = 'Aracı kaydet: ' + tool.name;
+	save.addEventListener('click', async () => {
+		save.disabled = true;
+		try {
+			const r = await fetch(backendUrl() + '/api/tools', {
+				method: 'POST', headers: { 'Content-Type': 'application/json' },
+				body: JSON.stringify({ name: tool.name, description: tool.description || '', params: tool.params || [],
+					ops: tool.ops || [], kind: tool.kind || 'ops', code: tool.code || '' }),
+			});
+			const j = await r.json().catch(() => null);
+			if (!r.ok) throw new Error(j && j.detail ? (typeof j.detail === 'string' ? j.detail : 'geçersiz') : 'HTTP ' + r.status);
+			const key = tool.name.toLocaleLowerCase('tr');
+			madeTools = madeTools.filter((m) => m.name.toLocaleLowerCase('tr') !== key);
+			await loadTools();
+			actions.remove();
+			say(j.tool.name === tool.name ? '“' + tool.name + '” aracı kaydedildi (+ menüsünde, Araçlar).'
+				: 'Aynı adda bir araç vardı, ona dokunmadım; yenisi “' + j.tool.name + '” adıyla kaydedildi (+ menüsünde, Araçlar).');
+		} catch (e) {
+			save.disabled = false;
+			say('Araç kaydedilemedi: ' + e.message);
+		}
+	});
+	actions.appendChild(save);
+	el.appendChild(actions);
+}
+
 function offerRecipe(el, steps) {
 	const actions = document.createElement('div');
 	actions.className = 'actions';
@@ -1105,7 +1144,7 @@ function renderTools() {
 				args[p.name] = v;
 			}
 			const tool = fromBrain({ tool: 'use_tool', name: t.id, args });
-			submit(null, { ...tool, label: 'Araç: ' + t.name, text: 'Araç: ' + t.name });
+			submit(null, { ...tool, saved: true, label: 'Araç: ' + t.name, text: 'Araç: ' + t.name });
 		});
 		list.appendChild(b);
 		const x = document.createElement('button');
@@ -1130,9 +1169,13 @@ function renderTools() {
 async function useToolRequest(tool) {
 	if (!current) throw new Error('Önce + ile bir fotoğraf ekle.');
 	const key = tool.name.toLocaleLowerCase('tr');
-	const saved = toolList.find((t) => t.id === tool.name || t.name.toLocaleLowerCase('tr') === key);
+	// One the brain just made comes first (a saved one of the same name is older), unless the
+	// user picked a saved one from the list.
+	const made = tool.saved ? null : madeTools.find((t) => t.name.toLocaleLowerCase('tr') === key);
+	const saved = made || toolList.find((t) => t.id === tool.name || t.name.toLocaleLowerCase('tr') === key);
 	if (saved && saved.kind === 'python') return cageToolRequest(saved, tool);
 	const body = new FormData();
+	if (made) body.append('tool', JSON.stringify(made));
 	body.append('image', await new Promise((res) => current.toBlob(res, 'image/png')), 'image.png');
 	body.append('name', tool.name);
 	body.append('args', JSON.stringify(tool.args || {}));
@@ -1329,8 +1372,9 @@ function showPlan(el, answer, steps, asked = '') {
 	for (const t of answer.made || []) {
 		const p = document.createElement('p');
 		p.className = 'note';
-		p.textContent = 'Kendine yeni bir ' + (t.kind === 'python' ? 'Python aracı yazdı (kafeste çalışır)' : 'araç yaptı') + ': “' + t.name + '” (+ menüsünde, Araçlar).';
+		p.textContent = 'Kendine yeni bir ' + (t.kind === 'python' ? 'Python aracı yazdı (kafeste çalışır)' : 'araç yaptı') + ': “' + t.name + '”. Kaydedilmedi; yalnızca bu oturumda kullanılır.';
 		el.appendChild(p);
+		offerTool(el, t);
 	}
 	if (answer.request) showRequest(el, answer.request, asked);
 	if (!el.childNodes.length) el.textContent = 'Bunu anlayamadım; başka türlü yazar mısın?';

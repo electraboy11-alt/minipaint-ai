@@ -15,9 +15,10 @@ The model plans with function calling: each call is a step, checked here against
 MAX_STEPS calls. ask_user ends the plan with a question and choices for the user; request_feature
 ends it with a request for the developer, for what the tools cannot do.
 web_search (at most MAX_SEARCHES a plan) asks Gemini again with Google Search on and gives the model a
-short summary and its sources (shown to the user). make_tool saves a new tool in the drawing language
-of drawops.py (checked ops, never code; its errors go back to the model); make_code_tool saves Python
+short summary and its sources (shown to the user). make_tool makes a new tool in the drawing language
+of drawops.py (checked ops, never code; its errors go back to the model); make_code_tool makes Python
 code (only parsed here; it runs in the browser's Python cage, cage.py); use_tool runs either as a step.
+A made tool is kept for that request only; the user saves it from the page if they want.
 
 Settings, in backend/.env: GEMINI_API_KEY, BRAIN_MODEL (default DEFAULT_MODEL, a Google alias
 that follows its newest Flash-Lite model), BRAIN=off to turn it off with a key set. Requests
@@ -176,7 +177,7 @@ TOOLS = [
           "Returns a short summary and its sources. Not a step: nothing changes on the photo.",
           {"query": _text("the search, short; in Turkish or English")}, ["query"]),
     _tool("make_tool", "Make a new tool for yourself when no tool can do it (speech or thought balloon, sticker, label, "
-          "arrow, censor bar, a frame or look): a list of drawing ops, saved by name for later. Not a step: then call "
+          "arrow, censor bar, a frame or look): a list of drawing ops, kept by name for this request (the user may save it). Not a step: then call "
           "use_tool. No code: only these ops. " + MAKE_TOOL_HELP,
           {"name": _text("a short Turkish name, e.g. Konuşma balonu"), "description": _text("what it does, in Turkish"),
            "params": {"type": "array", "items": {"type": "string"},
@@ -557,8 +558,9 @@ def plan(message: str, context: dict[str, Any] | None = None, history: list[dict
          keep: bool = True) -> dict[str, Any]:
     """{"reply": text for the user, "steps": [{"tool", ...args}], "question": {"text",
     "options"} or None, "request": {"title", "wanted", "why"} or None (a tool the app lacks,
-    for its developer)} for `message`. keep=False (the exam, exam.py): the user's saved tools
-    are not told and tools made are checked but not saved. Raises BrainError."""
+    for its developer), "made": the tools made for this request (never saved here), "looped"
+    when the model made the same mistake twice and the plan was stopped} for `message`.
+    keep=False (the exam, exam.py): the user's saved tools are not told. Raises BrainError."""
     env = _env(env_path)
     key = (env.get("GEMINI_API_KEY") or "").strip()
     if not key:
@@ -581,6 +583,7 @@ def plan(message: str, context: dict[str, Any] | None = None, history: list[dict
     request = None
     reply = ""
     calls = 0
+    wrong_before: set[tuple[str, str]] = set()
     while rounds < MAX_ROUNDS:
         rounds += 1
         body = {"systemInstruction": {"parts": [{"text": SYSTEM}]}, "contents": contents,
@@ -617,7 +620,7 @@ def plan(message: str, context: dict[str, Any] | None = None, history: list[dict
                 continue
             if name in ("make_tool", "make_code_tool"):
                 tries += 1
-                answers.append({"functionResponse": {"name": name, "response": _made(name, call.get("args"), made, tries, env_path if keep else "")}})
+                answers.append({"functionResponse": {"name": name, "response": _made(name, call.get("args"), made, tries)}})
                 continue
             calls += 1
             if calls > MAX_STEPS:
@@ -626,10 +629,11 @@ def plan(message: str, context: dict[str, Any] | None = None, history: list[dict
                 continue
             step, wrong = check(name, call.get("args"))
             if step is not None and name == "use_tool":
-                found = (drawops.find(env_path, step["name"]) if env_path and keep else None) or next(
-                    (t for t in made if t["name"].casefold() == step["name"].casefold()), None)
+                # One made in this request first: a saved tool of the same name is an older one.
+                found = next((t for t in made if t["name"].casefold() == step["name"].casefold()), None) or (
+                    drawops.find(env_path, step["name"]) if env_path and keep else None)
                 if found is None:
-                    step, wrong = None, f"no saved tool named {step['name']!r}; saved: {[t['name'] for t in saved + made] or 'none'}; make it with make_tool first"
+                    step, wrong = None, f"no saved tool named {step['name']!r}; saved: {[t['name'] for t in made + saved] or 'none'}; make it with make_tool first"
                 elif drawops.unknown_args(found, step.get("args") or {}):
                     names = [p["name"] for p in found.get("params") or []]
                     step, wrong = None, (f"{found['name']!r} has no param {drawops.unknown_args(found, step.get('args') or {})}; "
@@ -650,13 +654,21 @@ def plan(message: str, context: dict[str, Any] | None = None, history: list[dict
                 steps.append(step)
                 answers.append({"functionResponse": {"name": name, "response": {
                     "ok": True, "step": len(steps), "note": "planned; it runs on the result of the previous step"}}})
+        # The same mistake twice: the model is going round in circles; the plan stops, half a
+        # plan is not run.
+        wrong_now = {(a["functionResponse"]["name"], str(a["functionResponse"]["response"]["error"])) for a in answers
+                     if "error" in a["functionResponse"]["response"]}
+        if wrong_now & wrong_before:
+            return {"reply": "Beyin aynı hatayı tekrarladı, planı durdurdum. İsteği başka türlü yazar mısın?", "steps": [],
+                    "question": None, "request": None, "searches": searches, "made": [], "looped": True}
+        wrong_before |= wrong_now
         if stop:
             if calls > MAX_STEPS and not (question or request):
                 reply = reply or f"İstek çok adımlı; ilk {MAX_STEPS} adımı yapıyorum."
             break
         contents.append({"role": "user", "parts": answers})
     return {"reply": reply, "steps": steps, "question": question, "request": request, "searches": searches,
-            "made": [{"id": t["id"], "name": t["name"], "kind": t.get("kind", "ops")} for t in made]}
+            "made": [{"kind": "ops", **t} for t in made]}
 
 
 def _tool_fact(tool: dict[str, Any]) -> str:
@@ -681,17 +693,20 @@ def _searched(args: Any, searches: list[dict[str, Any]], url: str, headers: dict
     return {"summary": found["summary"], "sources": [s["title"] for s in found["sources"]]}
 
 
-def _made(kind: str, args: Any, made: list[dict[str, Any]], tries: int, env_path: str) -> dict[str, Any]:
-    """Checks and saves a tool the brain makes (in backend/tools.json); with no env_path (the
-    exam) it is only checked and kept for this plan."""
-    if tries > MAX_MAKE_TRIES or len(made) >= MAX_MADE:
-        return {"error": "no more tools in this request; use what you have or request_feature"}
+def _made(kind: str, args: Any, made: list[dict[str, Any]], tries: int) -> dict[str, Any]:
+    """Checks a tool the brain makes and keeps it for this request only: it is never saved
+    here. The page offers "Aracı kaydet" under the plan; the user decides (POST /api/tools,
+    which never replaces a tool of the same name). Made again with the same name in the same
+    request, it replaces the earlier try (a fix)."""
     step, wrong = check(kind, args)
+    same = step is not None and any(t["name"].casefold() == " ".join(str(step.get("name", "")).split())[:40].casefold() for t in made)
+    if tries > MAX_MAKE_TRIES or (len(made) >= MAX_MADE and not same):
+        return {"error": "no more tools in this request; use what you have or request_feature"}
     if step is None:
         return {"error": wrong}
     try:
-        tool = drawops.save(env_path, tool_from(step)) if env_path else {"id": "", **drawops.checked(tool_from(step))}
+        tool = drawops.checked(tool_from(step))
     except drawops.ToolError as e:
         return {"error": f"{e}; fix it and call {kind} again"}
-    made.append(tool)
-    return {"ok": True, "name": tool["name"], "note": "saved; now call use_tool with this name to put it on the photo"}
+    made[:] = [t for t in made if t["name"].casefold() != tool["name"].casefold()] + [tool]
+    return {"ok": True, "name": tool["name"], "note": "made for this request (not saved; the user may save it); now call use_tool with this name"}

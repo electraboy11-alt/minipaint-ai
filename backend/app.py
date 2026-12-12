@@ -24,9 +24,11 @@ Endpoints
 - GET  /api/recipes   the recipes (the app's and the user's own); POST /api/recipes JSON {"name",
                       "steps", "aliases"?} saves one; DELETE /api/recipes/{id} deletes one of the user's
 - GET  /api/tools     the tools the brain made (drawops.py: drawing ops, never code); POST /api/tools
-                      JSON {"name", "description"?, "params"?, "ops"} saves one; DELETE /api/tools/{id}
-- POST /api/tool      form: image (PNG), name, args? (JSON object of the tool's params), who?
-                      -> {"image": base64 PNG}: a saved tool run on the image; no AI model
+                      JSON {"name", "description"?, "params"?, "ops"} saves one (never over one of the same
+                      name: that one is kept and the new one is "name-2"); DELETE /api/tools/{id}
+- POST /api/tool      form: image (PNG), name, args? (JSON object of the tool's params), who?, tool? (JSON of a
+                      tool the brain made for this request, not saved; checked like a saved one)
+                      -> {"image": base64 PNG}: the tool run on the image; no AI model
 - POST /api/exam      starts the brain's exam (exam.py, exam.json); GET /api/exam follows it
                       -> {"running", "done", "of", "error", "report", "text"} (the last report)
 - POST /api/tune      form: mode (swap|expression), trials, images[] (PNG), targets[]?, face?, more[]?,
@@ -682,29 +684,40 @@ def pick_face(found: list[dict[str, Any]], who: str) -> dict[str, Any] | None:
 
 @app.post("/api/tool")
 async def tool_run(image: UploadFile = File(...), name: str = Form(...), args: str = Form(""),
-                   who: str = Form("")) -> dict[str, Any]:
-    """A saved tool run on `image`, on this computer's processor (no model)."""
-    tool = drawops.find(env_file(), name)
-    if tool is None:
+                   who: str = Form(""), tool: str = Form("", max_length=200_000)) -> dict[str, Any]:
+    """A saved tool, or `tool` (one the brain made for this request, not saved), run on
+    `image` on this computer's processor (no model). `tool` is checked op by op like a saved one."""
+    if tool.strip():
+        try:
+            given = drawops.checked(json.loads(tool))
+        except ValueError:
+            raise HTTPException(422, "tool must be JSON") from None
+        except drawops.ToolError as e:
+            raise HTTPException(422, str(e)) from e
+        found: dict[str, Any] | None = given
+    else:
+        found = drawops.find(env_file(), name)
+    if found is None:
         raise HTTPException(404, f"{name!r} adında kayıtlı bir araç yok")
+    tool_def = found
     try:
         values = json.loads(args) if args.strip() else {}
     except ValueError:
         raise HTTPException(422, "args must be a JSON object") from None
     if not isinstance(values, dict):
         raise HTTPException(422, "args must be a JSON object")
-    if drawops.unknown_args(tool, values):
-        names = [p["name"] for p in tool.get("params") or []]
-        raise HTTPException(422, f"{tool['name']!r} aracının {drawops.unknown_args(tool, values)} diye bir ayarı yok; "
+    if drawops.unknown_args(tool_def, values):
+        names = [p["name"] for p in tool_def.get("params") or []]
+        raise HTTPException(422, f"{tool_def['name']!r} aracının {drawops.unknown_args(tool_def, values)} diye bir ayarı yok; "
                                  f"ayarları: {names or 'yok'}")
     _, _, img = await read_png(image, "image")
     img = img.convert("RGB")
 
     def made() -> Image.Image:
         face = None
-        if drawops.uses_face(tool) and faces.available():
+        if drawops.uses_face(tool_def) and faces.available():
             face = pick_face(faces.find(img), who.strip().lower())
-        return drawops.run(img, tool, values, face)
+        return drawops.run(img, tool_def, values, face)
 
     try:
         out = await run_in_threadpool(made)

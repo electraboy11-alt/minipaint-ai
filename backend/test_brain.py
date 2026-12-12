@@ -2,6 +2,7 @@
 header), how calls become steps, and how it fails (no key, the free limit, offline)."""
 
 import json
+import os
 
 import pytest
 from fastapi.testclient import TestClient
@@ -343,7 +344,7 @@ BALLOON = json.dumps([{"op": "shape", "kind": "ellipse", "anchor": "face", "box"
                       {"op": "text", "anchor": "face", "box": [1.2, -0.8, 2.5, 0], "text": "{text}", "colour": "black"}])
 
 
-def test_the_brain_makes_a_tool_fixes_its_mistake_and_uses_it_as_a_step(env):
+def test_the_brain_makes_a_tool_fixes_its_mistake_and_uses_it_as_a_step_without_saving_it(env):
     wrong = json.dumps([{"op": "python", "code": "import os"}])
     gemini = Gemini(turn(call("make_tool", name="Konuşma balonu", ops=wrong, params=["text=Selam"])),
                     turn(call("make_tool", name="Konuşma balonu", description="Yüzün yanında balon", ops=BALLOON, params=["text=Selam"])),
@@ -353,11 +354,13 @@ def test_the_brain_makes_a_tool_fixes_its_mistake_and_uses_it_as_a_step(env):
     refused = gemini.sent[1][2]["contents"][-1]["parts"][0]["functionResponse"]["response"]
     assert "op must be one of" in refused["error"]
     assert out["steps"] == [{"tool": "use_tool", "name": "Konuşma balonu", "args": {"text": "Naber"}, "who": "left"}]
-    assert out["made"] == [{"id": "konusma-balonu", "name": "Konuşma balonu", "kind": "ops"}]
-    # Next time the brain is told the tool is there.
+    assert [(t["name"], t["kind"], t["description"]) for t in out["made"]] == [("Konuşma balonu", "ops", "Yüzün yanında balon")]
+    assert len(out["made"][0]["ops"]) == 2  # the whole tool, for the page to run and to save if the user wants
+    # Not saved: only the user saves it (the page's "Aracı kaydet").
+    assert not os.path.exists(os.path.join(os.path.dirname(env), "tools.json"))
     again = Gemini(turn({"text": "Tamam."}))
     plan(env, again, "yine balon", photos=1)
-    assert "Konuşma balonu (text)" in again.sent[0][2]["contents"][-1]["parts"][0]["text"]
+    assert "Kayıtlı araç yok" in again.sent[0][2]["contents"][-1]["parts"][0]["text"]
 
 
 def test_a_tool_used_with_a_param_it_does_not_have_is_sent_back(env):
@@ -379,7 +382,7 @@ def test_a_tool_that_is_not_saved_cannot_be_used(env):
     assert "make_tool" in gemini.sent[1][2]["contents"][-1]["parts"][0]["functionResponse"]["response"]["error"]
 
 
-def test_python_the_brain_writes_is_checked_saved_and_used_never_run_here(env):
+def test_python_the_brain_writes_is_checked_and_used_never_run_or_saved_here(env):
     broken = "def run(img, args, face)\n    return img"
     fixed = "def run(img, args, face):\n    return 255 - img"
     gemini = Gemini(turn(call("make_code_tool", name="Negatif", code=broken)),
@@ -387,11 +390,37 @@ def test_python_the_brain_writes_is_checked_saved_and_used_never_run_here(env):
                     turn(call("use_tool", name="Negatif")), turn({"text": "Tamam."}))
     out = plan(env, gemini, "fotoğrafı negatif yap", photos=1)
     assert "SyntaxError" in gemini.sent[1][2]["contents"][-1]["parts"][0]["functionResponse"]["response"]["error"]
-    assert out["made"] == [{"id": "negatif", "name": "Negatif", "kind": "python"}]
+    assert [(t["name"], t["kind"]) for t in out["made"]] == [("Negatif", "python")] and "255 - img" in out["made"][0]["code"]
     assert out["steps"] == [{"tool": "use_tool", "name": "Negatif", "args": {}}]
-    again = Gemini(turn({"text": "Tamam."}))
-    plan(env, again, "yine", photos=1)
-    assert "Negatif [Python]" in again.sent[0][2]["contents"][-1]["parts"][0]["text"]
+    assert not os.path.exists(os.path.join(os.path.dirname(env), "tools.json"))
+
+
+def test_a_tool_made_now_is_used_before_an_older_saved_one_of_the_same_name(env):
+    import drawops
+
+    drawops.save(env, {"name": "Balon", "ops": json.loads(BALLOON), "params": [{"name": "text", "default": "Selam"}]})
+    gemini = Gemini(turn(call("make_tool", name="Balon", ops=json.dumps([{"op": "pad", "size": 0.05, "colour": "red"}]))),
+                    turn(call("use_tool", name="Balon")), turn({"text": "Tamam."}))
+    out = plan(env, gemini, "kırmızı çerçeve", photos=1)
+    assert out["steps"] == [{"tool": "use_tool", "name": "Balon", "args": {}}]
+    assert out["made"][0]["ops"][0]["op"] == "pad"
+    assert [t["name"] for t in drawops.all_tools(env)] == ["Balon"]  # the saved one untouched
+
+
+def test_the_same_mistake_twice_stops_the_plan_and_runs_nothing(env):
+    gemini = Gemini(turn(call("caption", top="A"), call("use_tool", name="hayalet")),
+                    turn(call("use_tool", name="hayalet")),
+                    turn(call("use_tool", name="hayalet")), turn({"text": "Tamam."}))
+    out = plan(env, gemini, "hayalet aracı", photos=1)
+    assert len(gemini.sent) == 2 and out["looped"]
+    assert out["steps"] == [] and "aynı hatayı" in out["reply"]
+    # Different mistakes, each fixed, are not a loop.
+    gemini = Gemini(turn(call("make_tool", name="Balon", ops="[]")),
+                    turn(call("make_tool", name="Balon", ops=json.dumps([{"op": "python"}]))),
+                    turn(call("make_tool", name="Balon", ops=BALLOON, params=["text=Selam"])),
+                    turn(call("use_tool", name="Balon")), turn({"text": "Tamam."}))
+    out = plan(env, gemini, "balon", photos=1)
+    assert not out.get("looped") and out["steps"] == [{"tool": "use_tool", "name": "Balon", "args": {}}]
 
 
 def test_command_planning_is_deterministic_and_turkish_negation_is_explicit(env):

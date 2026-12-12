@@ -72,17 +72,22 @@ def test_huge_numbers_are_held_to_their_limits():
     assert max(out.size) < 600 * 2  # the padding was held to its limit
 
 
-def test_tools_are_kept_replaced_and_a_broken_entry_is_never_run(tmp_path):
+def test_a_tool_of_the_same_name_is_never_replaced_and_a_broken_entry_is_never_run(tmp_path):
     env = str(tmp_path / ".env")
     drawops.save(env, BALLOON)
-    drawops.save(env, {**BALLOON, "description": "yeni"})
+    second = drawops.save(env, {**BALLOON, "description": "yeni"})
+    third = drawops.save(env, {**BALLOON, "name": "KONUŞMA BALONU"})
+    assert second["name"] == "Konuşma balonu-2" and third["name"] == "KONUŞMA BALONU-3"
     kept = json.loads((tmp_path / "tools.json").read_text(encoding="utf-8"))
     kept.append({"id": "kotu", "name": "Kötü", "ops": [{"op": "exec"}]})
     (tmp_path / "tools.json").write_text(json.dumps(kept), encoding="utf-8")
     tools = drawops.all_tools(env)
-    assert [t["name"] for t in tools] == ["Konuşma balonu"] and tools[0]["description"] == "yeni"
-    assert drawops.find(env, "konuşma balonu")["id"] == drawops.find(env, "konusma-balonu")["id"]
-    assert drawops.delete(env, "konusma-balonu") and not drawops.all_tools(env)
+    assert [t["name"] for t in tools] == ["Konuşma balonu", "Konuşma balonu-2", "KONUŞMA BALONU-3"]
+    assert tools[0]["description"] != "yeni" and tools[1]["description"] == "yeni"  # the first one kept as it was
+    assert drawops.find(env, "konuşma balonu")["id"] == drawops.find(env, "konusma-balonu")["id"] == "konusma-balonu"
+    long = drawops.save(env, {**BALLOON, "name": "x" * 40})
+    assert drawops.save(env, {**BALLOON, "name": "x" * 40})["name"] == "x" * 38 + "-2" and len(long["name"]) == 40
+    assert drawops.delete(env, "konusma-balonu") and len(drawops.all_tools(env)) == 4
 
 
 def test_the_page_keeps_tools_from_its_own_origin_and_runs_them(tmp_path):
@@ -104,6 +109,15 @@ def test_the_page_keeps_tools_from_its_own_origin_and_runs_them(tmp_path):
         wrong = own.post("/api/tool", files={"image": ("i.png", buf.getvalue(), "image/png")},
                          data={"name": "Kırmızı çerçeve", "args": '{"renk": "mavi"}'})
         assert wrong.status_code == 422 and "renk" in wrong.json()["detail"]  # not run silently with its defaults
+        # A tool the brain made for one request, not saved: run from its definition, checked the same way.
+        made = {"name": "Mavi çerçeve", "ops": [{"op": "pad", "size": 0.05, "colour": "blue"}]}
+        r = own.post("/api/tool", files={"image": ("i.png", buf.getvalue(), "image/png")},
+                     data={"name": "Mavi çerçeve", "tool": json.dumps(made)})
+        assert Image.open(io.BytesIO(base64.b64decode(r.json()["image"]))).getpixel((0, 0))[2] > 200
+        for bad in ('{"name": "Kötü", "ops": [{"op": "exec"}]}', "not json"):
+            r = own.post("/api/tool", files={"image": ("i.png", buf.getvalue(), "image/png")}, data={"name": "Kötü", "tool": bad})
+            assert r.status_code == 422
+        assert [t["name"] for t in own.get("/api/tools").json()["tools"]] == ["Kırmızı çerçeve"]  # nothing saved by running
         assert own.delete("/api/tools/kirmizi-cerceve", headers={"origin": "https://evil.example"}).status_code == 403
         assert own.delete("/api/tools/kirmizi-cerceve").status_code == 200
     finally:
