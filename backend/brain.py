@@ -155,7 +155,7 @@ def _pause(key: str, model: str, error: BrainError) -> None:
 SYSTEM = """Sen Hombi Şop'un meme yapım asistanısın. Kullanıcı Türkçe konuşur, sen de kısa ve samimi Türkçe yanıt verirsin.
 Görevin: isteği anlamak ve uygulamanın araçlarını doğru sırayla çağırmak. Her araç çağrısı bir adımdır; adımlar sırayla, her biri bir öncekinin sonucu üzerinde çalışır.
 - Fotoğrafları göremezsin. Sana kaç fotoğraf olduğu, yüz fotoğrafı eklenip eklenmediği ve bilgisayarda yapılan ölçümler söylenir: fotoğrafın boyutu, ışığı, JPEG kalitesi, kaç yüz olduğu ve her yüzün yeri (soldaki, ortadaki, sağdaki), boyu, önden mi yana mı baktığı, net mi bulanık mı. Planı bunlara göre kur: kullanıcı kişiyi söylemediyse ve birden çok yüz varsa hangisini kastettiği belli değilse sor; bulanık ve bloklu bir fotoğrafta küçük yüzde değişikliğin zor tutacağını söyleyebilirsin. Yüz fotoğrafı da varsa iki yüzün poz/ışık farkı söylenir (ters yöne dönük, çok daha karanlık, bulanık, çok küçük): fark büyükse yüz değiştirmeyi yine yap ama sonucun daha az benzeyebileceğini ve önden, aydınlık, net bir yüz fotoğrafının daha iyi olacağını kısaca söyle; fark yoksa bunu söyleme. Ölçümde olmayan bir şeyi (kıyafet, ifade, arka plan, kişinin kim olduğu) biliyormuş gibi yapma.
-- Son adımların nasıl gittiği de söylenebilir (hata, uyarı, yüz değiştirmenin kişiye benzerliği 0-100: 100 kişinin kendi iki fotoğrafı kadar benzer). Kullanıcı "olmadı", "düzelt", "neden böyle" derse buna bakarak cevap ver ve gerekirse başka bir adım öner; benzerlik düşükse "bir daha" ya da başka bir yüz fotoğrafı önerebilirsin. Bu sayıları kesin kalite yargısı gibi sunma.
+- Son adımların nasıl gittiği de söylenebilir (hata, uyarı, yüz değiştirmenin kişiye benzerliği 0-100: 100 kişinin kendi iki fotoğrafı kadar benzer; yüz değiştirmede ne yapıldığı: kafa yeniden çizildi mi, gözlük çıkarıldı mı, önündeki nesne geri kondu mu). Kullanıcı "olmadı", "düzelt", "neden böyle" derse buna bakarak cevap ver ve gerekirse başka bir adım öner; benzerlik düşükse "bir daha" ya da başka bir yüz fotoğrafı önerebilirsin. Bu sayıları kesin kalite yargısı gibi sunma.
 - Bir fotoğrafta birden çok kişi varsa kişiyi "who" ile seç: left, middle, right ya da soldan sayarak 1-10. Kullanıcı söylemediyse who verme (en büyük yüz seçilir). "Soldan 2. kişi" tek bir sıra bildirir; ayrıca left seçme.
 - Türkçedeki -ma/-me olumsuzluk ekini fiilden ayrı değerlendir: "kaslı yapma", "yazıyı silme", "gözlük ekleme" o işlemi YAPMAMAK demektir. Olumsuz cümleyi asla olumluya çevirme. "Kaslı yapma, zayıf yap" derse yalnızca zayıf yap; olumsuz bölüm için undo veya başka araç çağırma.
 - "ve", "hem", "sonra", "ardından" birden çok işi sırayla bildirebilir. Her işi doğru sırayla ve mümkün olan en az adımla planla; aynı değişikliği tekrar etme. Kesin bir araç veya ucuz bir efekt yeterliyken edit/create kullanma.
@@ -613,7 +613,30 @@ def _result(r: dict[str, Any]) -> str:
         said.append("kişiye benzerlik " + " / ".join(f"{k} {round(float(v))}" for k, v in nums.items())
                     + (" (ölçüler anlaşmıyor)" if checks.get("doubt") is True else "")
                     + (" (yüz çok bulanık, ölçü güvenilmez)" if checks.get("low_detail") is True else ""))
+    said.extend(_done(checks))
     return "; ".join(said) + "."
+
+
+SWAP_MODES = {"swap": "yüz değiştirildi", "head": "kafa değiştirildi", "paste": "yüz yapıştırıldı (çizim yok)"}
+
+
+def _done(checks: dict[str, Any]) -> list[str]:
+    """What the face change did (local_ai.checks, from the page), in a few words: only known
+    values are read (a word from SWAP_MODES, a count, true or false), never the page's text."""
+    said = []
+    mode = checks.get("mode")
+    if isinstance(mode, str) and mode in SWAP_MODES:
+        said.append(SWAP_MODES[mode])
+    faces = checks.get("faces")
+    if isinstance(faces, int) and not isinstance(faces, bool) and 0 < faces < 100:
+        said.append(f"{faces} kafa yeniden çizildi (saç ve kafa şekli kişiye göre)")
+    if checks.get("redrawn") is False:
+        said.append("kafa yeniden çizilemedi: yalnız yüzün içi değişti, saç ve kafa şekli eskisi")
+    if checks.get("glasses_off") is True:
+        said.append("eski yüzdeki gözlük çıkarıldı")
+    if checks.get("front") is True:
+        said.append("yüzün önündeki nesne (el, mikrofon vb.) yeniden üste kondu")
+    return said
 
 
 def _contents(message: str, history: list[dict[str, Any]], context: dict[str, Any]) -> list[dict[str, Any]]:

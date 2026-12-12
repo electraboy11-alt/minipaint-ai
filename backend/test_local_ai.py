@@ -902,14 +902,17 @@ def test_the_look_asked_for_reaches_each_model_drawing_of_the_swap_but_not_paste
     local_ai.swap(photo, Image.new("RGB", (50, 50)), edit_prompt="natural skin texture", used=used)
     assert len(used) == 2 and all("natural skin texture" in u for u in used)
     assert used[0].startswith(local_ai.REDRAW_PROMPT) and used[1].startswith(local_ai.SWAP_PROMPT)
+    assert local_ai.checks["mode"] == "swap" and local_ai.checks["redrawn"] is True and local_ai.checks["faces"] == 1
     used, edges[:] = [], []
     local_ai.swap(photo, Image.new("RGB", (50, 50)), mode="paste", edit_prompt="natural skin texture", used=used)
     assert used == [] and edges == []  # paste draws nothing: the words are not used
+    assert local_ai.checks == {"mode": "paste"}  # nothing of the last swap is left
     # The head not drawn again (no identity adapter): said as before, the words still reach the edge.
     monkeypatch.setattr(local_ai, "_face_id_on", lambda pipe: False)
     used = []
     local_ai.swap(photo, Image.new("RGB", (50, 50)), edit_prompt="natural skin texture", used=used)
     assert any("IP-Adapter FaceID" in a for a in local_ai.advice)
+    assert local_ai.checks["redrawn"] is False and "faces" not in local_ai.checks  # told to the brain
     assert len(used) == 1 and used[0].startswith(local_ai.SWAP_PROMPT)
     # Nothing drawn at all: the words are said not to have been used.
     monkeypatch.setenv("LOCAL_SWAP_BLEND", "0")

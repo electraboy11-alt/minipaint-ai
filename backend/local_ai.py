@@ -1526,7 +1526,9 @@ REDRAW_PROMPT = "photo of a person, natural hair, natural skin, natural lighting
 # What would make the last swap better (faceswap.advise), said under its result.
 advice: list[str] = []
 # How alike the last swap's new face is to the person (faceswap.verdict, the common 0-100
-# scale): {"arcface", "sface", "detail", "doubt", "low_detail"}; told to the brain as text.
+# scale): {"arcface", "sface", "detail", "doubt", "low_detail"}, and what was done: {"mode",
+# "faces" (heads drawn again), "redrawn", "glasses_off", "front" (something in front of the
+# face put back)}; told to the brain as text.
 checks: dict[str, Any] = {}
 
 # The person's hair, as the user describes it once (kept in the browser): "style:colour".
@@ -1793,6 +1795,7 @@ def swap(image: Image.Image, face: Image.Image | None, everyone: bool = False, m
         _note(f"{'pasting' if mode == 'paste' else 'swapping'} a face into {rgb.size}{', everyone' if everyone else ''}")
         advice.clear()
         checks.clear()
+        checks["mode"] = mode
         if mode == "swap" and not preview and not both:
             try:
                 advice.extend(faceswap.advise(rgb, face, person, source_person, bool(more)))
@@ -1815,6 +1818,7 @@ def swap(image: Image.Image, face: Image.Image | None, everyone: bool = False, m
                     try:
                         rgb = _checked(lambda: _fill(GLASSES_PROMPT, rgb, mask, 1.0, refine=False, avoid=NO_GLASSES),
                                        drawn=lambda r: r[1])[0].convert("RGB")
+                        checks["glasses_off"] = True
                     except Exception as e:  # the head drawn again keeps them off anyway
                         _note(f"the glasses could not be taken off: {type(e).__name__}: {e}")
             # Hair from another photo: read once, put on each head below.
@@ -1868,6 +1872,8 @@ def swap(image: Image.Image, face: Image.Image | None, everyone: bool = False, m
                 _stage("3_head_drawn", again)
                 if again is None:
                     return got, changed
+                checks["redrawn"] = True
+                checks["faces"] = int(checks.get("faces", 0)) + len(heads)
                 for one_head in heads:
                     redrawn = one_head.area if redrawn is None else ImageChops.lighter(redrawn, one_head.area)
                 # Swapped once more: the drawn face is like the person, the swapper makes it
@@ -1921,6 +1927,10 @@ def swap(image: Image.Image, face: Image.Image | None, everyone: bool = False, m
         # What was in front of the old face (a hand, a phone, a microphone) is put back over
         # the new one, as it was in the photo.
         front = faceswap.occluders(rgb, area) if not preview else None
+        if mode == "swap" and blend and redraw_on():
+            checks.setdefault("redrawn", False)  # it was meant to be, and was not
+        if front is not None:
+            checks["front"] = True
     # Grain and JPEG over all that was drawn: past the face's area the edge drawing was left
     # smooth, a straight line across the chin between it and the blocky meme.
     finish = area.convert("L").point(lambda v: 255 if v > 127 else 0)
