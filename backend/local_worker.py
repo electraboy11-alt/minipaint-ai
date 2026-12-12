@@ -88,13 +88,19 @@ def main() -> int:
                     elif req.get("op") == "swap":
                         if tuning.profile():
                             local_ai._note(f"swap profile {tuning.profile()}: {tuning.in_use('swap')}")
+                        # The user's words for the look, translated once here (local_ai.swap
+                        # takes them in English); what the model was told goes back as "prompt".
+                        wanted = local_ai.english(str(req.get("edit_prompt") or "").strip())
+                        told: list[str] = []
                         with tuning.applied("swap", tuning.in_use("swap")):
                             png = local_ai.swap(picture(req["image"]), picture(req["face"]), bool(req.get("everyone")),
                                                  req.get("mode") or "swap", req.get("person") or None,
                                                  req.get("source_person") or None, bool(req.get("both")),
                                                  req.get("adjust") or None, bool(req.get("preview")),
                                                  [picture(m) for m in req.get("more") or []], req.get("hair") or "",
-                                                 picture(req["hair_photo"]) if req.get("hair_photo") else None)
+                                                 picture(req["hair_photo"]) if req.get("hair_photo") else None,
+                                                 edit_prompt=wanted, used=told)
+                        prompt = told[0] if told else ""
                     elif req.get("op") == "expression":
                         with tuning.applied("expression", tuning.saved("expression")):
                             png = local_ai.express(picture(req["image"]), str(req.get("expression") or ""),

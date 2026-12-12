@@ -126,8 +126,11 @@ class FakeLocal:
         return png(*image.size)
 
     def swap(self, image, face, everyone=False, mode="swap", person=None, source_person=None, both=False,
-             adjust=None, preview=False, more=None, hair="", hair_photo=None):
+             adjust=None, preview=False, more=None, hair="", hair_photo=None, edit_prompt=""):
         self.calls.append(("swap", image.size, face and face.size, everyone, mode, person, source_person, both))
+        self.edit_prompt = edit_prompt
+        if edit_prompt:
+            return png(*image.size), "photo of a person, " + edit_prompt, []
         self.adjusted = (adjust, preview)
         self.more, self.hair = [m.size for m in more or []], hair
         self.hair_photo = hair_photo and hair_photo.size
@@ -410,6 +413,21 @@ def test_more_photos_of_the_person_and_their_hair_reach_the_swap_and_advice_come
     assert client.post("/api/swap", files=files, data={"hair": "purple-mohawk"}).status_code == 422
     many = files[:2] + [("more_faces", (f"m{i}.png", png(5, 5), "image/png")) for i in range(5)]
     assert client.post("/api/swap", files=many).status_code == 422
+
+
+def test_a_look_asked_for_reaches_the_swap_and_what_the_model_was_told_comes_back(local, fake):
+    files = [("image", ("i.png", png(8, 6), "image/png")), ("face", ("f.png", png(4, 4), "image/png"))]
+    r = client.post("/api/swap", files=files, data={"edit_prompt": "  doğal   cilt dokusu "})
+    assert r.status_code == 200 and local.edit_prompt == "doğal cilt dokusu"
+    assert "doğal cilt dokusu" in r.json()["prompt_used"]
+    r = client.post("/api/swap", files=files, data={"edit_prompt": "   "})  # only spaces: none
+    assert r.status_code == 200 and local.edit_prompt == "" and "prompt_used" not in r.json()
+    long = "x" * (backend.local_ai.EDIT_PROMPT_MAX + 1)
+    assert client.post("/api/swap", files=files, data={"edit_prompt": long}).status_code == 422
+    # Paste and the fit preview draw nothing: the words are not passed on.
+    for extra in ({"mode": "paste"}, {"mode": "head", "preview": "true"}):
+        r = client.post("/api/swap", files=files, data={"edit_prompt": "doğal ışık", **extra})
+        assert r.status_code == 200 and local.edit_prompt == "" and "prompt_used" not in r.json()
 
 
 def test_the_update_token_is_kept_and_never_sent_back(tmp_path, monkeypatch):

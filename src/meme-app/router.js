@@ -356,6 +356,37 @@ function captionRequest(text) {
 	return { tool: 'caption', caption: bottom ? ' | ' + words : words, label: 'Yazı ekleniyor' };
 }
 
+// The words of a face swap command itself ("yüzümü saçımla birlikte soldakine koy"): what is
+// left after them is what the user wants the result to look like (visualIn).
+const SWAP_WORD = new RegExp('^(?:' + [
+	'(?:yuz|surat|kafa|kafam|kafas)[a-z]*', 'sac(?:im|in|i|imiz)?(?:la|yla|ile)', 'sac', 'birlikte', 'dahil', 'beraber',
+	'koy(?:ar|sana|abilir|un|alim|sun)?', 'yapistir[a-z]*', 'yerlestir[a-z]*', 'gecir[a-z]*', 'tak', 'takar', 'degis[a-z]*',
+	'aktar[a-z]*', 'uyarla[a-z]*', 'takas', 'oldugu', 'gibi', 'komple', 'aynen', 'herkes[a-z]*', 'hepsi[a-z]*', 'tum',
+	'butun', '(?:sol|sag|orta)(?:dak[a-z]*|da|a)?', '(?:birinci|ikinci|ucuncu|dorduncu|besinci|ilk|son)[a-z]*', '[0-9]+',
+	'kisi[a-z]*', 'adam[a-z]*', 'kadin[a-z]*', 'fotograf[a-z]*', 'foto[a-z]*', 'resim[a-z]*', 'bu', 'su', 'o', 'bunu', 'sunu',
+	'onu', 'buna', 'suna', 'ona', 'bundaki', 'sundaki', 'ondaki', 'benim', 'senin', 'onun', 'bana', 'buraya', 'oraya', 'uzerine',
+	'ustune', 'yerine', 'lutfen', 'kanka', 'abi', 'reis', 'bir', 'de', 'da', 've', 'ile', 'sonra', 'hem', 'olarak', 'misin',
+	'yap', 'yapar', 'yapsana', 'face', 'head', 'swap', 'put', 'my', 'his', 'her', 'the', 'on', 'with', 'hair', 'please',
+].join('|') + ')$');
+const VISUAL_MAX = 200;
+
+/** What `text`, a face swap command, wants the result to look like, in the user's own words
+ * ("yüzümü koy, doğal cilt dokusu olsun" -> "doğal cilt dokusu"): the command's own words
+ * (whose face, where, with the hair) taken out; '' when nothing else is said. */
+export function visualIn(text) {
+	const words = positiveCommand(text).text.split(/\s+/).filter(Boolean);
+	const kept = words.filter((w) => {
+		const bare = heard(w).replace(/[^a-z0-9]/g, '');
+		return bare && !SWAP_WORD.test(bare);
+	});
+	const said = kept.join(' ')
+		.replace(/[\s,;.!?:]+$/u, '').replace(/^[\s,;.!?:]+/u, '')
+		.replace(/\s+(?:olsun|olsunlar|yap|yapın|görünsün)$/iu, '').trim();
+	// Only real words: "lütfen!" or a lone letter is not an instruction.
+	if (!/\p{L}{3}/u.test(said)) return '';
+	return said.slice(0, VISUAL_MAX);
+}
+
 /**
  * The tool for `text` about a photo: { tool, area, strength, label, prompt } or, for a caption,
  * { tool: 'caption', caption: 'top | bottom', label }. `edit` means the whole picture.
@@ -381,9 +412,17 @@ export function route(text) {
 	}
 	if (SWAP.test(t) || PUT_FACE.test(t) || BOTH.test(t)) {
 		const who = people(text);
+		const mode = HEAD.test(t) ? 'head' : PASTE.test(t) ? 'paste' : 'swap';
+		// What else is said goes to the model that draws the new head, unless it is a tool of its
+		// own ("hafif gülümsesin": an expression, done after it; see localPlan). Paste draws nothing.
+		const said = visualIn(text);
+		const look = said && route(said).tool === 'edit' ? said : '';
+		// Paste and two faces trading places draw nothing: the words are said back, not lost.
+		const drawn = mode !== 'paste' && !BOTH.test(t);
 		return {
-			tool: 'swap', everyone: EVERYONE.test(t), mode: HEAD.test(t) ? 'head' : PASTE.test(t) ? 'paste' : 'swap',
+			tool: 'swap', everyone: EVERYONE.test(t), mode,
 			both: BOTH.test(t), from: who.from, to: who.to, label: BOTH.test(t) ? 'Yüzler yer değiştiriyor' : 'Yüz değiştiriliyor',
+			...(look ? (drawn ? { edit_prompt: look } : { unused_prompt: look }) : {}),
 		};
 	}
 	if (SHARPEN.test(t)) {
@@ -437,12 +476,27 @@ export function route(text) {
 const COMMAND_SPLIT = /\s+(?:sonra|ardından|sonrasında|ayrıca|ve|hem)\s+/iu;
 
 /** A short plan made entirely of tools the rules know; null when any clause is ambiguous. */
+// What may follow a face swap said in one breath ("yüzümü koy hafif gülümsesin").
+const AFTER_SWAP = ['expression', 'effect', 'sharpen', 'border', 'ratio'];
+
+/** A face swap and a tool said after it without a comma or "ve" ("yüzümü koy hafif
+ * gülümsesin"): both as steps, so the second is not silently dropped; null otherwise. */
+function swapThen(text) {
+	const first = route(text);
+	if (first.tool !== 'swap' || first.both || first.edit_prompt) return null;
+	const said = visualIn(text);
+	if (!said) return null;
+	const then = route(said);
+	return AFTER_SWAP.includes(then.tool) ? [first, then] : null;
+}
+
 export function localPlan(text) {
 	const command = positiveCommand(text);
 	if (command.noop) return null;
 	let parts = command.text.split(COMMAND_SPLIT).map((part) => part.trim()).filter(Boolean);
 	if (parts.length < 2) parts = command.text.split(/\s*[;,]\s*/).map((part) => part.trim()).filter(Boolean);
-	if (parts.length < 2 || parts.length > 4) return null;
+	if (parts.length < 2) return swapThen(command.text);
+	if (parts.length > 4) return null;
 	const tools = parts.map((part) => route(part));
 	// Never silently perform only the understood half of a request.
 	if (tools.some((tool) => ['edit', 'noop', 'undo', 'repeat', 'adjust', 'unkeep'].includes(tool.tool))) return null;
@@ -565,6 +619,8 @@ function planned(step) {
 			return {
 				tool: 'swap', mode: ['paste', 'head'].includes(step.mode) ? step.mode : 'swap', everyone: !!step.everyone, both: !!step.both,
 				from: step.from_who || null, to: step.to_who || null, label: step.both ? 'Yüzler yer değiştiriyor' : 'Yüz değiştiriliyor',
+				...(step.mode !== 'paste' && !step.both && typeof step.edit_prompt === 'string' && step.edit_prompt.trim()
+					? { edit_prompt: step.edit_prompt.trim().slice(0, VISUAL_MAX) } : {}),
 			};
 		case 'sharpen':
 			return { tool: 'sharpen', label: 'Netleştiriliyor' };

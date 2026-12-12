@@ -3,7 +3,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import fs from 'node:fs';
-import { route, faceFrom, swapSays, heard, wantsBrain, wantsErase, fromBrain, mergeCaption, recipeIn, capitals, localPlan, adjusted, keepsIn } from './router.js';
+import { route, faceFrom, swapSays, heard, wantsBrain, wantsErase, fromBrain, mergeCaption, recipeIn, capitals, localPlan, adjusted, keepsIn, visualIn } from './router.js';
 
 test('a face is put on another person in the same photo, by where they stand', () => {
 	assert.deepEqual(pick(route('soldaki adamın yüzünü sağdakine koy')), { tool: 'swap', from: 'left', to: 'right', both: false });
@@ -256,4 +256,47 @@ test('what is to stay is split from what is to change, and the rest is routed as
 		assert.deepEqual(keepsIn(text).keep, [], text);
 	}
 	assert.equal(route('korumayı bırak').tool, 'unkeep');
+});
+
+test('a face swap carries how the result should look, without the command words', () => {
+	const said = route('yüzümü koy, doğal cilt dokusu olsun');
+	assert.equal(said.tool, 'swap');
+	assert.equal(said.mode, 'swap');
+	assert.equal(said.edit_prompt, 'doğal cilt dokusu');
+	assert.equal(route('kafamı koy yumuşak ışıklı olsun').edit_prompt, 'yumuşak ışıklı');
+	// The command alone, with whose face and where: nothing for the model.
+	for (const text of ['yüzümü koy', 'benim yüzümü ortadakine koy lütfen', 'soldaki adamın yüzünü sağdakine koy',
+		'yüzümü saçımla birlikte koy', 'face swap', 'herkesin yüzüne benim yüzümü koy']) {
+		assert.equal(visualIn(text), '', text);
+		assert.equal(route(text).edit_prompt, undefined, text);
+	}
+	const placed = route('benim yüzümü ortadakine koy, sinematik ışık olsun');
+	assert.deepEqual([placed.to, placed.mode, placed.edit_prompt], ['middle', 'swap', 'sinematik ışık']);
+	// Paste and two faces trading places draw nothing: the words are kept to be said back.
+	const pasted = route('yüzümü olduğu gibi koy, doğal ışık olsun');
+	assert.deepEqual([pasted.mode, pasted.edit_prompt, pasted.unused_prompt], ['paste', undefined, 'doğal ışık']);
+	assert.equal(route('yüzlerini değiştir, sinematik olsun').unused_prompt, 'sinematik');
+	assert.equal(route('yüzümü koyma').tool, 'noop');
+	assert.equal(route('yüzümü koyma, doğal ışık olsun').edit_prompt, undefined);
+});
+
+test('an expression or a look said after a face swap is its own step, with or without a comma', () => {
+	for (const text of ['yüzümü koy hafif gülümsesin', 'Yüzümü saçımla birlikte koy, hafif gülümsesin.', 'yüzümü koy ve gülümsesin']) {
+		const steps = localPlan(text);
+		assert.deepEqual(steps.map((s) => s.tool), ['swap', 'expression'], text);
+		assert.equal(steps[0].edit_prompt, undefined, text);  // never "gülümsesin" for the head model
+		assert.equal(steps[1].expression, 'happy', text);
+	}
+	assert.equal(localPlan('yüzümü saçımla birlikte koy, hafif gülümsesin')[0].mode, 'head');
+	assert.deepEqual(localPlan('yüzümü koy vhs yap').map((s) => s.tool), ['swap', 'effect']);
+	assert.equal(localPlan('yüzümü koy'), null);
+	assert.equal(localPlan('yüzümü koy, doğal cilt dokusu olsun'), null);  // one step, the look in it
+	assert.equal(wantsBrain('yüzümü koy, doğal cilt dokusu olsun', route('yüzümü koy, doğal cilt dokusu olsun')), false);
+});
+
+test("the brain's face swap keeps its look only where a model draws", () => {
+	assert.equal(fromBrain({ tool: 'swap', mode: 'head', edit_prompt: ' natural skin texture ' }).edit_prompt, 'natural skin texture');
+	assert.equal(fromBrain({ tool: 'swap', mode: 'paste', edit_prompt: 'soft light' }).edit_prompt, undefined);
+	assert.equal(fromBrain({ tool: 'swap', both: true, edit_prompt: 'soft light' }).edit_prompt, undefined);
+	assert.equal(fromBrain({ tool: 'swap', edit_prompt: 'x'.repeat(500) }).edit_prompt.length, 200);
 });

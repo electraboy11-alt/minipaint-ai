@@ -299,15 +299,18 @@ def swap(image: Image.Image, face: Image.Image | None, everyone: bool = False, m
          person: str | None = None, source_person: str | None = None, both: bool = False,
          adjust: dict[str, float] | None = None, preview: bool = False,
          more: list[Image.Image] | None = None, hair: str = "",
-         hair_photo: Image.Image | None = None) -> tuple[bytes, str, list[str]]:
+         hair_photo: Image.Image | None = None, edit_prompt: str = "") -> tuple[bytes, str, list[str]]:
     """image with the face of the person in `face`, or of another person in image (see
-    local_ai.swap), and what would make it better (local_ai.advice)."""
+    local_ai.swap), the prompt the model drew the head with when edit_prompt (what the user
+    wants it to look like, in their words) was given ("" otherwise), and what would make it
+    better (local_ai.advice)."""
     request = {"op": "swap", "image": _b64png(image), "face": _b64png(face), "everyone": everyone, "mode": mode,
                "person": person, "source_person": source_person, "both": both, "adjust": adjust,
                "preview": preview, "more": [_b64png(m) for m in more or []], "hair": hair,
-               "hair_photo": _b64png(hair_photo) if hair_photo is not None else None}
+               "hair_photo": _b64png(hair_photo) if hair_photo is not None else None, "edit_prompt": edit_prompt}
     answer = _answer(request)
-    return base64.b64decode(answer["image"]), "", [str(a) for a in answer.get("advice") or []]
+    used = str(answer.get("prompt") or "") if edit_prompt else ""
+    return base64.b64decode(answer["image"]), used, [str(a) for a in answer.get("advice") or []]
 
 
 def tune(mode: str, examples: list[dict[str, Any]], trials: int) -> dict[str, Any]:

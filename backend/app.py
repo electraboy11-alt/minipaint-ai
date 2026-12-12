@@ -11,8 +11,9 @@ Endpoints
 - POST /api/edit      form: image (PNG), mask (PNG)?, prompt, size?, strength?, lines? person|photo|figure, keep_print? (local)
                       -> {"image": base64 PNG}
 - POST /api/sharpen   form: image (PNG) -> {"image": base64 PNG}, sharper (local only)
-- POST /api/swap      form: image (PNG), face (PNG), everyone?, mode? swap|paste|head, more_faces?, hair?, hair_photo?
-                      -> {"image": base64 PNG, "advice"?: [...]}, the face put on (local only)
+- POST /api/swap      form: image (PNG), face (PNG), everyone?, mode? swap|paste|head, more_faces?, hair?, hair_photo?,
+                      edit_prompt? -> {"image": base64 PNG, "advice"?: [...], "prompt_used"?}, the face put on
+                      (local only)
 - POST /api/expression  form: image (PNG), expression (sleepy, surprised, ...), person?, level? less|more
                       -> {"image": base64 PNG}, the face with another expression (local only)
 - POST /api/effect    form: image (PNG), effect (a look: deep_fried, vhs, ... or side_by_side, stack,
@@ -405,7 +406,8 @@ async def swap(image: UploadFile = File(...), face: UploadFile | None = File(Non
                both: bool = Form(False), adjust_x: float = Form(0.0), adjust_y: float = Form(0.0),
                adjust_scale: float = Form(1.0), adjust_angle: float = Form(0.0),
                preview: bool = Form(False), more_faces: list[UploadFile] | None = File(None),
-               hair: str = Form(""), hair_photo: UploadFile | None = File(None)) -> dict[str, Any]:
+               hair: str = Form(""), hair_photo: UploadFile | None = File(None),
+               edit_prompt: str = Form("")) -> dict[str, Any]:
     """image with the face of the person in `face` put on its biggest face (on every face with
     `everyone`), on this computer (see local_ai.swap). mode "swap": their identity drawn into
     this face; "paste": their face itself; "head": their head, hair and face. person /
@@ -415,13 +417,21 @@ async def swap(image: UploadFile = File(...), face: UploadFile | None = File(Non
     quickly, nothing drawn by a model. more_faces: other photos of the same person (at most
     faceswap.MORE_PHOTOS, mode "swap"); hair: their hair ("style:colour", local_ai.HAIR);
     hair_photo: a photo whose hair goes on the new head (mode "swap", faceswap.put_hair).
-    Local mode only. The answer's "advice" says what would make a better result."""
+    edit_prompt: what the new head should look like, in the user's words ("doğal cilt dokusu");
+    added to the model's own prompt, never in place of it, and not used by paste or the preview,
+    which draw nothing. Local mode only. The answer's "advice" says what would make a better
+    result; "prompt_used" what the model was told (in English), when edit_prompt was used."""
     if mode not in local_ai.SWAP_MODES:
         raise HTTPException(422, "mode must be swap, paste or head")
     if person not in faceswap.PLACES or source_person not in faceswap.PLACES:
         raise HTTPException(422, "person must be left, middle, right or 1..10")
     if not local_ai.hair_ok(hair):
         raise HTTPException(422, "hair must be style:colour from the app's choices")
+    edit_prompt = " ".join(edit_prompt.split())
+    if len(edit_prompt) > local_ai.EDIT_PROMPT_MAX:
+        raise HTTPException(422, f"edit_prompt is longer than {local_ai.EDIT_PROMPT_MAX} characters")
+    if mode == "paste" or preview:
+        edit_prompt = ""  # nothing is drawn by a model there
     if more_faces and len(more_faces) > faceswap.MORE_PHOTOS:
         raise HTTPException(422, f"at most {faceswap.MORE_PHOTOS} more face photos")
     adjust = {"x": adjust_x, "y": adjust_y, "scale": adjust_scale, "angle": adjust_angle}
@@ -442,7 +452,7 @@ async def swap(image: UploadFile = File(...), face: UploadFile | None = File(Non
     engine = local_engine()
     return await run_in_threadpool(local_call, lambda: engine.swap(img, face_img, everyone, mode, person or None,
                                                                    source_person or None, both, adjust, preview,
-                                                                   more, hair, hair_img))
+                                                                   more, hair, hair_img, edit_prompt))
 
 
 @app.get("/api/speed")

@@ -696,6 +696,7 @@ async function submit(chosen = null, planned = null) {
 			swapLook = {
 				...LOOKS.find((l) => l.area === 'swap' && l.mode === asked.mode), face: null, samePhoto: true,
 				everyone: false, both: asked.both, person: asked.to || other, sourcePerson: asked.from,
+				edit_prompt: asked.edit_prompt, unused_prompt: asked.unused_prompt,
 			};
 		}
 		const pick = !swapLook && asked.tool === 'swap' && photos.length > 1 ? faceFrom(heardAs, photos.length) : null;
@@ -713,12 +714,16 @@ async function submit(chosen = null, planned = null) {
 		} else if (asked.tool === 'swap' && facePhoto) {
 			// "benim yüzümü ortadakine koy": the face photo's face on the person named.
 			const person = pick && pick.from ? null : asked.to;
-			swapLook = { ...LOOKS.find((l) => l.area === 'swap' && l.mode === asked.mode), face: facePhoto, everyone: asked.everyone, person };
+			swapLook = {
+				...LOOKS.find((l) => l.area === 'swap' && l.mode === asked.mode), face: facePhoto, everyone: asked.everyone, person,
+				edit_prompt: asked.edit_prompt, unused_prompt: asked.unused_prompt,
+			};
 		} else if (asked.tool === 'swap') {
 			userMessage(text, current);
 			prompt.value = '';
 			autoGrow();
 			faceTarget = asked.to;
+			faceWords = { edit_prompt: asked.edit_prompt, unused_prompt: asked.unused_prompt };
 			askForFace(asked.everyone, asked.mode);
 			return;
 		}
@@ -1365,12 +1370,16 @@ async function runSteps(planned) {
 			if (tool.both || (tool.from && !facePhoto)) {
 				const other = { left: 'right', right: 'left' }[tool.from] || null;
 				planStep = true;
-				ok = await submit({ ...look, face: null, samePhoto: true, everyone: false, both: tool.both, person: tool.to || other, sourcePerson: tool.from });
+				ok = await submit({
+					...look, face: null, samePhoto: true, everyone: false, both: tool.both, person: tool.to || other, sourcePerson: tool.from,
+					edit_prompt: tool.edit_prompt, unused_prompt: tool.unused_prompt,
+				});
 			} else if (facePhoto) {
 				planStep = true;
-				ok = await submit({ ...look, face: facePhoto, everyone: tool.everyone, person: tool.to });
+				ok = await submit({ ...look, face: facePhoto, everyone: tool.everyone, person: tool.to, edit_prompt: tool.edit_prompt, unused_prompt: tool.unused_prompt });
 			} else {
 				faceTarget = tool.to;
+				faceWords = { edit_prompt: tool.edit_prompt, unused_prompt: tool.unused_prompt };
 				askForFace(tool.everyone, tool.mode);
 				if (i < n - 1) say('Yüz fotoğrafını seçince yüz değişecek; kalan adımları sonra yeniden iste.');
 				return false;
@@ -2138,6 +2147,9 @@ let faceForEveryone = false;
 let faceMode = 'swap';
 /** The person in the photo the face asked for goes on ("ortadakine"), null for the biggest. */
 let faceTarget = null;
+/** What the face swap asked for should look like ({ edit_prompt, unused_prompt }, router.js),
+ * kept while the face's photo is chosen. */
+let faceWords = {};
 /** The face for a face swap, added beside the photo ("+ Yüz fotoğrafı"); null without one. */
 let facePhoto = null;
 /** More photos of the same person as facePhoto (at most MORE_FACES): the swap averages them. */
@@ -2225,8 +2237,9 @@ faceFile.addEventListener('change', async () => {
 	setMoreFaces(more);
 	if (faceOnly) return;
 	const look = LOOKS.find((l) => l.area === 'swap' && l.mode === faceMode);
-	submit({ ...look, face: facePhoto, everyone: faceForEveryone, person: faceTarget });
+	submit({ ...look, face: facePhoto, everyone: faceForEveryone, person: faceTarget, ...faceWords });
 	faceTarget = null;
+	faceWords = {};
 });
 
 /** The bot asks for the face's photo, with a button that opens the file picker. */
@@ -2268,7 +2281,7 @@ async function swapRequest(face, everyone = false, mode = 'swap', places = {}, i
 	if (preview) body.append('preview', 'true');
 	if (mode === 'swap' && !preview) resultBefore = image;
 	if (mode === 'head' && !preview) {
-		resultFit = { face, everyone, places: { person: places.person, sourcePerson: places.sourcePerson, both: places.both, samePhoto: places.samePhoto }, image, adjust: adjust || { ...NO_FIT } };
+		resultFit = { face, everyone, places: { person: places.person, sourcePerson: places.sourcePerson, both: places.both, samePhoto: places.samePhoto, edit_prompt: places.edit_prompt }, image, adjust: adjust || { ...NO_FIT } };
 	}
 	if (face && !places.samePhoto) body.append('face', await new Promise((res) => face.toBlob(res, 'image/png')), 'face.png');
 	if (everyone) body.append('everyone', 'true');
@@ -2282,8 +2295,17 @@ async function swapRequest(face, everyone = false, mode = 'swap', places = {}, i
 		}
 	}
 	if (mode === 'swap' && !preview && hairChoice()) body.append('hair', hairChoice());
+	// What the result should look like (router.js visualIn), for the model that draws the head;
+	// paste, two faces trading places and the fit preview draw nothing with it.
+	const words = mode !== 'paste' && !places.both && !preview && typeof places.edit_prompt === 'string' ? places.edit_prompt.trim() : '';
+	if (words) body.append('edit_prompt', words);
 	const out = await callBackend('/api/swap', { method: 'POST', body });
-	if (!preview && lastAdvice.length) resultNote = lastAdvice.join(' ');
+	if (!preview) {
+		const notes = [...lastAdvice];
+		const unused = places.unused_prompt || (!words && places.edit_prompt) || '';
+		if (unused) notes.push('“' + unused + '” kullanılmadı: ' + (mode === 'paste' ? 'yüz olduğu gibi taşınırken' : 'yüzler yer değiştirirken') + ' model bir şey çizmiyor.');
+		if (notes.length) resultNote = notes.join(' ');
+	}
 	return out;
 }
 

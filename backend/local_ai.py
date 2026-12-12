@@ -1531,6 +1531,19 @@ HAIR_STYLES = {"short-straight": "short straight", "short-curly": "short curly",
 HAIR_COLOURS = {"black": "black", "brown": "brown", "blond": "blond", "red": "red", "grey": "grey"}
 
 
+# The user's own words for how a swapped head should look ("doğal cilt dokusu"), at most this long.
+EDIT_PROMPT_MAX = 300
+
+
+def look_prompt(base: str, wanted: str = "", hair: str = "", glasses: bool = False, expression: str = "") -> str:
+    """What the model drawing a new head is told: the fixed prompt first (what keeps it a
+    natural photo of the person, never replaced), then what the user asked it to look like
+    (wanted, in English), then the hair (hair_words), the glasses and the photo's expression
+    (faceswap.expression). The model reads the start of a prompt best, so the fixed part leads."""
+    wanted = " ".join((wanted or "").split()).strip(" ,.;")[:EDIT_PROMPT_MAX]
+    return base + (f", {wanted}" if wanted else "") + hair + (", wearing eyeglasses" if glasses else "") + expression
+
+
 def hair_ok(hair: str) -> bool:
     style, _, colour = (hair or "").partition(":")
     return (not style or style in HAIR_STYLES) and (not colour or colour in HAIR_COLOURS)
@@ -1617,12 +1630,16 @@ def _face_id_off(pipe: Any) -> None:
 
 
 def _redraw_heads(picture: Image.Image, heads: list[Any], hair: str = "", glasses: bool = False,
-                  kept: list[Image.Image | None] | None = None) -> Image.Image | None:
+                  kept: list[Image.Image | None] | None = None, wanted: str = "",
+                  used: list[str] | None = None) -> Image.Image | None:
     """picture with each head (faceswap.heads) drawn again with its identity, or None when
     that can't be done here (no inpainting model or no adapter). hair: the person's hair in
     the prompt's words (hair_words). glasses: the person wears glasses (in their photo);
     without, glasses are kept off the head drawn (the old face's own may linger otherwise).
-    kept: for each head, what is not drawn again (white: hair from another photo, put_hair)."""
+    kept: for each head, what is not drawn again (white: hair from another photo, put_hair);
+    the hair is not described for such a head (its own hair is there, the words would only
+    fight it). wanted: what the user asked the head to look like, in English (look_prompt).
+    used: the prompts given to the model are added to it (for the answer's prompt_used)."""
     import faceswap
 
     if not heads:
@@ -1636,14 +1653,13 @@ def _redraw_heads(picture: Image.Image, heads: list[Any], hair: str = "", glasse
     _face_id_off(_inpaint()[0])  # it can be had: loaded for each head below
     _note(f"drawing {len(heads)} head(s) again with the new identity")
 
-    def draw(picture: Image.Image, mask: Image.Image, head: Any) -> tuple[Image.Image, Image.Image]:
+    def draw(picture: Image.Image, mask: Image.Image, head: Any, prompt: str) -> tuple[Image.Image, Image.Image]:
         # The pipeline is fetched each time: _checked may load it again (in full precision).
         pipe = _inpaint()[0]
         if not _face_id_on(pipe):
             raise RuntimeError("yüz modeli yüklenemedi (the face identity adapter could not be loaded)")
         try:
-            words = faceswap.expression(head.points) if head.points is not None else ""
-            return _fill(REDRAW_PROMPT + hair + (", wearing eyeglasses" if glasses else "") + words, picture, mask,
+            return _fill(prompt, picture, mask,
                          REDRAW_STRENGTH, side=256, identity=head.who,
                          points=head.guide if head.guide is not None else head.points, refine=False,
                          avoid=CHILD_FACE + NO_COLLAR + ("" if glasses else NO_GLASSES))
@@ -1660,14 +1676,19 @@ def _redraw_heads(picture: Image.Image, heads: list[Any], hair: str = "", glasse
             if kept and kept[i] is not None:
                 drawn_area = ImageChops.subtract(drawn_area, kept[i].convert("L"))
             mask.putalpha(drawn_area.point(lambda v: 0 if v > 127 else 255))  # transparent = drawn
+            own_hair = bool(kept and kept[i] is not None)
+            prompt = look_prompt(REDRAW_PROMPT, wanted, "" if own_hair else hair, glasses,
+                                 faceswap.expression(head.points) if head.points is not None else "")
             best, alike = picture, -2.0
             for n in range(tries):
-                drawn, _ = _checked(lambda: draw(picture, mask, head), drawn=lambda r: r[1])
+                drawn, _ = _checked(lambda: draw(picture, mask, head, prompt), drawn=lambda r: r[1])
                 score = faceswap.likeness(drawn, head.who, head.area) if tries > 1 else 0.0
                 _note(f"head drawn again, try {n + 1}: alike {score:.2f}")
                 if score > alike:
                     best, alike = drawn, score
             picture = best
+            if used is not None and prompt not in used:
+                used.append(prompt)
     except Exception as e:  # out of memory, hidden by the safety checker...: the swapper's face stays
         import traceback
 
@@ -1716,7 +1737,8 @@ def swap(image: Image.Image, face: Image.Image | None, everyone: bool = False, m
          person: str | None = None, source_person: str | None = None, both: bool = False,
          adjust: dict[str, float] | None = None, preview: bool = False,
          more: list[Image.Image] | None = None, hair: str = "",
-         hair_photo: Image.Image | None = None) -> bytes:
+         hair_photo: Image.Image | None = None, edit_prompt: str = "",
+         used: list[str] | None = None) -> bytes:
     """`image` with the face of the person in `face`. mode "swap": their identity drawn into
     this face (its pose, expression and light stay; see faceswap.swap). "paste": their face
     itself, bent, lit and coloured to sit on this head, no pixel drawn by a model
@@ -1734,7 +1756,11 @@ def swap(image: Image.Image, face: Image.Image | None, everyone: bool = False, m
     whose hair is put on the new head (mode "swap", see faceswap.put_hair) instead of hair
     the model makes up; the model draws only round it. Without it the hair comes from `face`
     itself (LOCAL_OWN_HAIR=0: the model draws it, as before). What would make a better result
-    (another photo) is left in `advice`."""
+    (another photo) is left in `advice`. edit_prompt: what the user wants the new head to look
+    like, already in English (local_worker translates it once): added after the fixed prompt
+    of each model drawing (look_prompt), never in place of it; not for paste or the preview,
+    which draw nothing. used: the prompts given to the model are added to it, the head's own
+    drawing first (for the answer's prompt_used); none are kept anywhere else."""
     import faceswap
     import upscale
 
@@ -1742,6 +1768,9 @@ def swap(image: Image.Image, face: Image.Image | None, everyone: bool = False, m
         raise RuntimeError("yüz değiştirme paketleri kurulu değil: uygulamayı kapatıp yeniden aç, eksik paket açılışta kurulur "
                            "(onnxruntime missing)")
     rgb = image.convert("RGB")
+    # The user's words for the look go only where a model draws (not paste, not the preview).
+    wanted = "" if mode == "paste" or preview else " ".join((edit_prompt or "").split())[:EDIT_PROMPT_MAX]
+    drawn_with: list[str] = used if used is not None else []
     # The person's own hair, from their own photo, unless another photo is given for it (or
     # the face is taken from this photo itself: then whose hair is not clear).
     own_hair = (hair_photo is None and face is not None and not source_person
@@ -1830,7 +1859,7 @@ def swap(image: Image.Image, face: Image.Image | None, everyone: bool = False, m
                         _stage(f"2_hair_{n}", keep)
                     _note(f"hair from the hair photo put on {sum(k is not None for k in kept)} of {len(heads)} head(s)")
                     _stage("2_hair_on", got)
-                again = _redraw_heads(got, heads, hair_words(hair), glasses, kept)
+                again = _redraw_heads(got, heads, hair_words(hair), glasses, kept, wanted=wanted, used=drawn_with)
                 _stage("3_head_drawn", again)
                 if again is None:
                     return got, changed
@@ -1869,10 +1898,16 @@ def swap(image: Image.Image, face: Image.Image | None, everyone: bool = False, m
         touched = None  # what the edge drawing changed: it draws a little past the face's area
         if mode != "paste" and blend:
             before = out.convert("RGB")
-            out = (_blend_face(out, area, HEAD_PROMPT, HEAD_BLEND, seam=True, extra=filled) if mode == "head"
-                   else _blend_face(out, area, seam=True))
+            edge = look_prompt(HEAD_PROMPT if mode == "head" else SWAP_PROMPT, wanted)
+            out = (_blend_face(out, area, prompt=edge, strength=HEAD_BLEND, seam=True, extra=filled) if mode == "head"
+                   else _blend_face(out, area, prompt=edge, seam=True))
+            if wanted and edge not in drawn_with:
+                drawn_with.append(edge)
             touched = changed_area(before, out)
             _stage("6_edge_drawn", out)
+        if wanted and not drawn_with:
+            advice.append(f"“{wanted}” kullanılamadı: bu ayarla yüzün üstüne model bir şey çizmedi "
+                          "(LOCAL_SWAP_BLEND=0 ve kafayı yeniden çizme kapalı ya da çalışmadı).")
         if redrawn is not None:
             area = ImageChops.lighter(area.convert("L"), redrawn.convert("L"))
         # What was in front of the old face (a hand, a phone, a microphone) is put back over

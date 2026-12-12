@@ -129,9 +129,12 @@ TOOLS = [
           {"style": {"type": "string", "enum": ["muscular", "fit", "slim"]}, "who": WHO, "level": LEVEL}, ["style"]),
     _tool("swap", "Put another face on a person. mode swap: the person becomes the face photo's person, redrawn to fit; "
           "paste: the face put on as it is; head: the whole head with its hair. With both, two people in the photo trade faces; "
-          "with from_who, that person's face in this photo goes on to_who.",
+          "with from_who, that person's face in this photo goes on to_who. edit_prompt: only what the user wants the new "
+          "head to look like (skin, light, look), in their words, never the command itself ('yüzümü koy') and never an "
+          "expression (that is its own expression step after the swap); not for paste or both, which draw nothing.",
           {"mode": {"type": "string", "enum": ["swap", "paste", "head"]}, "everyone": {"type": "boolean"},
-           "both": {"type": "boolean"}, "from_who": WHO, "to_who": WHO}),
+           "both": {"type": "boolean"}, "from_who": WHO, "to_who": WHO,
+           "edit_prompt": _text("what the new head should look like, the user's words, at most 200 characters")}),
     _tool("sharpen", "Make the whole photo sharper and more detailed."),
     _tool("erase", "Take the meme text off the photo and fill its place as if it had never been there (the text found "
           "by its look: letters with an outline). where: top, bottom or all. To write new text instead, use caption.",

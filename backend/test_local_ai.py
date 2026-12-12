@@ -803,7 +803,7 @@ def test_hair_from_a_hair_photo_is_kept_while_the_head_round_it_is_drawn_again(c
     monkeypatch.setattr(faceswap, "glasses", lambda *a: None)
     monkeypatch.setattr(faceswap, "heads", lambda *a: [head])
     given = []
-    monkeypatch.setattr(local_ai, "_redraw_heads", lambda pic, heads, words, glasses, kept=None: given.append(kept))
+    monkeypatch.setattr(local_ai, "_redraw_heads", lambda pic, heads, words, glasses, kept=None, **k: given.append(kept))
     with_hair = Image.new("RGB", (60, 60))
     monkeypatch.setattr(faceswap, "hair_in", lambda img, long=False: "their hair" if img is with_hair else None)
     monkeypatch.setattr(faceswap, "put_hair", lambda pic, ph, got, h: (pic, h, hair) if got == "their hair" else None)
@@ -818,6 +818,84 @@ def test_hair_from_a_hair_photo_is_kept_while_the_head_round_it_is_drawn_again(c
     monkeypatch.delenv("LOCAL_OWN_HAIR")
     local_ai.swap(photo, Image.new("RGB", (50, 50)), hair_photo=Image.new("RGB", (60, 60)))  # no hair found in it
     assert given[-1] is None and any("Saç fotoğrafında saç bulunamadı" in a for a in local_ai.advice)
+
+
+def test_the_look_asked_for_is_added_after_the_fixed_prompt_and_never_replaces_it():
+    told = local_ai.look_prompt(local_ai.REDRAW_PROMPT, " natural  skin texture, ", ", short curly black hair", True,
+                                ", mouth open")
+    assert told.startswith(local_ai.REDRAW_PROMPT)  # the fixed part leads
+    for words in ("natural skin texture", "short curly black hair", "wearing eyeglasses", "mouth open"):
+        assert words in told
+    assert told.index("natural skin texture") < told.index("short curly") < told.index("mouth open")
+    assert local_ai.look_prompt(local_ai.HEAD_PROMPT) == local_ai.HEAD_PROMPT  # nothing asked: as before
+
+
+def test_the_look_asked_for_reaches_each_model_drawing_of_the_swap_but_not_paste(card, monkeypatch):
+    np = pytest.importorskip("numpy")
+    import faceswap
+
+    card("NVIDIA GeForce GTX 1650", 4.0)
+    photo = Image.new("RGB", (300, 300), (10, 120, 40))
+    area = Image.new("L", photo.size, 0)
+    area.paste(255, (100, 50, 200, 250))
+    hair = Image.new("L", photo.size, 0)
+    hair.paste(255, (110, 55, 190, 100))
+    head = faceswap.Head(np.ones(512, np.float32), area, Image.new("L", photo.size, 0), None)
+    prompts = []
+
+    def fill(prompt, rgb, mask, *a, **k):
+        prompts.append(prompt)
+        return rgb, rgb
+
+    monkeypatch.setattr(local_ai, "_inpaint", lambda: (object(), True))
+    monkeypatch.setattr(local_ai, "_face_id_on", lambda pipe: True)
+    monkeypatch.setattr(local_ai, "_face_id_off", lambda pipe: None)
+    monkeypatch.setattr(local_ai, "_checked", lambda make, drawn=None: make())
+    monkeypatch.setattr(local_ai, "_fill", fill)
+    monkeypatch.setattr(faceswap, "likeness", lambda *a: 0.5)
+    # The head's own hair kept: the hair is not described (the words would fight it).
+    used = []
+    local_ai._redraw_heads(photo, [head], ", short curly black hair", kept=[hair], wanted="soft light", used=used)
+    assert "soft light" in prompts[-1] and "curly" not in prompts[-1] and used == [prompts[-1]]
+    local_ai._redraw_heads(photo, [head], ", short curly black hair", wanted="soft light")
+    assert "soft light" in prompts[-1] and "curly" in prompts[-1]  # drawn by the model: described
+
+    # Through the swap: given once, in English already (local_worker translates it).
+    monkeypatch.setattr(local_ai, "english", lambda text: pytest.fail("translated again in swap"))
+    monkeypatch.setattr(faceswap, "available", lambda: True)
+    monkeypatch.setattr(faceswap, "missing", lambda: [])
+    monkeypatch.setattr(faceswap, "swap", lambda picture, *a, **k: (picture.copy(), area.copy()))
+    monkeypatch.setattr(faceswap, "paste", lambda picture, *a, **k: (picture.copy(), area.copy()))
+    monkeypatch.setattr(faceswap, "advise", lambda *a: [])
+    monkeypatch.setattr(faceswap, "glasses", lambda *a: None)
+    monkeypatch.setattr(faceswap, "heads", lambda *a: [head])
+    monkeypatch.setattr(faceswap, "hair_in", lambda *a, **k: None)
+    monkeypatch.setattr(faceswap, "occluders", lambda rgb, a: None)
+    monkeypatch.setattr(faceswap, "unload", lambda: None)
+    monkeypatch.setattr(faceswap, "settle_keeping", lambda again, final, last, pic, heads: (final, 0.5, 0.5))
+    monkeypatch.setattr(faceswap, "verdict", lambda *a: None)
+    monkeypatch.setattr(local_ai, "_mouth_check", lambda *a: None)
+    edges = []
+    monkeypatch.setattr(local_ai, "_blend_face", lambda pic, a, prompt="", **k: edges.append(prompt) or pic)
+    monkeypatch.setenv("LOCAL_SWAP_BLEND", "1")
+    used = []
+    local_ai.swap(photo, Image.new("RGB", (50, 50)), edit_prompt="natural skin texture", used=used)
+    assert len(used) == 2 and all("natural skin texture" in u for u in used)
+    assert used[0].startswith(local_ai.REDRAW_PROMPT) and used[1].startswith(local_ai.SWAP_PROMPT)
+    used, edges[:] = [], []
+    local_ai.swap(photo, Image.new("RGB", (50, 50)), mode="paste", edit_prompt="natural skin texture", used=used)
+    assert used == [] and edges == []  # paste draws nothing: the words are not used
+    # The head not drawn again (no identity adapter): said as before, the words still reach the edge.
+    monkeypatch.setattr(local_ai, "_face_id_on", lambda pipe: False)
+    used = []
+    local_ai.swap(photo, Image.new("RGB", (50, 50)), edit_prompt="natural skin texture", used=used)
+    assert any("IP-Adapter FaceID" in a for a in local_ai.advice)
+    assert len(used) == 1 and used[0].startswith(local_ai.SWAP_PROMPT)
+    # Nothing drawn at all: the words are said not to have been used.
+    monkeypatch.setenv("LOCAL_SWAP_BLEND", "0")
+    used = []
+    local_ai.swap(photo, Image.new("RGB", (50, 50)), edit_prompt="natural skin texture", used=used)
+    assert used == [] and any("kullanılamadı" in a for a in local_ai.advice)
 
 
 def test_a_swapped_head_is_drawn_again_as_the_person_then_swapped_once_more(card, monkeypatch):
