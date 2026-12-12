@@ -1170,7 +1170,7 @@ def _texture(out: Any, head: Head, points: Any) -> Any:
 SHARP_OVER = 1.6
 
 
-def _feature_weight(shape: tuple[int, int], points: Any) -> Any:
+def _feature_weight(shape: tuple[int, int], points: Any, features: Any = None) -> Any:
     """How much of the softening each place of the face takes (SOFTEN_FEATURES): less on the
     eyes and brows and on the nose and mouth, which carry who the person is, all of it on the
     skin and the edge. Soft edged; 1 everywhere without the face's points."""
@@ -1182,7 +1182,7 @@ def _feature_weight(shape: tuple[int, int], points: Any) -> Any:
         return weight
     span = float(np.linalg.norm(points[45] - points[36])) or 10.0
     grow = 2 * max(1, round(span * 0.12)) + 1
-    for parts, amount in SOFTEN_FEATURES:
+    for parts, amount in features or SOFTEN_FEATURES:
         place = np.zeros(shape, dtype=np.uint8)
         for part in parts:
             cv2.fillConvexPoly(place, cv2.convexHull(np.round(points[list(part)]).astype(np.int32)), 255)
@@ -1194,15 +1194,18 @@ def _feature_weight(shape: tuple[int, int], points: Any) -> Any:
 # Bölgesel bozma: the share of the softening the eyes and brows, and the nose and mouth take
 # (the rest of the face all of it). A blurry meme's own eyes are blurry too, but a new face
 # softened evenly loses its identity first there (ArcFace reads the eyes, brows and mouth).
-SOFTEN_FEATURES = (((range(17, 22), range(22, 27), range(36, 42), range(42, 48)), 0.5),
-                   ((range(27, 36), range(48, 68)), 0.7))
+# On the blurry meme (2.7 -> 1.8 times as sharp as the photo) 0.7 and 0.85 kept ArcFace and
+# SFace at 100 on the common scale (raw ArcFace 0.79 -> 0.77); 0.5 and 0.7 left the eyes and
+# mouth crisp in a soft face, pasted on.
+SOFTEN_FEATURES = (((range(17, 22), range(22, 27), range(36, 42), range(42, 48)), 0.7),
+                   ((range(27, 36), range(48, 68)), 0.85))
 
 
 EDGE_IN = 2  # pixels inside the head's edge where the photo starts coming back (settle_heads)
 
 
 def settle_heads(drawn: Image.Image, swapped: Image.Image, changed: Image.Image, photo: Image.Image,
-                 found: list[Head], over: float | None = None) -> Image.Image:
+                 found: list[Head], over: float | None = None, features: Any = None) -> Image.Image:
     """The heads drawn again (`drawn`, see heads) and then swapped once more (`swapped`, changed
     where `changed` is white) put together: the swapped face only below the brows (above
     them the swapper draws the new fringe again, as a dark band), the heads blurred to a
@@ -1226,10 +1229,11 @@ def settle_heads(drawn: Image.Image, swapped: Image.Image, changed: Image.Image,
     out = np.clip(out, 0, 255).astype(np.uint8)
     for one in found:  # the person's own skin marks, before the softening: as blurry as the rest then
         out = _own_skin(out, one, _new_points(out, one))
-    soft = _match_sharpness(out, np.asarray(photo.convert("RGB")), head.astype(np.uint8), over or SHARP_OVER)
+    soft = _match_sharpness(out, np.asarray(photo.convert("RGB")), head.astype(np.uint8), over or SHARP_OVER,
+                            SHRINK_STEPS_DEEP)
     blend = cv2.GaussianBlur(head / 255, (0, 0), 6)
     for one in found:
-        blend = blend * _feature_weight(blend.shape, _new_points(out, one))
+        blend = blend * _feature_weight(blend.shape, _new_points(out, one), features)
     blend = blend[..., None]
     out = out.astype(np.float32) * (1 - blend) + soft.astype(np.float32) * blend
     for one in found:
@@ -1268,6 +1272,10 @@ def settle_heads(drawn: Image.Image, swapped: Image.Image, changed: Image.Image,
 # head stayed sharp, pasted on again.
 KEEP_IDENTITY = 0.85
 SOFTER = (2.5, 4.0)  # then softened less: allowed this many times as sharp as the photo
+# Before that, the eyes, brows, nose and mouth softened less (as SOFTEN_FEATURES was): on the
+# blurry meme 2.2 times as sharp as the photo, ArcFace 0.90 of before; else a face that lost a
+# little too much went straight to 4.5 times as sharp, pasted on.
+GENTLER_FEATURES = ((SOFTEN_FEATURES[0][0], 0.5), (SOFTEN_FEATURES[1][0], 0.7))
 
 
 def settle_keeping(drawn: Image.Image, swapped: Image.Image, changed: Image.Image, photo: Image.Image,
@@ -1278,8 +1286,8 @@ def settle_keeping(drawn: Image.Image, swapped: Image.Image, changed: Image.Imag
     looking like someone else (kimlik_temiz, kimlik_son)."""
     clean = min((likeness(swapped, one.who, one.area) for one in found), default=-1.0)
     out, kept = swapped, clean
-    for over in (None, *SOFTER):
-        out = settle_heads(drawn, swapped, changed, photo, found, over)
+    for over, features in ((None, None), (None, GENTLER_FEATURES), *((o, GENTLER_FEATURES) for o in SOFTER)):
+        out = settle_heads(drawn, swapped, changed, photo, found, over, features)
         kept = min((likeness(out, one.who, one.area) for one in found), default=-1.0)
         if clean <= 0 or kept >= KEEP_IDENTITY * clean:
             break
@@ -1348,7 +1356,14 @@ def _skin_outline(face: Any, oval: Any) -> Any:
     return (face | holes) & oval
 
 
-def _match_sharpness(face: Any, photo: Any, mask: Any, over: float = 1.15) -> Any:
+# How small _match_sharpness makes a face, at most. A head drawn again (settle_heads) is
+# about 16 times as sharp as a blurry 640 px meme (Laplacian variance): stopping at 0.21 it
+# stayed twice as sharp whatever SHARP_OVER asked; down to 0.1 (DEEP) it reaches it.
+SHRINK_STEPS = (1.0, 0.8, 0.64, 0.51, 0.41, 0.33, 0.26, 0.21)
+SHRINK_STEPS_DEEP = SHRINK_STEPS + (0.17, 0.13, 0.1)
+
+
+def _match_sharpness(face: Any, photo: Any, mask: Any, over: float = 1.15, steps: Any = None) -> Any:
     """face softened until it is no more than `over` times as sharp as the photo inside mask: a
     sharp face on a blurry photo (a meme, a screenshot) looks cut out."""
     import cv2
@@ -1368,7 +1383,7 @@ def _match_sharpness(face: Any, photo: Any, mask: Any, over: float = 1.15) -> An
     # stay readable shapes, where a Gaussian blur of the same softness smears them away.
     want = detail(photo)
     h, w = face.shape[:2]
-    for scale in (1.0, 0.8, 0.64, 0.51, 0.41, 0.33, 0.26, 0.21):
+    for scale in steps or SHRINK_STEPS:
         small = (max(1, round(w * scale)), max(1, round(h * scale)))
         out = face if scale == 1 else cv2.resize(cv2.resize(face, small, interpolation=cv2.INTER_AREA), (w, h),
                                                  interpolation=cv2.INTER_LINEAR)

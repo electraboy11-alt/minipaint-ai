@@ -157,6 +157,22 @@ def test_a_sharp_face_on_a_blurry_photo_is_softened_and_on_a_sharp_one_kept():
     assert faceswap._match_sharpness(sharp, sharp, mask) is sharp
 
 
+def test_a_head_drawn_far_sharper_than_a_very_blurry_meme_can_be_softened_all_the_way():
+    import cv2
+
+    rng = np.random.default_rng(3)
+    sharp = cv2.GaussianBlur(rng.integers(0, 255, (160, 160, 3), dtype=np.uint8), (0, 0), 1.0)
+    blurry = cv2.GaussianBlur(sharp, (0, 0), 5)  # a drawn head on a small, smeared meme
+    mask = np.full((160, 160), 255, dtype=np.uint8)
+
+    def detail(a):
+        return cv2.Laplacian(cv2.GaussianBlur(cv2.cvtColor(a, cv2.COLOR_RGB2GRAY), (0, 0), 1.0), cv2.CV_32F).var()
+
+    softened = faceswap._match_sharpness(sharp, blurry, mask, 1.6, faceswap.SHRINK_STEPS_DEEP)
+    assert detail(sharp) > 10 * detail(blurry)
+    assert detail(softened) <= 1.6 * detail(blurry)
+
+
 def test_a_face_is_bent_so_its_eyes_land_on_the_other_face_s_eyes():
     import cv2
 
@@ -546,8 +562,8 @@ def test_a_head_softened_into_someone_else_is_softened_less(monkeypatch):
     picture = Image.new("RGB", (40, 40))
     tried = []
 
-    def settle(drawn, swapped, changed, photo, found, over=None):
-        tried.append(over)
+    def settle(drawn, swapped, changed, photo, found, over=None, features=None):
+        tried.append((over, features))
         return Image.new("RGB", (40, 40), (len(tried), 0, 0))
 
     # As swapped 0.9 alike; softened fully 0.5 (someone else), less 0.7, less still 0.8.
@@ -557,7 +573,9 @@ def test_a_head_softened_into_someone_else_is_softened_less(monkeypatch):
     head = faceswap.Head(None, Image.new("L", (40, 40), 255), Image.new("L", (40, 40)), None)
     out, clean, kept = faceswap.settle_keeping(picture, picture, picture, picture, [head])
     assert clean == 0.9 and kept >= faceswap.KEEP_IDENTITY * clean
-    assert tried[0] is None and len(tried) == 3  # the full softening first, then less until alike enough
+    assert tried[0] == (None, None) and len(tried) == 3  # the full softening first, then less until alike enough
+    # Less first on the eyes, brows, nose and mouth alone, still as soft round them.
+    assert tried[1] == (None, faceswap.GENTLER_FEATURES) and tried[2][0] is not None
 
 
 def test_the_persons_own_skin_marks_land_on_the_same_place_of_the_new_face():
