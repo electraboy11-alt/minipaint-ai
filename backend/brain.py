@@ -74,9 +74,10 @@ class BrainError(Exception):
     free daily or per-minute limit), "offline" (Google not reached), "answer" (an answer
     that could not be read). The message is Turkish, for the user."""
 
-    def __init__(self, kind: str, message: str, scope: str = "", seconds: int = 0):
+    def __init__(self, kind: str, message: str, scope: str = "", seconds: int = 0, quota: tuple[str, ...] = ()):
         super().__init__(message)
         self.kind = kind
+        self.quota = quota  # for "limit": the quota names Google gave (for brain-metrics.jsonl)
         # For "limit": "day" or "minute" ("" when Google did not say) and how long the brain waits.
         self.scope = scope
         self.seconds = seconds
@@ -94,36 +95,42 @@ _paused: dict[str, Any] = {}
 _now = time.time
 
 
-def _limit(answer: Any) -> tuple[str, int]:
-    """("day" | "minute" | "", seconds to wait) from a 429 answer."""
+QUOTA_NAME = re.compile(r"[A-Za-z0-9_.\-/]{1,120}")
+
+
+def _limit(answer: Any) -> tuple[str, int, tuple[str, ...]]:
+    """("day" | "minute" | "", seconds to wait, the quota names Google gave) from a 429 answer."""
     error = answer.get("error") if isinstance(answer, dict) else None
     error = error if isinstance(error, dict) else {}
     ids, delay = "", None
+    names: list[str] = []
     for d in error.get("details") or []:
         if not isinstance(d, dict):
             continue
         for v in d.get("violations") or []:
             if isinstance(v, dict):
                 ids += " " + str(v.get("quotaId", "")) + " " + str(v.get("quotaMetric", ""))
+                names.append(str(v.get("quotaId", "")))
         found = re.fullmatch(r"(\d+(?:\.\d+)?)s", str(d.get("retryDelay", "")))
         if found:
             delay = float(found.group(1))
     words = (ids + " " + str(error.get("message", ""))).lower()
+    quota = tuple(n for n in names if QUOTA_NAME.fullmatch(n))[:5]
     if "perday" in words or "per day" in words or "daily" in words:
         now = datetime.datetime.fromtimestamp(_now(), datetime.timezone.utc)
         reset = now.replace(hour=DAY_RESET_UTC, minute=0, second=0, microsecond=0)
         if reset <= now:
             reset += datetime.timedelta(days=1)
-        return "day", max(60, int((reset - now).total_seconds()))
+        return "day", max(60, int((reset - now).total_seconds())), quota
     seconds = int(min(MAX_MINUTE_WAIT, max(1.0, delay if delay is not None else MINUTE_WAIT)) + 0.999)
-    return ("minute" if "perminute" in words or "per minute" in words or delay is not None else ""), seconds
+    return ("minute" if "perminute" in words or "per minute" in words or delay is not None else ""), seconds, quota
 
 
 def _pause_key(key: str, model: str) -> str:
     return hashlib.sha256(f"{key}\n{model}".encode("utf-8")).hexdigest()
 
 
-def _limit_error(scope: str, seconds: int) -> BrainError:
+def _limit_error(scope: str, seconds: int, quota: tuple[str, ...] = ()) -> BrainError:
     if scope == "day":
         hours = max(1, round(seconds / 3600))
         said = f"Beynin bugünkü ücretsiz kotası doldu; yaklaşık {hours} saat sonra (Google'ın günü bitince) yeniden açılır"
@@ -131,7 +138,7 @@ def _limit_error(scope: str, seconds: int) -> BrainError:
         said = f"Beyin dakikalık ücretsiz sınıra takıldı; {seconds} saniye sonra yeniden açılır"
     else:
         said = f"Beynin ücretsiz sınırı doldu; {seconds} saniye sonra yeniden denenir"
-    return BrainError("limit", said + "; basit komutlar çalışmaya devam ediyor", scope, seconds)
+    return BrainError("limit", said + "; basit komutlar çalışmaya devam ediyor", scope, seconds, quota)
 
 
 def paused(key: str, model: str) -> dict[str, Any] | None:
@@ -157,6 +164,7 @@ Görevin: isteği anlamak ve uygulamanın araçlarını doğru sırayla çağır
 - Meme yazılarını (caption) Türkçe yaz, kısa ve komik olsun. Yazı değiştirilecekse yeni caption çağır: son yazının yerine geçer (verilmeyen üst ya da alt satır kalır), geri alma gerekmez.
 - Komik yazı ya da fikir istenirse ask_user ile 3 kısa seçenek sun; kullanıcı seçince yazıyı caption ile yaz.
 - Emin olmadığın bir şey varsa (hangi kişi, hangi yazı) ask_user ile sor.
+- İstek ne yapılacağını söylemiyorsa ("bir şeyler yap", "havalı yap", "daha ilginç olsun") hiçbir şey yapmadan bitirme: ask_user ile 3-4 somut seçenek sun (ör. komik yazı, bir efekt, netleştirme, rötuş); kullanıcı seçince onu yap.
 - Fotoğraf yoksa ve bir görsel isteniyorsa create kullan. Fotoğraf varken create kullanma.
 - Yüz değiştirmek (swap) için bir yüz fotoğrafı gerekir; yoksa ve aynı fotoğraftaki kişiler değil de başka biri isteniyorsa önce bunu söyle, uygulama yüz fotoğrafını kullanıcıdan ister.
 - Fotoğraftaki yazıyı silmek için erase kullan (üstteki: top, alttaki: bottom, belirtilmemişse all); yeni yazı istenirse sonra caption ile yaz. Yazı dışında bir şey (kişi, nesne) silinecekse kullanıcıya o yeri "Değişecek yeri boya" ile boyayıp "sil" yazmasını söyle.
@@ -164,6 +172,7 @@ Görevin: isteği anlamak ve uygulamanın araçlarını doğru sırayla çağır
 - "Önce/sonra", "beklenti/gerçek" gibi iki hâli gösteren memelerde önce değişikliği yap, sonra combine ile ilk fotoğrafla (with=start) yan yana koy ve etiketle.
 - Yüz ve beden güzelleştirme istekleri (kaslı, fit, zayıf, yakışıklı, güzel, bakımlı, genç göster) için body, face, hair ve fix araçlarını kullan; birkaçını sırayla birleştirebilirsin (ör. body muscular, sonra face "well-groomed, clear skin").
 - Güncel bir şey, bir meme'in ne olduğu, bir trend, bir sözün aslı ya da bilmediğin bir bilgi gerekiyorsa web_search ile ara (kısa, net bir sorgu; en fazla 2 arama). Bulduğunu kendi cümlelerinle kullan, bilmediğin şeyi uydurma.
+- İstenen görünüm effect'in sabit görünümlerinden biri değilse (ör. gece görüşü, röntgen, kızılötesi, neon tabela) ona yalnızca biraz benzeyen bir efekti (glitch, vhs…) yerine koyma: renkleri değiştiren bir görünümse make_code_tool ile o görünümü yap, fotoğrafı baştan çizmek gerekiyorsa edit kullan.
 - Bir istek araçlarla yapılamıyorsa sırayla: 1) araçları birleştirerek yap; 2) olmuyorsa ve iş fotoğrafın üstüne çizmek, yazmak ya da görünümünü değiştirmekse önce make_tool ile (çizim adımları), o da yetmezse make_code_tool ile (Python) kendine yeni bir araç yap (konuşma balonu, düşünce balonu, çerçeveli etiket, ok, sansür bandı, sticker gibi), sonra use_tool ile kullan. Kayıtlı araçlar sana söylenir; uyan varsa yenisini yapmadan use_tool ile kullan. make_tool hata verirse hatayı düzeltip tekrar dene.
 - make_tool kod değildir, bir çizim tarifidir. Çizim adımları yetmiyorsa (yeni bir piksel efekti, filtre, bükme, renk oyunu, desen) make_code_tool ile Python aracı yaz: tarayıcıdaki kilitli Python kafesinde (numpy ve Pillow) çalışır, internete ve dosyalara erişemez. Kod yalnızca run(img, args, face) fonksiyonudur; kısa, hızlı ve numpy ile yaz. Çalışırken hata verirse hata sana gönderilir: aynı adla düzeltip yeniden use_tool ile kullan.
 - Bunların hiçbiriyle yapılamayanlarda (video, gerçek zamanlı şeyler, internetten görsel indirmek) yapmış gibi davranma: request_feature ile geliştiriciye kısa bir talep yaz ve kullanıcıya, talebi kopyalayıp Claude'a iletebileceğini söyle.
@@ -642,20 +651,59 @@ def plan(message: str, context: dict[str, Any] | None = None, history: list[dict
     if (env.get("BRAIN") or "").strip().lower() == "off":
         raise BrainError("key", "Beyin kapalı; üstteki Beyin düğmesinden açabilirsin")
     model = (env.get("BRAIN_MODEL") or "").strip() or DEFAULT_MODEL
+    row: dict[str, Any] = {"model": model if MODEL_FORMAT.fullmatch(model) else "?", "sampling": sampling, "exam": not keep}
     waiting = paused(key, model)
     if waiting:  # a free limit was hit: nothing is sent until it is over
+        _metric(env_path, {**row, "outcome": "paused", "scope": waiting["scope"], "seconds": waiting["seconds"]})
         raise _limit_error(waiting["scope"], waiting["seconds"])
+    stats = {"requests": 0, "rounds": 0, "tool_errors": 0}
+
+    def counted(url: str, headers: dict[str, str], body: dict[str, Any]) -> tuple[int, Any]:
+        stats["requests"] += 1
+        return post(url, headers, body)
+
+    started = time.monotonic()
     try:
-        return _plan(message, context, history, env_path, post, keep, key, model, SAMPLINGS[sampling])
+        out = _plan(message, context, history, env_path, counted, keep, key, model, SAMPLINGS[sampling], stats)
     except BrainError as e:
         if e.kind == "limit":
             _pause(key, model, e)
+        _metric(env_path, {**row, **stats, "ms": round(1000 * (time.monotonic() - started)), "outcome": "error", "error": e.kind,
+                           **({"scope": e.scope, "seconds": e.seconds, "quota": list(e.quota)} if e.kind == "limit" else {})})
         raise
+    outcome = ("looped" if out.get("looped") else "unfinished" if out.get("unfinished") else "question" if out["question"]
+               else "request" if out["request"] else "steps" if out["steps"] else "reply")
+    _metric(env_path, {**row, **stats, "ms": round(1000 * (time.monotonic() - started)), "outcome": outcome,
+                       "steps": len(out["steps"]), "searches": len(out["searches"]), "made": len(out["made"])})
+    return out
+
+
+# brain-metrics.jsonl: one line a plan, for seeing how the brain does over days (how long, how
+# many requests, how often it fails and why). Only counts, this file's own words for what
+# happened and Google's quota names: never the message, the history, a photo, a plan's words
+# or the key. Next to backend/.env, never sent anywhere; past METRICS_MAX bytes the file
+# starts again (the old one kept as brain-metrics.old.jsonl).
+METRICS = "brain-metrics.jsonl"
+METRICS_MAX = 512 * 1024
+
+
+def _metric(env_path: str, row: dict[str, Any]) -> None:
+    if not env_path:
+        return
+    path = os.path.join(os.path.dirname(env_path) or HERE, METRICS)
+    line = {"when": datetime.datetime.now(datetime.timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ"), **row}
+    try:
+        if os.path.exists(path) and os.path.getsize(path) > METRICS_MAX:
+            os.replace(path, path[:-len(".jsonl")] + ".old.jsonl")
+        with open(path, "a", encoding="utf-8") as f:
+            f.write(json.dumps(line, ensure_ascii=False) + "\n")
+    except OSError:
+        pass  # a line not written is no reason to fail the request
 
 
 def _plan(message: str, context: dict[str, Any] | None, history: list[dict[str, Any]] | None, env_path: str,
           post: Callable[[str, dict[str, str], dict[str, Any]], tuple[int, Any]], keep: bool, key: str,
-          model: str, sampling: dict[str, float]) -> dict[str, Any]:
+          model: str, sampling: dict[str, float], stats: dict[str, int]) -> dict[str, Any]:
     url = API.format(model=model)
     headers = {"x-goog-api-key": key, "Content-Type": "application/json"}
     post = _guarded(post)
@@ -674,6 +722,7 @@ def _plan(message: str, context: dict[str, Any] | None, history: list[dict[str, 
     wrong_before: set[tuple[str, str]] = set()
     while rounds < MAX_ROUNDS:
         rounds += 1
+        stats["rounds"] = rounds
         body = {"systemInstruction": {"parts": [{"text": SYSTEM}]}, "contents": contents,
                 "tools": [{"functionDeclarations": TOOLS}], "generationConfig": dict(sampling)}
         status, answer = post(url, headers, body)
@@ -746,6 +795,7 @@ def _plan(message: str, context: dict[str, Any] | None, history: list[dict[str, 
         # plan is not run.
         wrong_now = {(a["functionResponse"]["name"], str(a["functionResponse"]["response"]["error"])) for a in answers
                      if "error" in a["functionResponse"]["response"]}
+        stats["tool_errors"] += sum("error" in a["functionResponse"]["response"] for a in answers)
         if wrong_now & wrong_before:
             return {"reply": "Beyin aynı hatayı tekrarladı, planı durdurdum. İsteği başka türlü yazar mısın?", "steps": [],
                     "question": None, "request": None, "searches": searches, "made": [], "looped": True}

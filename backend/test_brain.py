@@ -501,3 +501,29 @@ def test_command_planning_is_deterministic_and_turkish_negation_is_explicit(env)
     instructions = body["systemInstruction"]["parts"][0]["text"]
     assert "kaslı yapma" in instructions and "Olumsuz cümleyi asla olumluya çevirme" in instructions
     assert "mümkün olan en az adımla" in instructions
+
+
+def test_each_plan_leaves_a_line_of_counts_and_never_what_was_said(env, monkeypatch):
+    metrics = os.path.join(os.path.dirname(env), brain.METRICS)
+    gemini = Gemini(turn(call("expression", expression="evil")), turn(call("caption", top="GİZLİYAZI")), turn({"text": "Tamam."}))
+    brain.plan("üstüne SırKelime yaz", {"photos": 1, "recipes": ["TarifAdı"]}, [{"role": "user", "text": "EskiMesaj"}], env, gemini)
+    with pytest.raises(brain.BrainError):
+        plan(env, Gemini(quota("Day")), "SırKelime iki")
+    with pytest.raises(brain.BrainError):
+        plan(env, Gemini(), "SırKelime üç")  # waiting: nothing sent, still a line
+    text = open(metrics, encoding="utf-8").read()
+    for secret in ("SırKelime", "GİZLİYAZI", "TarifAdı", "EskiMesaj", KEY):
+        assert secret not in text
+    first, limited, waiting = (json.loads(line) for line in text.splitlines())
+    assert (first["outcome"], first["requests"], first["rounds"], first["tool_errors"], first["steps"]) == ("steps", 3, 3, 1, 1)
+    assert (limited["outcome"], limited["error"], limited["scope"]) == ("error", "limit", "day")
+    assert limited["quota"] == ["GenerateRequestsPerDayPerProjectPerModel-FreeTier"]
+    assert waiting["outcome"] == "paused" and "requests" not in waiting
+    # A full file starts again (the old one kept); a file that can't be written fails nothing.
+    brain._paused.clear()
+    monkeypatch.setattr(brain, "METRICS_MAX", 10)
+    brain.plan("x", {}, [], env, Gemini())
+    assert os.path.exists(metrics.replace(".jsonl", ".old.jsonl")) and len(open(metrics, encoding="utf-8").read().splitlines()) == 1
+    os.remove(metrics)
+    os.mkdir(metrics)
+    assert brain.plan("x", {}, [], env, Gemini())["reply"] == "Tamam."

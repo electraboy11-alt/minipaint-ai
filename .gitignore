@@ -38,6 +38,8 @@ backend/models/bisenet_resnet_34.onnx
 backend/models/face_recognition_sface_2021dec.onnx
 backend/models/*.part
 backend/brain-usage.json
+backend/brain-metrics.jsonl
+backend/brain-metrics.old.jsonl
 backend/recipes.json
 backend/tools.json
 backend/models/pyodide/
