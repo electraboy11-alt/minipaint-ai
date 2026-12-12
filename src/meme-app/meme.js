@@ -181,6 +181,7 @@ function showFailure(el, e) {
 
 function showNote(el) {
 	if (!resultNote) return;
+	noteShown = resultNote;
 	const p = document.createElement('p');
 	p.className = 'note';
 	p.setAttribute('role', 'status');
@@ -366,6 +367,7 @@ async function callBackend(path, options) {
 	}
 	if (!j || !j.image) throw new Error('Sunucu görsel döndürmedi.');
 	lastPromptUsed = j.prompt_used || null;
+	lastChecks = j.checks && typeof j.checks === 'object' ? j.checks : null;
 	lastAdvice = Array.isArray(j.advice) ? j.advice.map(String) : [];
 	const img = await loadImage('data:image/png;base64,' + j.image);
 	return toCanvas(img, img.width, img.height);
@@ -763,6 +765,9 @@ async function submit(chosen = null, planned = null) {
 	const el = workingMessage(note);
 	const stopProgress = localAI && !captionMode ? watchProgress(el) : () => {};
 	let ok = false;
+	let failed = null;
+	noteShown = null;
+	lastChecks = null;
 	try {
 		if (captionMode || (tool && tool.tool === 'caption')) {
 			if (document.fonts && document.fonts.load) {
@@ -803,6 +808,7 @@ async function submit(chosen = null, planned = null) {
 			}
 		}
 	} catch (e) {
+		failed = e && e.cancelled ? 'kullanıcı iptal etti' : (e && e.message) || String(e);
 		showFailure(el, e);
 	} finally {
 		stopProgress();
@@ -810,12 +816,46 @@ async function submit(chosen = null, planned = null) {
 		send.disabled = false;
 		prompt.focus();
 	}
+	remember({ what: shown, ok: ok && !failed, note: noteShown, error: failed, checks: lastChecks });
 	return ok;
+}
+
+/* What the brain is told besides the words (see backend brain._facts): how the last steps
+ * went, and what the photos are like as measured on this computer (backend /api/look). The
+ * photos themselves never leave this computer. */
+const outcomes = [];
+/** What was said under the last result (resultNote, once shown) and how alike its new face is. */
+let noteShown = null;
+let lastChecks = null;
+
+function remember(outcome) {
+	outcomes.push({ ...outcome, what: String(outcome.what || '').slice(0, 120) });
+	while (outcomes.length > 3) outcomes.shift();
+}
+
+/** Each photo is measured once (the measurement is kept with the photo, dropped with it). */
+const looks = new WeakMap();
+
+async function lookAt(canvas) {
+	if (!canvas) return null;
+	if (looks.has(canvas)) return looks.get(canvas);
+	let facts = null;
+	try {
+		const body = new FormData();
+		body.append('image', await new Promise((res) => canvas.toBlob(res, 'image/png')), 'image.png');
+		const r = await fetch(backendUrl() + '/api/look', { method: 'POST', body, signal: AbortSignal.timeout(10000) });
+		facts = r.ok ? await r.json() : null;
+	} catch (e) {
+		facts = null;  // not measured: the brain plans without it, as before
+	}
+	if (facts) looks.set(canvas, facts);
+	return facts;
 }
 
 /* The brain (backend /api/brain, Gemini): what the word rules can't do is planned there as
  * steps of the tools here, run one after another, each on the last result. Only text goes
- * out: the message, the last messages and how many photos there are, never a photo. */
+ * out: the message, the last messages, how many photos there are and what they are like as
+ * measured here (lookAt), never a photo. */
 let brainOn = false;
 /** The recipes (backend /api/recipes): the app's and the user's own. */
 let recipeList = [];
@@ -837,13 +877,17 @@ async function askBrain(text, fixing = false) {
 	const el = workingMessage('Beyin düşünüyor…');
 	let answer = null;
 	let why = null;
+	const look = { current: await lookAt(current), face: facePhoto && facePhoto !== current ? await lookAt(facePhoto) : null };
 	try {
 		const r = await fetch(backendUrl() + '/api/brain', {
 			method: 'POST',
 			headers: { 'Content-Type': 'application/json' },
 			body: JSON.stringify({
 				message: text.slice(0, 1000),
-				context: { photos: photos.length, current: photos.indexOf(current) + 1 || null, face_photo: !!facePhoto, recipes: recipeList.map((r) => r.name) },
+				context: {
+					photos: photos.length, current: photos.indexOf(current) + 1 || null, face_photo: !!facePhoto, recipes: recipeList.map((r) => r.name),
+					look, results: outcomes.slice(-3),
+				},
 				history: brainHistory.slice(-10),
 			}),
 		});

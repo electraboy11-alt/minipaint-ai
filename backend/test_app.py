@@ -430,6 +430,28 @@ def test_a_look_asked_for_reaches_the_swap_and_what_the_model_was_told_comes_bac
         assert r.status_code == 200 and local.edit_prompt == "" and "prompt_used" not in r.json()
 
 
+def test_a_photo_is_measured_here_for_the_brain(monkeypatch):
+    pytest.importorskip("cv2")
+    import faces
+    import faceswap
+
+    if not faces.available():
+        pytest.skip("no face finder models")
+    kps = [[100 + x, 50 + y] for x, y in faceswap.TEMPLATE]
+    monkeypatch.setattr(faces, "find", lambda img: [{"x": 100, "y": 50, "w": 112, "h": 112, "score": 0.9, "kps": kps}])
+    r = client.post("/api/look", files={"image": ("i.png", png(320, 240), "image/png")})
+    assert r.status_code == 200
+    j = r.json()
+    assert (j["width"], j["height"]) == (320, 240) and len(j["faces"]) == 1 and j["faces"][0]["place"] == ""
+
+
+def test_how_alike_a_swapped_face_came_out_comes_back_with_it(local, fake, monkeypatch):
+    monkeypatch.setattr(local, "swap", lambda *a, **k: (png(8, 6), "", [], {"arcface": 70.2, "sface": 81.0}))
+    files = [("image", ("i.png", png(8, 6), "image/png")), ("face", ("f.png", png(4, 4), "image/png"))]
+    r = client.post("/api/swap", files=files)
+    assert r.status_code == 200 and r.json()["checks"] == {"arcface": 70.2, "sface": 81.0}
+
+
 def test_the_update_token_is_kept_and_never_sent_back(tmp_path, monkeypatch):
     import updater
 

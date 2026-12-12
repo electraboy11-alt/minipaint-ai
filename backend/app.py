@@ -12,8 +12,10 @@ Endpoints
                       -> {"image": base64 PNG}
 - POST /api/sharpen   form: image (PNG) -> {"image": base64 PNG}, sharper (local only)
 - POST /api/swap      form: image (PNG), face (PNG), everyone?, mode? swap|paste|head, more_faces?, hair?, hair_photo?,
-                      edit_prompt? -> {"image": base64 PNG, "advice"?: [...], "prompt_used"?}, the face put on
-                      (local only)
+                      edit_prompt? -> {"image": base64 PNG, "advice"?: [...], "prompt_used"?, "checks"?}, the face put on
+                      (local only); checks: how alike the new face is (faceswap.verdict)
+- POST /api/look      form: image (PNG) -> {"width", "height", "light", "jpeg", "faces": [...], "more_faces"}: the
+                      photo measured here (photo_facts.py), sent to the brain as text, never the photo
 - POST /api/expression  form: image (PNG), expression (sleepy, surprised, ...), person?, level? less|more
                       -> {"image": base64 PNG}, the face with another expression (local only)
 - POST /api/effect    form: image (PNG), effect (a look: deep_fried, vhs, ... or side_by_side, stack,
@@ -84,6 +86,7 @@ import exam
 import faces
 import faceswap
 import local_ai
+import photo_facts
 import local_client
 import recipes
 import tuning
@@ -198,12 +201,13 @@ def local_engine() -> Any:
 def local_call(fn: Callable[[], Any]) -> dict[str, Any]:
     """Runs a local model, turning its failure into a 502 with a readable cause. The engine
     returns the PNG, or the PNG and the prompt it actually used (translated to English)."""
-    used, advice = None, None
+    used, advice, checks = None, None, None
     try:
         data = fn()
         if isinstance(data, tuple):
             data, used, *rest = data
             advice = rest[0] if rest else None
+            checks = rest[1] if len(rest) > 1 else None
     except HTTPException:
         raise
     except Exception as e:
@@ -221,6 +225,8 @@ def local_call(fn: Callable[[], Any]) -> dict[str, Any]:
         answer["prompt_used"] = used
     if advice:
         answer["advice"] = list(advice)
+    if checks:
+        answer["checks"] = dict(checks)
     return answer
 
 
@@ -945,6 +951,17 @@ async def find_faces(image: UploadFile = File(...)) -> dict[str, Any]:
     if not faces.available():
         raise HTTPException(503, "yüz bulucu kurulu değil: uygulamayı kapatıp yeniden aç, eksik paket açılışta kurulur (olmazsa klasördeki Meme-Atolyesi-Windows dosyasına çift tıkla)")
     return {"faces": await run_in_threadpool(faces.find, img)}
+
+
+@app.post("/api/look")
+async def look(image: UploadFile = File(...)) -> dict[str, Any]:
+    """What the picture is like, measured on this computer (photo_facts.read): its size, light
+    and JPEG quality, and each face's place, size, turn and sharpness. The page sends these to
+    the brain as text, so it can plan for the photo without the photo leaving this computer."""
+    _, _, img = await read_png(image, "image")
+    if not faces.available():
+        raise HTTPException(503, "yüz bulucu kurulu değil: uygulamayı kapatıp yeniden aç, eksik paket açılışta kurulur (olmazsa klasördeki Meme-Atolyesi-Windows dosyasına çift tıkla)")
+    return await run_in_threadpool(photo_facts.read, img)
 
 
 @app.post("/api/person")

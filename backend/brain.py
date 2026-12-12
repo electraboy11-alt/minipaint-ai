@@ -4,7 +4,9 @@ word rules (src/meme-app/router.js) don't, or one with several steps ("kaslı ya
 app's own tools. The page runs the steps one after another, each on the last result.
 
 Only text goes to Google: the message, the conversation's last messages and a few facts
-about the photos (how many, whether a face photo was added). Never a photo, a file path or
+about the photos (how many, whether a face photo was added, and what they are like as
+measured on this computer: photo_facts.py, a few words such as "2 yüz: soldaki büyük, önden,
+net") and how the last steps went. Never a photo, a file path or
 the key (that goes in a header, to generativelanguage.googleapis.com only). On the free tier
 Google may use what it is sent to improve its products: the settings say so.
 
@@ -32,6 +34,7 @@ from typing import Any, Callable
 
 import cage
 import drawops
+import photo_facts
 
 API = "https://generativelanguage.googleapis.com/v1beta/models/{model}:generateContent"
 DEFAULT_MODEL = "gemini-flash-lite-latest"
@@ -63,7 +66,8 @@ class BrainError(Exception):
 
 SYSTEM = """Sen Hombi Şop'un meme yapım asistanısın. Kullanıcı Türkçe konuşur, sen de kısa ve samimi Türkçe yanıt verirsin.
 Görevin: isteği anlamak ve uygulamanın araçlarını doğru sırayla çağırmak. Her araç çağrısı bir adımdır; adımlar sırayla, her biri bir öncekinin sonucu üzerinde çalışır.
-- Fotoğrafları göremezsin. Sana sadece kaç fotoğraf olduğu ve bir yüz fotoğrafı eklenip eklenmediği söylenir.
+- Fotoğrafları göremezsin. Sana kaç fotoğraf olduğu, yüz fotoğrafı eklenip eklenmediği ve bilgisayarda yapılan ölçümler söylenir: fotoğrafın boyutu, ışığı, JPEG kalitesi, kaç yüz olduğu ve her yüzün yeri (soldaki, ortadaki, sağdaki), boyu, önden mi yana mı baktığı, net mi bulanık mı. Planı bunlara göre kur: kullanıcı kişiyi söylemediyse ve birden çok yüz varsa hangisini kastettiği belli değilse sor; bulanık ve bloklu bir fotoğrafta küçük yüzde değişikliğin zor tutacağını söyleyebilirsin. Ölçümde olmayan bir şeyi (kıyafet, ifade, arka plan, kişinin kim olduğu) biliyormuş gibi yapma.
+- Son adımların nasıl gittiği de söylenebilir (hata, uyarı, yüz değiştirmenin kişiye benzerliği 0-100: 100 kişinin kendi iki fotoğrafı kadar benzer). Kullanıcı "olmadı", "düzelt", "neden böyle" derse buna bakarak cevap ver ve gerekirse başka bir adım öner; benzerlik düşükse "bir daha" ya da başka bir yüz fotoğrafı önerebilirsin. Bu sayıları kesin kalite yargısı gibi sunma.
 - Bir fotoğrafta birden çok kişi varsa kişiyi "who" ile seç: left, middle, right ya da soldan sayarak 1-10. Kullanıcı söylemediyse who verme (en büyük yüz seçilir). "Soldan 2. kişi" tek bir sıra bildirir; ayrıca left seçme.
 - Türkçedeki -ma/-me olumsuzluk ekini fiilden ayrı değerlendir: "kaslı yapma", "yazıyı silme", "gözlük ekleme" o işlemi YAPMAMAK demektir. Olumsuz cümleyi asla olumluya çevirme. "Kaslı yapma, zayıf yap" derse yalnızca zayıf yap; olumsuz bölüm için undo veya başka araç çağırma.
 - "ve", "hem", "sonra", "ardından" birden çok işi sırayla bildirebilir. Her işi doğru sırayla ve mümkün olan en az adımla planla; aynı değişikliği tekrar etme. Kesin bir araç veya ucuz bir efekt yeterliyken edit/create kullanma.
@@ -433,11 +437,40 @@ def _facts(context: dict[str, Any]) -> str:
     if photos:
         parts.append("Düzenlenen fotoğraf: " + (f"{int(context['current'])}. fotoğraf." if context.get("current") else "son sonuç."))
     parts.append("Yüz fotoğrafı eklendi." if context.get("face_photo") else "Yüz fotoğrafı eklenmedi.")
+    look = context.get("look") if isinstance(context.get("look"), dict) else {}
+    for key, what in (("current", "Düzenlenen fotoğraf"), ("face", "Yüz fotoğrafı")):
+        if isinstance(look.get(key), dict):
+            parts.append(photo_facts.describe(look[key], what))
+    results = [r for r in (context.get("results") or []) if isinstance(r, dict)][-MAX_RESULTS:]
+    if results:
+        parts.append("Son adımlar: " + " ".join(_result(r) for r in results))
     names = [str(n)[:60] for n in (context.get("recipes") or []) if str(n).strip()][:50]
     parts.append("Kayıtlı tarifler: " + ", ".join(names) + "." if names else "Kayıtlı tarif yok.")
     tools = [str(n)[:120] for n in (context.get("tools") or [])][:drawops.MAX_TOOLS]
     parts.append("Kayıtlı araçlar (use_tool): " + "; ".join(tools) + "." if tools else "Kayıtlı araç yok.")
     return " ".join(parts)
+
+
+MAX_RESULTS = 3  # the last steps told to the brain
+
+
+def _result(r: dict[str, Any]) -> str:
+    """One step's outcome (from the page) in a few words: what, worked or failed and why,
+    what was said under it, how alike a new face came out."""
+    what = str(r.get("what") or "adım")[:120]
+    said = [f"“{what}”: " + ("yapıldı" if r.get("ok") else "olmadı")]
+    if r.get("error"):
+        said.append("hata: " + str(r["error"])[:200])
+    if r.get("note"):
+        said.append("uyarı: " + str(r["note"])[:300])
+    checks = r.get("checks") if isinstance(r.get("checks"), dict) else {}
+    nums = {k: checks.get(k) for k in ("arcface", "sface") if isinstance(checks.get(k), (int, float))
+            and not isinstance(checks.get(k), bool)}
+    if nums:
+        said.append("kişiye benzerlik " + " / ".join(f"{k} {round(float(v))}" for k, v in nums.items())
+                    + (" (ölçüler anlaşmıyor)" if checks.get("doubt") is True else "")
+                    + (" (yüz çok bulanık, ölçü güvenilmez)" if checks.get("low_detail") is True else ""))
+    return "; ".join(said) + "."
 
 
 def _contents(message: str, history: list[dict[str, Any]], context: dict[str, Any]) -> list[dict[str, Any]]:

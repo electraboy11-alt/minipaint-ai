@@ -1524,6 +1524,9 @@ FACE_ID = ("h94/IP-Adapter-FaceID", "ip-adapter-faceid_sd15.bin")
 REDRAW_PROMPT = "photo of a person, natural hair, natural skin, natural lighting"
 # What would make the last swap better (faceswap.advise), said under its result.
 advice: list[str] = []
+# How alike the last swap's new face is to the person (faceswap.verdict, the common 0-100
+# scale): {"arcface", "sface", "detail", "doubt", "low_detail"}; told to the brain as text.
+checks: dict[str, Any] = {}
 
 # The person's hair, as the user describes it once (kept in the browser): "style:colour".
 HAIR_STYLES = {"short-straight": "short straight", "short-curly": "short curly", "long-straight": "long straight",
@@ -1788,6 +1791,7 @@ def swap(image: Image.Image, face: Image.Image | None, everyone: bool = False, m
         _stage_dir = None  # each swap its own folder (LOCAL_DEBUG_STAGES)
         _note(f"{'pasting' if mode == 'paste' else 'swapping'} a face into {rgb.size}{', everyone' if everyone else ''}")
         advice.clear()
+        checks.clear()
         if mode == "swap" and not preview and not both:
             try:
                 advice.extend(faceswap.advise(rgb, face, person, source_person, bool(more)))
@@ -1881,6 +1885,9 @@ def swap(image: Image.Image, face: Image.Image | None, everyone: bool = False, m
                          + ("-" if seen.sface is None else f"{seen.sface:.0f}") + f", detail {seen.detail:.2f}"
                          + (" - in doubt: the judges disagree" if seen.doubt else "")
                          + (" - too blurry to be sure" if seen.low_detail else "")))
+                if seen is not None:
+                    checks.update(arcface=seen.arcface, sface=seen.sface, detail=seen.detail,
+                                  doubt=bool(seen.doubt), low_detail=bool(seen.low_detail))
                 if seen is not None and seen.doubt:
                     advice.append(f"Benzerlik şüpheli: iki ayrı yüz tanıma ölçüsü anlaşmıyor (ArcFace {seen.arcface:.0f}, "
                                   f"bağımsız ölçü {seen.sface:.0f}, 100 = aynı kişinin iki fotoğrafı kadar). "

@@ -77,6 +77,23 @@ def test_only_text_and_facts_go_to_google_and_the_key_only_in_a_header(env):
     assert "çıplak" in body["systemInstruction"]["parts"][0]["text"]
 
 
+def test_what_the_photos_are_like_and_how_the_last_steps_went_go_as_words_never_a_photo(env):
+    gemini = Gemini(turn({"text": "Tamam."}))
+    look = {"current": {"width": 800, "height": 600, "light": 120, "jpeg": 1.6, "faces": [
+                {"place": "left", "size": 0.4, "turn": 0.02, "detail": 2.8, "light": 130},
+                {"place": "right", "size": 0.08, "turn": 0.5, "detail": 1.3, "light": 50}]},
+            "face": {"width": 1000, "height": 1300, "light": 140, "jpeg": 1.0, "faces": []}}
+    results = [{"what": "yüzümü koy", "ok": True, "note": "Benzerlik şüpheli", "checks": {"arcface": 64.7, "sface": 76, "doubt": True}},
+               {"what": "kaslı yap", "ok": False, "error": "ekran kartının belleği yetmedi"}]
+    plan(env, gemini, "olmadı bu", photos=2, face_photo=True, look=look, results=results)
+    sent = json.dumps(gemini.sent[0][2], ensure_ascii=False)
+    assert "inlineData" not in sent and "fileData" not in sent  # still no picture
+    for words in ("soldaki büyük", "sağdaki küçük", "yana dönük", "bulanık", "düşük kaliteli JPEG",
+                  "Yüz fotoğrafı (yerel ölçüm)", "yüz bulunamadı", "arcface 65 / sface 76", "ölçüler anlaşmıyor",
+                  "“kaslı yap”: olmadı", "belleği yetmedi"):
+        assert words in sent, words
+
+
 def test_ideas_come_back_as_a_question_with_choices(env):
     gemini = Gemini(turn({"text": "Şunlardan biri olabilir:"},
                          call("ask_user", question="Hangisi?", options=["PAZARTESİ SENDROMU", "MONSTER ŞART", "DERS Mİ?"])))

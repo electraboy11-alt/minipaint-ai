@@ -124,7 +124,8 @@ def main() -> int:
                     else:
                         raise ValueError(f"unknown op {req.get('op')!r}")
                     answer = {"ok": True, "image": base64.b64encode(png).decode("ascii"), "prompt": prompt,
-                              "advice": list(local_ai.advice) if req.get("op") == "swap" else []}
+                              "advice": list(local_ai.advice) if req.get("op") == "swap" else [],
+                              "checks": dict(local_ai.checks) if req.get("op") == "swap" else {}}
                     broken = False
                 except Exception as e:
                     answer = {"ok": False, "error": f"{type(e).__name__}: {e}"}
