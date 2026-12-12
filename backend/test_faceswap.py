@@ -381,6 +381,25 @@ def test_a_drawn_face_takes_the_old_face_s_warmth_and_its_lit_side():
     assert (out[5, 5] == new[5, 5]).all()  # outside the head nothing changes
 
 
+def test_the_chin_below_the_head_s_area_is_toned_with_the_rest_of_the_face():
+    """The head's area stops above the old chin (CHIN_ROOM); the new face's chin under it
+    was left in its old colour, a pale band under the toned cheeks."""
+    import cv2
+
+    ring = np.array([(100 + 60 * np.cos(t), 100 + 60 * np.sin(t)) for t in np.linspace(0, 2 * np.pi, 27, endpoint=False)]
+                    + [(100, 100)] * 41)
+    ring[36], ring[45] = (75, 90), (125, 90)
+    old = np.full((200, 200, 3), (235, 165, 125), dtype=np.uint8)  # warm skin
+    new = np.full((200, 200, 3), (215, 190, 180), dtype=np.uint8)  # pale
+    area = Image.new("L", (200, 200), 0)
+    area.paste(255, (20, 20, 180, 130))  # stops well above the chin (y 160)
+    out = faceswap._tone(new, old, faceswap.Head(None, area, area, ring), ring).astype(np.uint8)
+    a = cv2.cvtColor(out, cv2.COLOR_RGB2LAB).astype(float)[..., 1]
+    cheek, chin = a[100, 70:90].mean(), a[145:150, 95:105].mean()
+    assert chin > a[0, 0] + 3 and abs(chin - cheek) < 2  # toned like the cheeks, not left pale
+    assert (out[195, 100] == new[195, 100]).all()  # below the face (the neck, the collar) nothing changes
+
+
 def test_the_new_face_gets_the_texture_of_the_person_s_own_skin_but_not_on_the_eyes():
     import cv2
 

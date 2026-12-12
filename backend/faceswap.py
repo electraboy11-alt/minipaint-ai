@@ -1160,6 +1160,12 @@ def _tone(out: Any, photo: Any, head: Head, points: Any) -> Any:
     # it, all the way to the middle of face and body (the photo's light on this skin).
     shift[0] *= 0.5 if body is None else 1.0
     area = cv2.GaussianBlur((np.asarray(head.area) > 127).astype(np.float32), (0, 0), 4)
+    # The new face itself too, its chin with it: the head's area stops above the old chin
+    # (CHIN_ROOM), and a chin left out kept its old colour as a pale band under the toned
+    # cheeks (a meme with a big, brightly lit lower face: in all three settings).
+    own = np.zeros(out.shape[:2], dtype=np.uint8)
+    cv2.fillConvexPoly(own, cv2.convexHull(np.round(points[:27]).astype(np.int32)), 1)
+    area = np.maximum(area, cv2.GaussianBlur(own.astype(np.float32), (0, 0), 4))
     weight = cv2.GaussianBlur(new.astype(np.float32), (0, 0), 3) * area
     toned = cv2.cvtColor(np.clip(lab_new + shift * weight[..., None], 0, 255).astype(np.uint8), cv2.COLOR_LAB2RGB)
     span = float(np.linalg.norm(points[45] - points[36])) or 10.0
