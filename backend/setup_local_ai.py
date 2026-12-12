@@ -1,7 +1,6 @@
-"""Sets up the AI to run on this computer instead of OpenAI (AI_PROVIDER=local).
+"""Sets up the AI that runs on this computer (the only place images are made).
 
     python setup_local_ai.py            install packages, download the models, switch to local
-    python setup_local_ai.py --off      switch back to OpenAI (packages and models are kept)
     python setup_local_ai.py --pause    wait for Enter at the end (when the app opens a window)
 
 It installs PyTorch (the build for an NVIDIA graphics card when there is one), diffusers and
@@ -97,15 +96,14 @@ def set_env(name: str, value: str) -> None:
             lines[i] = f"{name}={value}"
             break
     else:
-        lines += ["", "# openai (default) or local (on this computer; set up by setup_local_ai.py).", f"{name}={value}"]
+        lines += ["", "# Written by setup_local_ai.py; images are always made on this computer.", f"{name}={value}"]
     with open(ENV, "w", encoding="utf-8") as f:
         f.write("\n".join(lines) + "\n")
 
 
 def main() -> int:
     if "--off" in sys.argv:
-        set_env("AI_PROVIDER", "openai")
-        say("Yapay zekâ yeniden OpenAI'ye bağlandı. Uygulamayı yeniden başlat.")
+        say("OpenAI yolu kaldırıldı: görseller yalnızca bu bilgisayarda yapılır, fotoğraf dışarı gönderilmez.")
         return 0
 
     free_gb = shutil.disk_usage(os.path.expanduser("~")).free / 1024**3

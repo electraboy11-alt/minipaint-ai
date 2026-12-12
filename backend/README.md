@@ -1,7 +1,8 @@
 # Yapay zekâ backend'i (Python)
 
-Tarayıcıdaki editör ile OpenAI Images API arasında duran küçük sunucu.
-`OPENAI_API_KEY` yalnızca burada, `backend/.env` içinde durur; tarayıcıya hiç gönderilmez.
+Tarayıcıdaki editör ile bu bilgisayarda çalışan görsel modelleri arasında duran küçük sunucu.
+Fotoğraflar ve onlardan yapılan hiçbir şey dış bir servise gönderilmez. Anahtarlar (`GEMINI_API_KEY`,
+`UPDATE_TOKEN`) yalnızca burada, `backend/.env` içinde durur; tarayıcıya hiç gönderilmez.
 
 ## Kurulum
 
@@ -30,7 +31,7 @@ Maske görselle aynı boyutta, alfa kanallı bir PNG olmalı; **tamamen şeffaf 
 Model maskeyi sadece yön gösterici olarak kullanır, dışını da değiştirebilir: editör sonucu yeni katman
 olarak eklemeli ve maske dışındaki pikselleri orijinalden geri yüklemeli.
 
-Her `/api/generate` ve `/api/edit` çağrısı OpenAI hesabından ücret düşer.
+`/api/generate` ve `/api/edit` bu bilgisayarda çalışır; ücret yoktur.
 
 ## Testler (ücretsiz, ağ kullanmaz)
 

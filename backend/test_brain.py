@@ -94,6 +94,50 @@ def test_what_the_photos_are_like_and_how_the_last_steps_went_go_as_words_never_
         assert words in sent, words
 
 
+def test_a_picture_pasted_into_any_text_is_taken_out_and_unknown_context_never_goes(env):
+    blob = "iVBORw0KGgo" + "A" * 400
+    pasted = f"data:image/png;base64,{blob}"
+    gemini = Gemini(turn({"text": "Tamam."}))
+    history = [{"role": "user", "text": "önce " + pasted}, {"role": "model", "text": blob}]
+    context = {"photos": 1, "photo": pasted, "image": blob, "secret": "gizli-değer",
+               "recipes": [pasted], "results": [{"what": pasted, "ok": False, "error": blob, "note": pasted}],
+               "look": {"current": {"width": 10, "height": 10, "faces": [{"place": pasted, "size": blob}]}}}
+    brain.plan("bunu yap " + pasted, context, history, env, gemini)
+    sent = json.dumps(gemini.sent[0][2], ensure_ascii=False)
+    assert "data:image" not in sent and "A" * 200 not in sent and "iVBORw0KGgo" not in sent
+    assert "gizli-değer" not in sent and "inlineData" not in sent and "fileData" not in sent
+    assert "bunu yap" in sent and "[görsel çıkarıldı]" in sent
+
+
+def test_a_request_with_a_file_or_to_another_address_is_never_sent(env):
+    sent = []
+    post = brain._guarded(lambda url, headers, body: sent.append(url) or (200, {}))
+    url = brain.API.format(model=brain.DEFAULT_MODEL)
+    for body in ({"contents": [{"parts": [{"inlineData": {"mimeType": "image/png", "data": "QUJD"}}]}]},
+                 {"contents": [{"parts": [{"fileData": {"fileUri": "x"}}]}]},
+                 {"contents": [{"parts": [{"text": "data:image/jpeg;base64,QUJD"}]}]}):
+        with pytest.raises(brain.BrainError):
+            post(url, {}, body)
+    for other in ("https://evil.example/v1beta/models/x:generateContent",
+                  "https://generativelanguage.googleapis.com.evil.example/v1beta/models/x:generateContent",
+                  brain.GOOGLE + "../../upload/v1beta/files", brain.GOOGLE + "m:generateContent?alt=x"):
+        with pytest.raises(brain.BrainError):
+            post(other, {}, {"contents": []})
+    with pytest.raises(brain.BrainError):
+        brain._http("DELETE", url, {})
+    # A thought signature (the model's own, sent back as it came) is not a picture.
+    assert post(url, {}, {"contents": [{"parts": [{"thoughtSignature": "data:image" + "A" * 300}]}]}) == (200, {})
+    assert sent == [url]
+
+
+def test_the_brain_takes_json_only_never_a_file(env, state):
+    state.env_path = env
+    state.brain_post = Gemini()
+    own = TestClient(backend.app, base_url="http://localhost:8787")
+    r = own.post("/api/brain", data={"message": "selam"}, files={"photo": ("p.png", b"\x89PNG", "image/png")})
+    assert r.status_code == 422 and not state.brain_post.sent
+
+
 def test_ideas_come_back_as_a_question_with_choices(env):
     gemini = Gemini(turn({"text": "Şunlardan biri olabilir:"},
                          call("ask_user", question="Hangisi?", options=["PAZARTESİ SENDROMU", "MONSTER ŞART", "DERS Mİ?"])))

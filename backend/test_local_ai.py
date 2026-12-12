@@ -306,6 +306,26 @@ def test_turkish_words_added_to_an_english_description_are_translated_alone(monk
     assert seen == []  # the second identical request comes from the text cache
 
 
+def test_what_the_user_wrote_is_never_written_to_the_log(monkeypatch):
+    import contextlib
+    import sys
+    from types import SimpleNamespace
+
+    class Tok:
+        def __call__(self, texts, **_):
+            return {"texts": texts}
+
+        def decode(self, out, **_):
+            return "a sleepy cat named Zeynep"
+
+    notes = []
+    monkeypatch.setattr(local_ai, "_note", notes.append)
+    monkeypatch.setattr(local_ai, "_load_translator", lambda: (Tok(), SimpleNamespace(generate=lambda texts, **_: texts)))
+    monkeypatch.setitem(sys.modules, "torch", SimpleNamespace(no_grad=contextlib.nullcontext))
+    assert local_ai.english("Zeynep'in uykulu kedisi gözlüklü") == "a sleepy cat named Zeynep"
+    assert notes and not any("Zeynep" in n or "kedi" in n or "cat" in n for n in notes)
+
+
 def test_faces_are_given_in_the_photo_own_pixels_biggest_first(monkeypatch):
     import sys
     from types import SimpleNamespace

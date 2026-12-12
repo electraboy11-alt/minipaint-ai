@@ -1,26 +1,26 @@
-"""Small backend that makes and edits images for the editor, with the OpenAI Images API or,
-with AI_PROVIDER=local in backend/.env, with models running on this computer (local_ai.py,
-in a worker process of its own through local_client.py, so a crash there leaves the app up).
+"""Small backend that makes and edits images for the editor with models running on this
+computer (local_ai.py, in a worker process of its own through local_client.py, so a crash
+there leaves the app up). No photo, and nothing made from one, is sent to any outside service:
+the only outside call is the brain's (brain.py), and it sends text only.
 
-The API key is read from the environment (backend/.env) and never leaves this process:
-the browser only sends images, masks and prompts here and gets PNG images back.
+Keys are read from the environment (backend/.env) and never leave this process.
 
 Endpoints
-- GET  /api/health    the provider, whether it is ready (key set / packages installed), model
+- GET  /api/health    whether the models on this computer are ready (packages installed), model
 - POST /api/generate  JSON {"prompt", "size"?}            -> {"image": base64 PNG}
-- POST /api/edit      form: image (PNG), mask (PNG)?, prompt, size?, strength?, lines? person|photo|figure, keep_print? (local)
+- POST /api/edit      form: image (PNG), mask (PNG)?, prompt, size?, strength?, lines? person|photo|figure, keep_print?
                       -> {"image": base64 PNG}
-- POST /api/sharpen   form: image (PNG) -> {"image": base64 PNG}, sharper (local only)
+- POST /api/sharpen   form: image (PNG) -> {"image": base64 PNG}, sharper
 - POST /api/swap      form: image (PNG), face (PNG), everyone?, mode? swap|paste|head, more_faces?, hair?, hair_photo?,
-                      edit_prompt? -> {"image": base64 PNG, "advice"?: [...], "prompt_used"?, "checks"?}, the face put on
-                      (local only); checks: how alike the new face is (faceswap.verdict)
+                      edit_prompt? -> {"image": base64 PNG, "advice"?: [...], "prompt_used"?, "checks"?}, the face put on;
+                      checks: how alike the new face is (faceswap.verdict)
 - POST /api/look      form: image (PNG) -> {"width", "height", "light", "jpeg", "faces": [...], "more_faces"}: the
                       photo measured here (photo_facts.py), sent to the brain as text, never the photo
 - POST /api/expression  form: image (PNG), expression (sleepy, surprised, ...), person?, level? less|more
-                      -> {"image": base64 PNG}, the face with another expression (local only)
+                      -> {"image": base64 PNG}, the face with another expression
 - POST /api/effect    form: image (PNG), effect (a look: deep_fried, vhs, ... or side_by_side, stack,
                       border, ratio), strength? 1-10, other (PNG, for side_by_side/stack), other_first?,
-                      labels? (JSON list), colour?, ratio? -> {"image": base64 PNG}; no AI model, any provider
+                      labels? (JSON list), colour?, ratio? -> {"image": base64 PNG}; no AI model
 - GET  /api/recipes   the recipes (the app's and the user's own); POST /api/recipes JSON {"name",
                       "steps", "aliases"?} saves one; DELETE /api/recipes/{id} deletes one of the user's
 - GET  /api/tools     the tools the brain made (drawops.py: drawing ops, never code); POST /api/tools
@@ -37,7 +37,8 @@ Endpoints
 - GET  /api/update    installed and newest version; POST /api/update installs it and restarts;
                       POST /api/update/token saves the GitHub token for that (backend/.env)
 - POST /api/brain     JSON {"message", "context"?, "history"?} -> {"reply", "steps", "question"}: the
-                      request planned as steps of the app's tools by Gemini (brain.py; only text is sent)
+                      request planned as steps of the app's tools by Gemini (brain.py; only text is sent: JSON
+                      only, pictures pasted into text taken out, Gemini's address only)
 - GET  /api/brain     {"configured", "enabled", "model", "today"} (never the key);
                       POST /api/brain/settings saves the key, model, on/off (backend/.env)
 - POST /api/local-setup  start setup_local_ai.py (in its own window on Windows)
@@ -95,21 +96,10 @@ import updater
 HERE = os.path.dirname(os.path.abspath(__file__))
 load_dotenv(os.path.join(HERE, ".env"))
 
-MODEL = os.environ.get("OPENAI_IMAGE_MODEL", "chatgpt-image-latest")
 MAX_UPLOAD_BYTES = 25 * 1024 * 1024
 MAX_PROMPT_CHARS = 4000
 SIZES = {"auto", "1024x1024", "1536x1024", "1024x1536"}
 ORIGINS = [o.strip() for o in os.environ.get("ALLOWED_ORIGINS", "http://localhost:8080").split(",") if o.strip()]
-
-
-def default_client() -> Any:
-    """The OpenAI client, or a 503 when no key is set (nothing is faked)."""
-    key = os.environ.get("OPENAI_API_KEY", "").strip()
-    if not key:
-        raise HTTPException(503, "OPENAI_API_KEY is not set in backend/.env")
-    from openai import OpenAI
-
-    return OpenAI(api_key=key)
 
 
 # The answer to a request the user stopped; the page matches it (src/meme-app/ended.js) and
@@ -158,14 +148,24 @@ async def no_cage_requests(request: Request, call_next: Callable[[Request], Any]
 
 
 @app.middleware("http")
+async def brain_takes_json_only(request: Request, call_next: Callable[[Request], Any]) -> Any:
+    """The brain's requests are JSON text only: a form or a file (a photo) is refused before
+    it is read, and what was sent is not echoed back."""
+    if (request.method == "POST" and request.url.path == "/api/brain"
+            and request.headers.get("content-type", "").split(";")[0].strip().lower() != "application/json"):
+        from fastapi.responses import JSONResponse
+
+        return JSONResponse({"detail": "beyne yalnızca JSON yazı gönderilir, dosya ya da fotoğraf değil"}, status_code=422)
+    return await call_next(request)
+
+
+@app.middleware("http")
 async def no_stale_pages(request: Request, call_next: Callable[[Request], Any]) -> Any:
     """The browser must check for a newer page and script on every load, or after an update
     it keeps running the old ones from its cache."""
     response = await call_next(request)
     response.headers.setdefault("Cache-Control", "no-cache")
     return response
-# Tests replace this to avoid real (paid) calls.
-app.state.client_factory: Callable[[], Any] = default_client
 # The on-this-computer models; tests replace it as well.
 app.state.local = local_client
 app.state.env_path = os.path.join(HERE, ".env")
@@ -173,18 +173,13 @@ app.state.env_path = os.path.join(HERE, ".env")
 app.state.popen = subprocess.Popen
 app.state.startfile = getattr(os, "startfile", None)
 app.state.setup = None
-if os.environ.get("AI_PROVIDER", "").strip().lower() == "local":
-    local_client.prepare()
+local_client.prepare()
 
 
 def provider() -> str:
-    """openai or local. backend/.env is read again each time, so a running app follows a
-    setup that switched it."""
-    value = os.environ.get("AI_PROVIDER", "")
-    path = app.state.env_path
-    if path and os.path.isfile(path):
-        value = dotenv_values(path).get("AI_PROVIDER") or value
-    return "local" if (value or "").strip().lower() == "local" else "openai"
+    """Always local: images are made only on this computer. An old AI_PROVIDER=openai in
+    backend/.env changes nothing, so a photo can never reach OpenAI."""
+    return "local"
 
 
 def local_engine() -> Any:
@@ -265,43 +260,19 @@ async def read_png(upload: UploadFile, what: str) -> tuple[bytes, tuple[int, int
     return data, img.size, img
 
 
-def first_image(result: Any) -> dict[str, str]:
-    data = getattr(result, "data", None) or []
-    b64 = getattr(data[0], "b64_json", None) if data else None
-    if not b64:
-        raise HTTPException(502, "the image service returned no image")
-    return {"image": b64}
-
-
-def call(fn: Callable[[], Any]) -> Any:
-    """Runs an API call, turning its failure into a 502 with the service's message."""
-    try:
-        return fn()
-    except HTTPException:
-        raise
-    except Exception as e:  # the SDK raises many error types; report them, don't crash
-        raise HTTPException(502, f"image service error: {e}") from e
-
-
 @app.get("/api/health")
 def health() -> dict[str, Any]:
-    key = bool(os.environ.get("OPENAI_API_KEY", "").strip())
-    if provider() == "local":
-        info = app.state.local.describe()
-        memory = {"ram_gb": round(local_ai.total_ram_gb(), 1), "page_file_gb": local_ai.page_file_gb()}
-        return {"ok": True, "provider": "local", "ready": info["ready"], "device": info["device"], "model": info["model"], "card": info.get("card"), "key_configured": key,
-                "version": updater.current(), **memory}
-    return {"ok": True, "provider": "openai", "ready": key, "model": MODEL, "key_configured": key, "version": updater.current()}
+    info = app.state.local.describe()
+    memory = {"ram_gb": round(local_ai.total_ram_gb(), 1), "page_file_gb": local_ai.page_file_gb()}
+    return {"ok": True, "provider": "local", "ready": info["ready"], "device": info["device"], "model": info["model"],
+            "card": info.get("card"), "version": updater.current(), **memory}
 
 
 @app.post("/api/generate")
 def generate(req: GenerateRequest) -> dict[str, str]:
     prompt, size = check_prompt(req.prompt), check_size(req.size)
-    if provider() == "local":
-        engine = local_engine()
-        return local_call(lambda: engine.generate(prompt, size))
-    client = app.state.client_factory()
-    return first_image(call(lambda: client.images.generate(model=MODEL, prompt=prompt, size=size, n=1)))
+    engine = local_engine()
+    return local_call(lambda: engine.generate(prompt, size))
 
 
 @app.post("/api/edit")
@@ -316,35 +287,27 @@ async def edit(
     keep_print: bool = Form(False),
 ) -> dict[str, str]:
     prompt, size = check_prompt(prompt), check_size(size)
-    image_bytes, image_size, image_img = await read_png(image, "image")
-    kwargs: dict[str, Any] = {"model": MODEL, "prompt": prompt, "size": size, "n": 1}
+    _, image_size, image_img = await read_png(image, "image")
     mask_img = None
     if mask is not None:
-        mask_bytes, mask_size, mask_img = await read_png(mask, "mask")
+        _, mask_size, mask_img = await read_png(mask, "mask")
         if mask_size != image_size:
             raise HTTPException(422, f"mask is {mask_size[0]}x{mask_size[1]} but image is {image_size[0]}x{image_size[1]}")
         if "A" not in mask_img.getbands():
             raise HTTPException(422, "mask needs an alpha channel (transparent = area to edit)")
-        kwargs["mask"] = ("mask.png", mask_bytes, "image/png")
-    if provider() == "local":
-        engine = local_engine()
-        # keep_lines (older pages) is "person"; lines names the mode (local_ai.LINE_MODES).
-        line_mode: bool | str = lines if lines in local_ai.LINE_MODES else "person" if keep_lines else False
-        if strength is not None and not 0.3 <= strength <= 1.0:
-            raise HTTPException(422, "strength must be between 0.3 and 1.0")
-        return await run_in_threadpool(local_call, lambda: engine.edit(prompt, image_img, mask_img, strength, line_mode, keep_print))
-    kwargs["image"] = ("image.png", image_bytes, "image/png")
-    client = app.state.client_factory()
-    return first_image(call(lambda: client.images.edit(**kwargs)))
+    engine = local_engine()
+    # keep_lines (older pages) is "person"; lines names the mode (local_ai.LINE_MODES).
+    line_mode: bool | str = lines if lines in local_ai.LINE_MODES else "person" if keep_lines else False
+    if strength is not None and not 0.3 <= strength <= 1.0:
+        raise HTTPException(422, "strength must be between 0.3 and 1.0")
+    return await run_in_threadpool(local_call, lambda: engine.edit(prompt, image_img, mask_img, strength, line_mode, keep_print))
 
 
 @app.post("/api/sharpen")
 async def sharpen(image: UploadFile = File(...)) -> dict[str, str]:
     """The picture made sharper on this computer by a super-resolution network (twice as big
-    when it is small). Local mode only."""
+    when it is small)."""
     _, _, img = await read_png(image, "image")
-    if provider() != "local":
-        raise HTTPException(400, "netleştirme sadece bilgisayarındaki yapay zekâyla çalışır (sharpening needs AI_PROVIDER=local)")
     engine = local_engine()
     return await run_in_threadpool(local_call, lambda: engine.sharpen(img))
 
@@ -355,7 +318,7 @@ async def meaning_of(request: Request, text: str = Form(...)) -> dict[str, Any]:
     (meaning.py): {"match": {"route", "say", "score"}} or {"match": null}. Never an error: when
     it can't be done the request just goes on as before."""
     check_own_origin(request)
-    if provider() != "local" or not app.state.local.available() or len(text) > MAX_PROMPT_CHARS:
+    if not app.state.local.available() or len(text) > MAX_PROMPT_CHARS:
         return {"match": None}
     try:
         return {"match": await run_in_threadpool(app.state.local.meaning, text)}
@@ -369,7 +332,7 @@ async def erase_part(request: Request, image: UploadFile = File(...), mask: Uplo
                      where: str = Form("all")) -> dict[str, str]:
     """A part of the photo taken away and filled in as if it had never been there (erase.py):
     the painted part of mask (transparent = erase, as for /api/edit), or with no mask the meme
-    caption found at the top, the bottom or anywhere. Local mode only."""
+    caption found at the top, the bottom or anywhere."""
     check_own_origin(request)
     if where not in erase.WHERE:
         raise HTTPException(422, "where must be top, bottom or all")
@@ -381,8 +344,6 @@ async def erase_part(request: Request, image: UploadFile = File(...), mask: Uplo
             raise HTTPException(422, f"mask is {mask_size[0]}x{mask_size[1]} but image is {image_size[0]}x{image_size[1]}")
         if "A" not in mask_img.getbands():
             raise HTTPException(422, "mask needs an alpha channel (transparent = area to erase)")
-    if provider() != "local":
-        raise HTTPException(400, "silme sadece bilgisayarındaki yapay zekâyla çalışır (erasing needs AI_PROVIDER=local)")
     engine = local_engine()
     return await run_in_threadpool(local_call, lambda: engine.erase(img, mask_img, where))
 
@@ -392,7 +353,7 @@ async def expression(image: UploadFile = File(...), expression: str = Form(...),
                      level: str = Form("")) -> dict[str, Any]:
     """image with a face (the biggest, or the one at `person`) given another expression
     (local_ai.EXPRESSIONS: sleepy, surprised, angry, ...), the person kept; level "less" or
-    "more". Local mode only."""
+    "more"."""
     if expression not in local_ai.EXPRESSIONS:
         raise HTTPException(422, "expression must be one of " + ", ".join(local_ai.EXPRESSIONS))
     if person not in faceswap.PLACES:
@@ -400,8 +361,6 @@ async def expression(image: UploadFile = File(...), expression: str = Form(...),
     if level not in local_ai.EXPRESSION_STRENGTH:
         raise HTTPException(422, "level must be less, more or empty")
     _, _, img = await read_png(image, "image")
-    if provider() != "local":
-        raise HTTPException(400, "ifade değiştirme sadece bilgisayarındaki yapay zekâyla çalışır (needs AI_PROVIDER=local)")
     engine = local_engine()
     return await run_in_threadpool(local_call, lambda: engine.express(img, expression, person or None, level))
 
@@ -425,7 +384,7 @@ async def swap(image: UploadFile = File(...), face: UploadFile | None = File(Non
     hair_photo: a photo whose hair goes on the new head (mode "swap", faceswap.put_hair).
     edit_prompt: what the new head should look like, in the user's words ("doğal cilt dokusu");
     added to the model's own prompt, never in place of it, and not used by paste or the preview,
-    which draw nothing. Local mode only. The answer's "advice" says what would make a better
+    which draw nothing. The answer's "advice" says what would make a better
     result; "prompt_used" what the model was told (in English), when edit_prompt was used."""
     if mode not in local_ai.SWAP_MODES:
         raise HTTPException(422, "mode must be swap, paste or head")
@@ -453,8 +412,6 @@ async def swap(image: UploadFile = File(...), face: UploadFile | None = File(Non
         raise HTTPException(422, "face is needed (or source_person, a face in image)")
     more = [(await read_png(m, "more_faces"))[2] for m in more_faces or []]
     hair_img = (await read_png(hair_photo, "hair_photo"))[2] if hair_photo is not None else None
-    if provider() != "local":
-        raise HTTPException(400, "yüz değiştirme sadece bilgisayarındaki yapay zekâyla çalışır (face swap needs AI_PROVIDER=local)")
     engine = local_engine()
     return await run_in_threadpool(local_call, lambda: engine.swap(img, face_img, everyone, mode, person or None,
                                                                    source_person or None, both, adjust, preview,
@@ -529,7 +486,7 @@ async def effect(image: UploadFile = File(...), effect: str = Form(...), strengt
                  other: UploadFile | None = File(None), other_first: bool = Form(False), labels: str = Form(""),
                  colour: str = Form("white"), ratio: str = Form("1:1")) -> dict[str, Any]:
     """`image` with a fixed look (effects.LOOKS) or put together with `other`, framed or
-    shaped (LAYOUTS); see effects.py. On this computer's processor, with any provider."""
+    shaped (LAYOUTS); see effects.py. On this computer's processor."""
     if effect not in effects.LOOKS and effect not in LAYOUTS:
         raise HTTPException(422, f"effect must be one of {sorted(effects.LOOKS) + sorted(LAYOUTS)}")
     if not 1 <= strength <= 10:
@@ -601,8 +558,6 @@ async def tune_start(request: Request, mode: str = Form(...), trials: int = Form
     if not local_ai.hair_ok(hair):
         raise HTTPException(422, "hair must be style:colour from the app's choices")
     state = app.state.tuning
-    if provider() != "local":
-        raise HTTPException(422, "eğitim modu yalnızca bilgisayarında çalışan yapay zekâ ile çalışır")
     if state["running"]:
         raise HTTPException(409, "bir eğitim zaten sürüyor")
     if mode not in tuning.SPACES:
@@ -890,7 +845,7 @@ def brain_save(request: Request, key: str | None = Form(None), model: str | None
 def cancel(request: Request) -> dict[str, Any]:
     """Stops the picture (or training) being made on this computer: its worker is ended."""
     check_own_origin(request)
-    stop = getattr(app.state.local, "cancel", None) if provider() == "local" else None
+    stop = getattr(app.state.local, "cancel", None)
     return {"cancelled": bool(stop and stop())}
 
 
@@ -939,7 +894,7 @@ def disk_delete_model(body: DiskModel, request: Request) -> dict[str, Any]:
 @app.get("/api/progress")
 def progress() -> dict[str, Any]:
     """How far the picture being made on this computer is (for the page's progress bar)."""
-    if provider() != "local" or not hasattr(app.state.local, "progress"):
+    if not hasattr(app.state.local, "progress"):
         return {"busy": False, "stage": None, "step": 0, "steps": 0, "seconds": 0}
     return app.state.local.progress()
 

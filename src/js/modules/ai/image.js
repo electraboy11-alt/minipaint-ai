@@ -108,7 +108,7 @@ class Ai_image_class {
 			var where = j.provider === 'local' ? ' on this computer, ' + j.device : '';
 			if (ready) alertify.success('AI backend ready (' + j.model + where + ').');
 			else if (j.provider === 'local') alertify.warning('AI backend answers, but the local AI packages are not installed: run setup_local_ai.py.');
-			else alertify.warning('AI backend answers, but OPENAI_API_KEY is not set in backend/.env.');
+			else alertify.warning('AI backend answers, but the AI is not ready yet.');
 		} catch (e) {
 			alertify.error('AI backend not reachable at ' + this.backend_url());
 		}

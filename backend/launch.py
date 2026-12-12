@@ -72,8 +72,8 @@ def ensure_env() -> None:
     env = os.path.join(HERE, ".env")
     if not os.path.exists(env):
         shutil.copyfile(os.path.join(HERE, ".env.example"), env)
-        print(f"\n{env} oluşturuldu. Yapay zekâ için içine OPENAI_API_KEY=... satırını yaz ve uygulamayı yeniden başlat.")
-        print("Meme yazısı anahtar olmadan da çalışır.\n")
+        print(f"\n{env} oluşturuldu. Yapay zekâ bilgisayarında çalışır: sayfadaki kurulum düğmesine bas.")
+        print("Meme yazısı kurulumsuz da çalışır.\n")
 
 
 def app_browser() -> str | None:

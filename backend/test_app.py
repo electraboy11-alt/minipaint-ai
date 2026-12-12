@@ -1,7 +1,7 @@
-"""Backend tests. The OpenAI client is replaced by a fake: no network, no cost."""
+"""Backend tests. The models on this computer are replaced by a fake: no network, no model."""
 
 import io
-from types import SimpleNamespace
+import re
 
 import pytest
 from fastapi.testclient import TestClient
@@ -16,85 +16,9 @@ def png(w: int, h: int, mode: str = "RGBA") -> bytes:
     return buf.getvalue()
 
 
-class FakeImages:
-    def __init__(self) -> None:
-        self.calls: list[tuple[str, dict]] = []
-
-    def _reply(self):
-        return SimpleNamespace(data=[SimpleNamespace(b64_json="QUJD")])
-
-    def generate(self, **kw):
-        self.calls.append(("generate", kw))
-        return self._reply()
-
-    def edit(self, **kw):
-        self.calls.append(("edit", kw))
-        return self._reply()
-
-
-@pytest.fixture
-def fake():
-    images = FakeImages()
-    backend.app.state.client_factory = lambda: SimpleNamespace(images=images)
-    yield images
-    backend.app.state.client_factory = backend.default_client
-
-
 client = TestClient(backend.app)
 # A developer's own backend/.env must not change the tests.
 backend.app.state.env_path = None
-
-
-def test_generate_returns_the_image(fake):
-    r = client.post("/api/generate", json={"prompt": "a cat in sunglasses"})
-    assert r.status_code == 200 and r.json()["image"]
-    assert fake.calls[0][0] == "generate"
-
-
-def test_edit_sends_image_and_mask(fake):
-    files = {"image": ("i.png", png(8, 8), "image/png"), "mask": ("m.png", png(8, 8), "image/png")}
-    r = client.post("/api/edit", data={"prompt": "add a hat"}, files=files)
-    assert r.status_code == 200
-    kind, kw = fake.calls[0]
-    assert kind == "edit" and "mask" in kw and "image" in kw
-
-
-def test_mask_of_another_size_is_refused(fake):
-    files = {"image": ("i.png", png(8, 8), "image/png"), "mask": ("m.png", png(4, 8), "image/png")}
-    assert client.post("/api/edit", data={"prompt": "x"}, files=files).status_code == 422
-    assert not fake.calls
-
-
-def test_mask_without_alpha_is_refused(fake):
-    files = {"image": ("i.png", png(8, 8), "image/png"), "mask": ("m.png", png(8, 8, "RGB"), "image/png")}
-    assert client.post("/api/edit", data={"prompt": "x"}, files=files).status_code == 422
-
-
-def test_non_png_and_empty_prompt_are_refused(fake):
-    jpg = io.BytesIO()
-    Image.new("RGB", (8, 8)).save(jpg, format="JPEG")
-    files = {"image": ("i.jpg", jpg.getvalue(), "image/jpeg")}
-    assert client.post("/api/edit", data={"prompt": "x"}, files=files).status_code == 422
-    assert client.post("/api/generate", json={"prompt": "   "}).status_code == 422
-    assert not fake.calls
-
-
-def test_missing_key_is_reported_not_faked(monkeypatch):
-    monkeypatch.delenv("OPENAI_API_KEY", raising=False)
-    r = client.post("/api/generate", json={"prompt": "a dog"})
-    assert r.status_code == 503 and "OPENAI_API_KEY" in r.json()["detail"]
-
-
-def test_service_errors_become_502():
-    def boom(**_):
-        raise RuntimeError("quota exceeded")
-
-    backend.app.state.client_factory = lambda: SimpleNamespace(images=SimpleNamespace(generate=boom))
-    try:
-        r = client.post("/api/generate", json={"prompt": "a dog"})
-        assert r.status_code == 502 and "quota" in r.json()["detail"]
-    finally:
-        backend.app.state.client_factory = backend.default_client
 
 
 def test_pages_are_served_but_not_the_secrets():
@@ -160,21 +84,58 @@ class FakeLocal:
 
 
 @pytest.fixture
-def local(monkeypatch, fake):
-    monkeypatch.setenv("AI_PROVIDER", "local")
+def local():
     engine = FakeLocal()
     backend.app.state.local = engine
     yield engine
     backend.app.state.local = backend.local_client
 
 
-def test_local_provider_does_not_call_openai(local, fake):
-    assert client.get("/api/health").json()["provider"] == "local"
-    assert client.post("/api/generate", json={"prompt": "a cat"}).status_code == 200
+def test_images_are_made_here_and_edits_are_checked_first(local):
+    assert client.post("/api/generate", json={"prompt": "a cat"}).json()["image"]
     files = {"image": ("i.png", png(8, 6), "image/png"), "mask": ("m.png", png(8, 6), "image/png")}
     assert client.post("/api/edit", data={"prompt": "a hat"}, files=files).status_code == 200
     assert [c[0] for c in local.calls] == ["generate", "edit"] and local.calls[1][3]
-    assert not fake.calls
+    bad = [{"image": ("i.png", png(8, 8), "image/png"), "mask": ("m.png", png(4, 8), "image/png")},
+           {"image": ("i.png", png(8, 8), "image/png"), "mask": ("m.png", png(8, 8, "RGB"), "image/png")}]
+    jpg = io.BytesIO()
+    Image.new("RGB", (8, 8)).save(jpg, format="JPEG")
+    bad.append({"image": ("i.jpg", jpg.getvalue(), "image/jpeg")})
+    for files in bad:
+        assert client.post("/api/edit", data={"prompt": "x"}, files=files).status_code == 422
+    assert client.post("/api/generate", json={"prompt": "   "}).status_code == 422
+    assert len(local.calls) == 2
+
+
+def test_an_old_openai_setting_changes_nothing_and_no_photo_can_reach_openai(local, tmp_path, monkeypatch):
+    """The OpenAI path is gone: AI_PROVIDER=openai, in the environment or in backend/.env,
+    still makes everything here, and no backend file can call OpenAI."""
+    import pathlib
+
+    monkeypatch.setenv("AI_PROVIDER", "openai")
+    monkeypatch.setenv("OPENAI_API_KEY", "sk-test")
+    env = tmp_path / ".env"
+    env.write_text("AI_PROVIDER=openai\n")
+    backend.app.state.env_path = str(env)
+    try:
+        assert client.get("/api/health").json()["provider"] == "local"
+        image = ("i.png", png(8, 6), "image/png")
+        assert client.post("/api/generate", json={"prompt": "a cat"}).status_code == 200
+        assert client.post("/api/edit", data={"prompt": "a hat"}, files={"image": image}).status_code == 200
+        assert client.post("/api/sharpen", files={"image": image}).status_code == 200
+        assert client.post("/api/swap", files={"image": image, "face": ("f.png", png(4, 4), "image/png")}).status_code == 200
+        assert client.post("/api/expression", files={"image": image}, data={"expression": "sleepy"}).status_code == 200
+        assert client.post("/api/erase", files={"image": image}).status_code == 200
+        assert client.post("/api/meaning", data={"text": "spor salonundan çıkmış gibi"}).json()["match"]
+    finally:
+        backend.app.state.env_path = None
+    assert [c[0] for c in local.calls] == ["generate", "edit", "sharpen", "swap", "expression", "erase", "meaning"]
+    here = pathlib.Path(backend.__file__).parent
+    code = [p for p in here.glob("*.py") if not p.name.startswith("test_")]
+    for path in code + [here / "requirements.txt", here / "requirements-local.txt"]:
+        text = path.read_text(encoding="utf-8").lower()
+        assert not re.search(r"^\s*(from openai\b|import openai\b|openai[<>=~ ]|openai$)", text, re.M), path.name
+        assert "api.openai.com" not in text, path.name
 
 
 def test_local_provider_without_packages_says_so(local):
@@ -192,19 +153,6 @@ def test_local_model_failure_becomes_502(local):
     local.generate = boom
     r = client.post("/api/generate", json={"prompt": "a cat"})
     assert r.status_code == 502 and "belleği" in r.json()["detail"]
-
-
-def test_provider_follows_env_file_while_running(tmp_path, monkeypatch):
-    monkeypatch.delenv("AI_PROVIDER", raising=False)
-    env = tmp_path / ".env"
-    env.write_text("AI_PROVIDER=openai\n")
-    backend.app.state.env_path = str(env)
-    try:
-        assert client.get("/api/health").json()["provider"] == "openai"
-        env.write_text("AI_PROVIDER=local\n")
-        assert client.get("/api/health").json()["provider"] == "local"
-    finally:
-        backend.app.state.env_path = None
 
 
 def test_setup_starts_only_from_the_apps_own_page():
@@ -344,24 +292,21 @@ def test_packages_added_by_an_update_are_installed_once_on_start(tmp_path, monke
     assert len(calls) == 1 and calls[0][-2:] == ["-r", str(tmp_path / "requirements.txt")]
 
 
-def test_sharpening_runs_on_this_computer_only(local, fake, monkeypatch):
+def test_sharpening_runs_on_this_computer(local):
     files = {"image": ("i.png", png(8, 6), "image/png")}
     assert client.post("/api/sharpen", files=files).status_code == 200
     assert local.calls == [("sharpen", (8, 6))]
-    monkeypatch.setenv("AI_PROVIDER", "openai")
-    r = client.post("/api/sharpen", files={"image": ("i.png", png(8, 6), "image/png")})
-    assert r.status_code == 400 and not fake.calls
 
 
-def test_a_request_is_matched_by_meaning_here_and_never_fails_the_page(local, fake, monkeypatch):
+def test_a_request_is_matched_by_meaning_here_and_never_fails_the_page(local, monkeypatch):
     assert client.post("/api/meaning", data={"text": "spor salonundan çıkmış gibi"}).json()["match"]["say"] == "kaslı yap"
     assert client.post("/api/meaning", data={"text": "çök"}).json() == {"match": None}
-    monkeypatch.setenv("AI_PROVIDER", "openai")
+    local.ready = False
     assert client.post("/api/meaning", data={"text": "x"}).json() == {"match": None}
     assert [c[0] for c in local.calls] == ["meaning", "meaning"]
 
 
-def test_erasing_takes_the_painted_part_or_the_caption_where_asked(local, fake):
+def test_erasing_takes_the_painted_part_or_the_caption_where_asked(local):
     image = ("i.png", png(8, 6), "image/png")
     assert client.post("/api/erase", files={"image": image}, data={"where": "top"}).status_code == 200
     assert client.post("/api/erase", files={"image": image, "mask": ("m.png", png(8, 6), "image/png")}).status_code == 200
@@ -370,7 +315,7 @@ def test_erasing_takes_the_painted_part_or_the_caption_where_asked(local, fake):
     assert local.calls == [("erase", (8, 6), False, "top"), ("erase", (8, 6), True, "all")]
 
 
-def test_a_face_swap_runs_on_this_computer_and_says_plainly_when_there_is_no_face(local, fake, monkeypatch):
+def test_a_face_swap_runs_on_this_computer_and_says_plainly_when_there_is_no_face(local, monkeypatch):
     files = {"image": ("i.png", png(8, 6), "image/png"), "face": ("f.png", png(4, 4), "image/png")}
     assert client.post("/api/swap", files=files, data={"everyone": "true", "mode": "paste"}).status_code == 200
     assert local.calls == [("swap", (8, 6), (4, 4), True, "paste", None, None, False)]
@@ -389,21 +334,17 @@ def test_a_face_swap_runs_on_this_computer_and_says_plainly_when_there_is_no_fac
     local.calls.clear()
     r = client.post("/api/swap", files={"image": ("i.png", png(8, 6), "image/png"), "face": ("f.png", png(1, 1), "image/png")})
     assert r.status_code == 422 and r.json()["detail"] == "yüz fotoğrafında yüz bulamadım"
-    monkeypatch.setenv("AI_PROVIDER", "openai")
-    assert client.post("/api/swap", files=files).status_code == 400 and not fake.calls
 
 
-def test_an_expression_is_changed_on_this_computer_and_only_one_it_knows(local, fake, monkeypatch):
+def test_an_expression_is_changed_on_this_computer_and_only_one_it_knows(local, monkeypatch):
     files = {"image": ("i.png", png(8, 6), "image/png")}
     r = client.post("/api/expression", files=files, data={"expression": "sleepy", "person": "right", "level": "less"})
     assert r.status_code == 200 and local.calls[-1] == ("expression", (8, 6), "sleepy", "right", "less")
     for bad in ({"expression": "evil"}, {"expression": "sleepy", "level": "max"}, {"expression": "sleepy", "person": "behind"}):
         assert client.post("/api/expression", files=files, data=bad).status_code == 422
-    monkeypatch.setenv("AI_PROVIDER", "openai")
-    assert client.post("/api/expression", files=files, data={"expression": "sleepy"}).status_code == 400 and not fake.calls
 
 
-def test_more_photos_of_the_person_and_their_hair_reach_the_swap_and_advice_comes_back(local, fake):
+def test_more_photos_of_the_person_and_their_hair_reach_the_swap_and_advice_comes_back(local):
     files = [("image", ("i.png", png(8, 6), "image/png")), ("face", ("f.png", png(4, 4), "image/png")),
              ("more_faces", ("m1.png", png(5, 5), "image/png")), ("more_faces", ("m2.png", png(6, 6), "image/png"))]
     r = client.post("/api/swap", files=files + [("hair_photo", ("h.png", png(7, 7), "image/png"))],
@@ -415,7 +356,7 @@ def test_more_photos_of_the_person_and_their_hair_reach_the_swap_and_advice_come
     assert client.post("/api/swap", files=many).status_code == 422
 
 
-def test_a_look_asked_for_reaches_the_swap_and_what_the_model_was_told_comes_back(local, fake):
+def test_a_look_asked_for_reaches_the_swap_and_what_the_model_was_told_comes_back(local):
     files = [("image", ("i.png", png(8, 6), "image/png")), ("face", ("f.png", png(4, 4), "image/png"))]
     r = client.post("/api/swap", files=files, data={"edit_prompt": "  doğal   cilt dokusu "})
     assert r.status_code == 200 and local.edit_prompt == "doğal cilt dokusu"
@@ -445,7 +386,7 @@ def test_a_photo_is_measured_here_for_the_brain(monkeypatch):
     assert (j["width"], j["height"]) == (320, 240) and len(j["faces"]) == 1 and j["faces"][0]["place"] == ""
 
 
-def test_how_alike_a_swapped_face_came_out_comes_back_with_it(local, fake, monkeypatch):
+def test_how_alike_a_swapped_face_came_out_comes_back_with_it(local, monkeypatch):
     monkeypatch.setattr(local, "swap", lambda *a, **k: (png(8, 6), "", [], {"arcface": 70.2, "sface": 81.0}))
     files = [("image", ("i.png", png(8, 6), "image/png")), ("face", ("f.png", png(4, 4), "image/png"))]
     r = client.post("/api/swap", files=files)

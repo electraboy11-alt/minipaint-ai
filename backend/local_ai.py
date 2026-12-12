@@ -551,7 +551,8 @@ def english(prompt: str) -> str:
         text = next(done)
     else:
         text = ", ".join(next(done) or p if t else p for p, t in zip(pieces, turkish))
-    _note(f"translated {prompt!r} -> {text!r}")
+    # The words stay out of launch.log (they are the user's): only how long they were.
+    _note(f"translated a prompt of {len(prompt)} characters into {len(text)}")
     _translations[prompt] = text or prompt
     if len(_translations) > 128:  # bounded: repeated commands stay instant without unbounded growth
         _translations.pop(next(iter(_translations)))
@@ -2302,7 +2303,7 @@ def fit_prompt(pipe: Any, text: str) -> str:
         terms.pop()
     fitted = ", ".join(terms)
     if fitted != ", ".join(t.strip() for t in text.split(",") if t.strip()):
-        _note(f"prompt cut to the model's {limit} tokens: {fitted[-60:]!r}")
+        _note(f"prompt cut to the model's {limit} tokens ({len(terms)} parts kept)")
     return fitted
 
 

@@ -1709,7 +1709,7 @@ const healthChecked = (async () => {
 	let text;
 	if (!j) text = 'Yapay zekâ sunucusuna ulaşılamadı (' + backendUrl() + '). Meme yazısı (Aa) yine çalışır.';
 	else if (localAI) text = 'Bilgisayarındaki yapay zekâ henüz kurulu değil. Aşağıdaki düğmeyle kurabilirsin. Meme yazısı (Aa) kurulumsuz da çalışır.';
-	else text = 'Yapay zekâ henüz hazır değil. Bilgisayarında çalıştırmak için aşağıdaki düğmeye bas (anahtar ve ücret gerekmez). Ya da OpenAI kullanmak için backend/.env dosyasına OPENAI_API_KEY=... yaz. Meme yazısı (Aa) yine çalışır.';
+	else text = 'Yapay zekâ henüz hazır değil. Bilgisayarında çalıştırmak için aşağıdaki düğmeye bas (anahtar ve ücret gerekmez). Meme yazısı (Aa) yine çalışır.';
 	showError(el, text);
 	if (j) setupButton(el);
 	empty.hidden = false;

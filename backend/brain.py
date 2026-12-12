@@ -52,6 +52,14 @@ KEY_FORMAT = re.compile(r"^[A-Za-z0-9_.\-]{30,200}$")
 MODEL_INFO = "https://generativelanguage.googleapis.com/v1beta/models/{model}"
 MODEL_FORMAT = re.compile(r"^[a-z0-9][a-z0-9.\-]{2,60}$")
 HERE = os.path.dirname(os.path.abspath(__file__))
+# The only place requests go, and only these methods (_guarded).
+GOOGLE = "https://generativelanguage.googleapis.com/v1beta/models/"
+METHODS = ("GET", "POST")
+# A picture pasted into text: a data: URL, or a long run of base64 (_clean takes them out).
+DATA_URL = re.compile(r"data:[a-z]+/[a-z0-9.+\-]+;base64,[A-Za-z0-9+/=_\-]*", re.I)
+LONG_BLOB = re.compile(r"[A-Za-z0-9+/=_\-]{200,}")
+# Parts that would carry a file or a picture; never in a request (_guarded refuses them).
+FILE_PARTS = {"inlineData", "inline_data", "fileData", "file_data"}
 
 
 class BrainError(Exception):
@@ -382,11 +390,55 @@ def _count(env_path: str) -> None:
         pass  # a count not saved is no reason to fail the request
 
 
+def _clean(text: Any, limit: int) -> str:
+    """Text from the page made safe to send: a picture pasted into it (a data: URL or a long
+    base64 run) is taken out, then it is cut to `limit` characters."""
+    text = DATA_URL.sub("[görsel çıkarıldı]", str(text))
+    return LONG_BLOB.sub("[uzun veri çıkarıldı]", text)[:limit]
+
+
+def _check_body(value: Any, key: str = "") -> None:
+    """Raises BrainError when the request would carry a file or a picture: a file part, or a
+    data:image URL anywhere in it. A last check after _clean: none should ever be there."""
+    if isinstance(value, dict):
+        for k, v in value.items():
+            if k in FILE_PARTS:
+                raise BrainError("answer", "isteğe dosya eklenemez; beyne yalnızca yazı gider")
+            _check_body(v, k)
+    elif isinstance(value, list):
+        for v in value:
+            _check_body(v, key)
+    elif isinstance(value, str) and key != "thoughtSignature" and "data:image" in value.lower():
+        raise BrainError("answer", "isteğe görsel eklenemez; beyne yalnızca yazı gider")
+
+
+def _guarded(post: Callable[[str, dict[str, str], dict[str, Any]], tuple[int, Any]]) -> Callable[..., tuple[int, Any]]:
+    """post, but only to Google's Gemini models and only with a body that carries no file or
+    picture (_check_body)."""
+    def send(url: str, headers: dict[str, str], body: dict[str, Any]) -> tuple[int, Any]:
+        _check_url("POST", url)
+        _check_body(body)
+        return post(url, headers, body)
+    return send
+
+
+def _check_url(method: str, url: str) -> None:
+    """Raises BrainError unless url is a Gemini model (MODEL_INFO) or its generateContent (API)."""
+    rest = url[len(GOOGLE):] if url.startswith(GOOGLE) else ""
+    model = rest.removesuffix(":generateContent")
+    if method not in METHODS or not MODEL_FORMAT.fullmatch(model):
+        raise BrainError("answer", "beyin yalnızca Google'ın Gemini adresine istek gönderebilir")
+
+
 def _http(method: str, url: str, headers: dict[str, str], body: dict[str, Any] | None = None) -> tuple[int, Any]:
     """One request with the standard library (nothing else to install); (status, parsed JSON
     answer or None). Raises BrainError("offline") when Google is not reached."""
     import urllib.error
     import urllib.request
+
+    _check_url(method, url)
+    if body is not None:
+        _check_body(body)
 
     data = None if body is None else json.dumps(body).encode("utf-8")
     req = urllib.request.Request(url, data=data, method=method, headers=headers)
@@ -432,10 +484,14 @@ def default_post(url: str, headers: dict[str, str], body: dict[str, Any]) -> tup
 
 
 def _facts(context: dict[str, Any]) -> str:
-    photos = int(context.get("photos") or 0)
+    def count(v: Any) -> int:
+        return min(int(v), 99) if isinstance(v, (int, float)) and not isinstance(v, bool) and v > 0 else 0
+
+    photos = count(context.get("photos"))
     parts = [f"Fotoğraf sayısı: {photos}." if photos else "Fotoğraf yok."]
     if photos:
-        parts.append("Düzenlenen fotoğraf: " + (f"{int(context['current'])}. fotoğraf." if context.get("current") else "son sonuç."))
+        current = count(context.get("current"))
+        parts.append("Düzenlenen fotoğraf: " + (f"{current}. fotoğraf." if current else "son sonuç."))
     parts.append("Yüz fotoğrafı eklendi." if context.get("face_photo") else "Yüz fotoğrafı eklenmedi.")
     look = context.get("look") if isinstance(context.get("look"), dict) else {}
     for key, what in (("current", "Düzenlenen fotoğraf"), ("face", "Yüz fotoğrafı")):
@@ -444,9 +500,9 @@ def _facts(context: dict[str, Any]) -> str:
     results = [r for r in (context.get("results") or []) if isinstance(r, dict)][-MAX_RESULTS:]
     if results:
         parts.append("Son adımlar: " + " ".join(_result(r) for r in results))
-    names = [str(n)[:60] for n in (context.get("recipes") or []) if str(n).strip()][:50]
+    names = [_clean(n, 60) for n in (context.get("recipes") or []) if str(n).strip()][:50]
     parts.append("Kayıtlı tarifler: " + ", ".join(names) + "." if names else "Kayıtlı tarif yok.")
-    tools = [str(n)[:120] for n in (context.get("tools") or [])][:drawops.MAX_TOOLS]
+    tools = [_clean(n, 120) for n in (context.get("tools") or [])][:drawops.MAX_TOOLS]
     parts.append("Kayıtlı araçlar (use_tool): " + "; ".join(tools) + "." if tools else "Kayıtlı araç yok.")
     return " ".join(parts)
 
@@ -457,12 +513,12 @@ MAX_RESULTS = 3  # the last steps told to the brain
 def _result(r: dict[str, Any]) -> str:
     """One step's outcome (from the page) in a few words: what, worked or failed and why,
     what was said under it, how alike a new face came out."""
-    what = str(r.get("what") or "adım")[:120]
+    what = _clean(r.get("what") or "adım", 120)
     said = [f"“{what}”: " + ("yapıldı" if r.get("ok") else "olmadı")]
     if r.get("error"):
-        said.append("hata: " + str(r["error"])[:200])
+        said.append("hata: " + _clean(r["error"], 200))
     if r.get("note"):
-        said.append("uyarı: " + str(r["note"])[:300])
+        said.append("uyarı: " + _clean(r["note"], 300))
     checks = r.get("checks") if isinstance(r.get("checks"), dict) else {}
     nums = {k: checks.get(k) for k in ("arcface", "sface") if isinstance(checks.get(k), (int, float))
             and not isinstance(checks.get(k), bool)}
@@ -476,10 +532,10 @@ def _result(r: dict[str, Any]) -> str:
 def _contents(message: str, history: list[dict[str, Any]], context: dict[str, Any]) -> list[dict[str, Any]]:
     contents = []
     for turn in history[-MAX_HISTORY:]:
-        text = str(turn.get("text", ""))[:MAX_MESSAGE].strip()
+        text = _clean(turn.get("text", ""), MAX_MESSAGE).strip() if isinstance(turn, dict) else ""
         if text:
             contents.append({"role": "model" if turn.get("role") == "model" else "user", "parts": [{"text": text}]})
-    contents.append({"role": "user", "parts": [{"text": f"[{_facts(context)}]\n{message[:MAX_MESSAGE]}"}]})
+    contents.append({"role": "user", "parts": [{"text": f"[{_facts(context)}]\n{_clean(message, MAX_MESSAGE)}"}]})
     return contents
 
 
@@ -512,6 +568,7 @@ def plan(message: str, context: dict[str, Any] | None = None, history: list[dict
     model = (env.get("BRAIN_MODEL") or "").strip() or DEFAULT_MODEL
     url = API.format(model=model)
     headers = {"x-goog-api-key": key, "Content-Type": "application/json"}
+    post = _guarded(post)
     saved = drawops.all_tools(env_path) if env_path and keep else []
     context = {**(context or {}), "tools": [_tool_fact(t) for t in saved]}
     contents = _contents(message.strip(), history or [], context)
