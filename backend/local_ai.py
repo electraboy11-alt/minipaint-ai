@@ -1732,7 +1732,8 @@ def swap(image: Image.Image, face: Image.Image | None, everyone: bool = False, m
     "swap"; their identities are averaged, see faceswap.who). hair: the person's hair
     (HAIR, "style:colour"), told to the model that draws the head again. hair_photo: a photo
     whose hair is put on the new head (mode "swap", see faceswap.put_hair) instead of hair
-    the model makes up; the model draws only round it. What would make a better result
+    the model makes up; the model draws only round it. Without it the hair comes from `face`
+    itself (LOCAL_OWN_HAIR=0: the model draws it, as before). What would make a better result
     (another photo) is left in `advice`."""
     import faceswap
     import upscale
@@ -1741,6 +1742,10 @@ def swap(image: Image.Image, face: Image.Image | None, everyone: bool = False, m
         raise RuntimeError("yüz değiştirme paketleri kurulu değil: uygulamayı kapatıp yeniden aç, eksik paket açılışta kurulur "
                            "(onnxruntime missing)")
     rgb = image.convert("RGB")
+    # The person's own hair, from their own photo, unless another photo is given for it (or
+    # the face is taken from this photo itself: then whose hair is not clear).
+    own_hair = (hair_photo is None and face is not None and not source_person
+                and os.environ.get("LOCAL_OWN_HAIR", "1") != "0")
     if face is None:
         face = rgb
     if both:
@@ -1780,12 +1785,15 @@ def swap(image: Image.Image, face: Image.Image | None, everyone: bool = False, m
                         _note(f"the glasses could not be taken off: {type(e).__name__}: {e}")
             # Hair from another photo: read once, put on each head below.
             hair_got = None
+            if own_hair:
+                hair_photo = face
             if hair_photo is not None and mode == "swap" and blend and redraw_on() and not both:
                 hair_got = faceswap.hair_in(hair_photo, long=(hair or "").startswith(("long", "wavy")))
                 if hair_got is None:
-                    advice.append("Saç fotoğrafında saç bulunamadı (yüz ya da saç görünmüyor), saçı model çizdi. "
-                                  "Saçın tamamen göründüğü, yüzün önden çekildiği bir fotoğraf seç.")
-            elif hair_photo is not None and mode == "swap" and not both:
+                    advice.append(("Yüz fotoğrafında saçın görünmüyor" if own_hair else "Saç fotoğrafında saç bulunamadı")
+                                  + " (yüz ya da saç seçilemedi), saçı model çizdi. Saçının tamamen göründüğü, "
+                                  "önden çekilmiş bir fotoğraf daha iyi sonuç verir.")
+            elif hair_photo is not None and mode == "swap" and not both and not own_hair:
                 advice.append("Saç fotoğrafı kullanılmadı: kafayı yeniden çizme adımı kapalı (LOCAL_REDRAW=0).")
             filled = None  # a side of the face filled from its other side (head): drawn over
             redrawn = None  # the heads drawn again (swap)

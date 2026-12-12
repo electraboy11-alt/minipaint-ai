@@ -810,6 +810,12 @@ def test_hair_from_a_hair_photo_is_kept_while_the_head_round_it_is_drawn_again(c
     monkeypatch.setenv("LOCAL_SWAP_BLEND", "1")
     local_ai.swap(photo, Image.new("RGB", (50, 50)), hair_photo=with_hair)
     assert given[-1] == [hair]
+    local_ai.swap(photo, with_hair)  # without a hair photo: the hair of the face's own photo
+    assert given[-1] == [hair]
+    monkeypatch.setenv("LOCAL_OWN_HAIR", "0")
+    local_ai.swap(photo, with_hair)
+    assert given[-1] is None  # turned off: the model draws it
+    monkeypatch.delenv("LOCAL_OWN_HAIR")
     local_ai.swap(photo, Image.new("RGB", (50, 50)), hair_photo=Image.new("RGB", (60, 60)))  # no hair found in it
     assert given[-1] is None and any("Saç fotoğrafında saç bulunamadı" in a for a in local_ai.advice)
 

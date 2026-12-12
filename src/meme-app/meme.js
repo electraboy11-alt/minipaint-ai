@@ -1479,22 +1479,13 @@ function renderTray() {
 			$('face-more').setAttribute('role', 'status');
 			prompt.focus();
 		});
-		const hairBtn = document.createElement('button');
-		hairBtn.type = 'button';
-		hairBtn.className = 'chip-btn';
-		hairBtn.textContent = 'Saç';
-		hairBtn.title = 'Saçı bu fotoğraftan al: yeni kafaya modelin uydurduğu saç yerine bu fotoğraftaki saç konur';
-		hairBtn.setAttribute('aria-label', 'Saçı bu fotoğraftan al: ' + n + '. fotoğraf');
-		hairBtn.setAttribute('aria-pressed', hairPhoto === canvas ? 'true' : 'false');
-		hairBtn.hidden = !facePhoto;
-		hairBtn.addEventListener('click', () => { setHairPhoto(hairPhoto === canvas ? null : canvas); prompt.focus(); });
 		const x = document.createElement('button');
 		x.type = 'button';
 		x.className = 'chip-x';
 		x.textContent = '×';
 		x.setAttribute('aria-label', 'Kaldır: ' + n + '. fotoğraf');
 		x.addEventListener('click', () => { photos = photos.filter((p) => p !== canvas); setMoreFaces(moreFaces); prompt.focus(); });
-		item.append(img, edit, face, same, hairBtn, x);
+		item.append(img, edit, face, same, x);
 		tray.appendChild(item);
 	}
 }
@@ -2153,19 +2144,7 @@ let facePhoto = null;
 const MORE_FACES = 4;
 let moreFaces = [];
 
-/** The photo whose hair goes on the new head ("Saç" in the tray), null for hair the model draws. */
-let hairPhoto = null;
-
-function setHairPhoto(canvas) {
-	hairPhoto = canvas && photos.includes(canvas) ? canvas : null;
-	const note = $('face-hair');
-	note.hidden = !hairPhoto;
-	note.textContent = hairPhoto ? '+ saç ' + (photos.indexOf(hairPhoto) + 1) + '. fotoğraftan' : '';
-	renderTray();
-}
-
 function setMoreFaces(list) {
-	if (hairPhoto && !photos.includes(hairPhoto)) setHairPhoto(null);
 	moreFaces = list.filter((p) => p !== facePhoto && photos.includes(p)).slice(0, MORE_FACES);
 	const more = $('face-more');
 	more.hidden = !moreFaces.length;
@@ -2193,10 +2172,6 @@ let faceOnly = false;
 function setFacePhoto(canvas) {
 	if (canvas && !photos.includes(canvas)) photos.push(canvas);
 	if (canvas !== facePhoto) moreFaces = canvas ? moreFaces.filter((p) => p !== canvas) : [];
-	if (!canvas && hairPhoto) {
-		hairPhoto = null;
-		$('face-hair').hidden = true;
-	}
 	facePhoto = canvas;
 	$('face-more').hidden = !moreFaces.length;
 	renderTray();
@@ -2307,9 +2282,6 @@ async function swapRequest(face, everyone = false, mode = 'swap', places = {}, i
 		}
 	}
 	if (mode === 'swap' && !preview && hairChoice()) body.append('hair', hairChoice());
-	if (mode === 'swap' && !preview && face && face === facePhoto && !places.samePhoto && hairPhoto && photos.includes(hairPhoto)) {
-		body.append('hair_photo', await new Promise((res) => hairPhoto.toBlob(res, 'image/png')), 'hair.png');
-	}
 	const out = await callBackend('/api/swap', { method: 'POST', body });
 	if (!preview && lastAdvice.length) resultNote = lastAdvice.join(' ');
 	return out;
