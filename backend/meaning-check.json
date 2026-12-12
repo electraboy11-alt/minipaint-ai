@@ -1,0 +1,303 @@
+{
+"about": "meaning.py --check: örneklerde olmayan cümleler ve doğru grupları (null: hiçbir araca bağlanmamalı). 'tune' eşik seçilirken kullanıldı, 'check' hiç görülmeden ölçüldü.",
+"tune": [
+[
+"bunu spor salonundan çıkmış gibi yap",
+"kasli"
+],
+[
+"kas yığını olsun",
+"kasli"
+],
+[
+"adamı hulk gibi iri yap",
+"kasli"
+],
+[
+"biraz daha formda göster",
+"kasli"
+],
+[
+"göbeği gitsin",
+"zayif"
+],
+[
+"daha zayıf görünsün",
+"zayif"
+],
+[
+"şişkoluktan kurtar",
+"zayif"
+],
+[
+"daha karizmatik dursun",
+"yakisikli"
+],
+[
+"çok çekici bir adam yap",
+"yakisikli"
+],
+[
+"yüzü daha güzel olsun",
+"yakisikli"
+],
+[
+"saçları turuncu olsun",
+"sac"
+],
+[
+"kafası kazınmış gibi yap",
+"sac"
+],
+[
+"uzun saçlı göster",
+"sac"
+],
+[
+"üstünde smokin olsun",
+"kiyafet"
+],
+[
+"polis üniforması giysin",
+"kiyafet"
+],
+[
+"hırka giydir",
+"kiyafet"
+],
+[
+"arkası deniz kenarı olsun",
+"arka"
+],
+[
+"mars'ta gibi göster",
+"arka"
+],
+[
+"sanki new york'taymış gibi",
+"arka"
+],
+[
+"görüntü daha temiz ve net olsun",
+"net"
+],
+[
+"bulanık çıkmış düzelt",
+"net"
+],
+[
+"fotoğraftaki yazılar gitsin",
+"yazisil"
+],
+[
+"üstteki metni kaldır",
+"yazisil"
+],
+[
+"yazıdan kurtar",
+"yazisil"
+],
+[
+"onun suratını bununkiyle değiştir",
+"yuz"
+],
+[
+"ikisinin yüzünü değiş tokuş et",
+"yuz"
+],
+[
+"benim kafamı ona tak",
+"yuz"
+],
+[
+"70 yaşına gelmiş gibi",
+"yasli"
+],
+[
+"küçükken nasıldı göster",
+"genc"
+],
+[
+"eski kaset görüntüsü gibi",
+"vhs"
+],
+[
+"kış yap",
+null
+],
+[
+"gece olsun",
+null
+],
+[
+"yağmur yağıyor gibi yap",
+null
+],
+[
+"her şey pembe olsun",
+null
+],
+[
+"anime tarzı çiz",
+null
+],
+[
+"yanına bir kedi ekle",
+null
+],
+[
+"elinde kahve olsun",
+null
+],
+[
+"güneş batarken gibi",
+null
+],
+[
+"ateşler içinde olsun",
+null
+],
+[
+"lego gibi yap",
+null
+]
+],
+"check": [
+[
+"şu adamı dev gibi yap",
+"kasli"
+],
+[
+"vücudu çelik gibi olsun",
+"kasli"
+],
+[
+"sanki her gün antrenman yapıyor",
+"kasli"
+],
+[
+"onu biraz incelt",
+"zayif"
+],
+[
+"kilolarından kurtar",
+"zayif"
+],
+[
+"daha alımlı görünsün",
+"yakisikli"
+],
+[
+"film yıldızı gibi dursun",
+"yakisikli"
+],
+[
+"kafası parlak olsun saçsız",
+"sac"
+],
+[
+"saç modeli değişsin",
+"sac"
+],
+[
+"üzerinde deri ceket olsun",
+"kiyafet"
+],
+[
+"damat gibi giyinsin",
+"kiyafet"
+],
+[
+"arkası karlı dağlar olsun",
+"arka"
+],
+[
+"sanki ayda duruyor",
+"arka"
+],
+[
+"tokyo sokaklarında gibi",
+"arka"
+],
+[
+"resim çok bulanık toparla",
+"net"
+],
+[
+"görüntüyü berraklaştır",
+"net"
+],
+[
+"şu yazıları uçur",
+"yazisil"
+],
+[
+"üstündeki metin gitsin",
+"yazisil"
+],
+[
+"ikisinin suratları yer değiştirsin",
+"yuz"
+],
+[
+"bunun kafasını öbürüne koy",
+"yuz"
+],
+[
+"yaşlı dede gibi göster",
+"yasli"
+],
+[
+"çocuk haline getir",
+"genc"
+],
+[
+"eski bir polaroid gibi",
+"eski"
+],
+[
+"kızarmış bozuk meme gibi",
+"kizarmis"
+],
+[
+"hava yağmurlu olsun",
+null
+],
+[
+"yanına bir köpek ekle",
+null
+],
+[
+"şapkasına çiçek koy",
+null
+],
+[
+"üstüne konfeti yağsın",
+null
+],
+[
+"gün batımı ışığı ver",
+null
+],
+[
+"su altında gibi yap",
+null
+],
+[
+"elinde bir bayrak olsun",
+null
+],
+[
+"arkasında patlama olsun",
+null
+],
+[
+"her şeyi mavi yap",
+null
+],
+[
+"yağlı boya tablo gibi",
+null
+]
+]
+}

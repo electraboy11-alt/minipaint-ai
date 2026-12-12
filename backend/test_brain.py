@@ -1,0 +1,360 @@
+"""The brain's planning loop against a fake Gemini: what is sent (text only, the key in a
+header), how calls become steps, and how it fails (no key, the free limit, offline)."""
+
+import json
+
+import pytest
+from fastapi.testclient import TestClient
+
+import app as backend
+import brain
+
+KEY = "AIzaSyTESTtestTESTtestTESTtestTESTtes12"
+
+
+def call(_name, **args):
+    return {"functionCall": {"name": _name, "args": args}}
+
+
+def turn(*parts, finish="STOP"):
+    return 200, {"candidates": [{"content": {"role": "model", "parts": list(parts)}, "finishReason": finish}]}
+
+
+class Gemini:
+    """Answers each request with the next of `answers`, keeping what was sent."""
+
+    def __init__(self, *answers):
+        self.answers = list(answers)
+        self.sent = []
+
+    def __call__(self, url, headers, body):
+        self.sent.append((url, headers, json.loads(json.dumps(body))))
+        if not self.answers:
+            return turn({"text": "Tamam."})
+        answer = self.answers.pop(0)
+        if isinstance(answer, Exception):
+            raise answer
+        return answer
+
+
+@pytest.fixture
+def env(tmp_path, monkeypatch):
+    for k in ("GEMINI_API_KEY", "BRAIN_MODEL", "BRAIN"):
+        monkeypatch.delenv(k, raising=False)
+    path = tmp_path / ".env"
+    path.write_text(f"AI_PROVIDER=local\nGEMINI_API_KEY={KEY}\n", encoding="utf-8")
+    return str(path)
+
+
+def plan(env, gemini, message, **context):
+    return brain.plan(message, context, [], env, gemini)
+
+
+def test_steps_in_one_request_are_planned_in_order_and_each_answered(env):
+    # "kaslı yap sonra üstüne yaz": two calls in one turn, then the model's closing words.
+    gemini = Gemini(turn(call("body", style="muscular", level="more"), call("caption", top="GÜÇ BENDE")),
+                    turn({"text": "Önce kaslı yapıyorum, sonra yazıyı ekliyorum."}))
+    out = plan(env, gemini, "beni çok kaslı yap sonra üstüne güç bende yaz", photos=1)
+    assert out["steps"] == [{"tool": "body", "style": "muscular", "level": "more"}, {"tool": "caption", "top": "GÜÇ BENDE"}]
+    assert out["reply"].startswith("Önce kaslı") and out["question"] is None
+    # The second request carries the model's turn as it came and one answer per call.
+    contents = gemini.sent[1][2]["contents"]
+    assert contents[-2]["role"] == "model" and len(contents[-2]["parts"]) == 2
+    assert [p["functionResponse"]["name"] for p in contents[-1]["parts"]] == ["body", "caption"]
+
+
+def test_only_text_and_facts_go_to_google_and_the_key_only_in_a_header(env):
+    gemini = Gemini(turn({"text": "Merhaba!"}))
+    plan(env, gemini, "selam", photos=2, face_photo=True)
+    url, headers, body = gemini.sent[0]
+    assert url.startswith("https://generativelanguage.googleapis.com/") and brain.DEFAULT_MODEL in url
+    assert headers["x-goog-api-key"] == KEY
+    sent = json.dumps(body, ensure_ascii=False)
+    assert KEY not in sent and KEY not in url
+    assert "inlineData" not in sent and "fileData" not in sent  # no picture, ever
+    assert "Fotoğraf sayısı: 2" in sent and "Yüz fotoğrafı eklendi" in sent
+    # The content rules are in the instructions.
+    assert "çıplak" in body["systemInstruction"]["parts"][0]["text"]
+
+
+def test_what_the_photos_are_like_and_how_the_last_steps_went_go_as_words_never_a_photo(env):
+    gemini = Gemini(turn({"text": "Tamam."}))
+    look = {"current": {"width": 800, "height": 600, "light": 120, "jpeg": 1.6, "faces": [
+                {"place": "left", "size": 0.4, "turn": 0.02, "detail": 2.8, "light": 130},
+                {"place": "right", "size": 0.08, "turn": 0.5, "detail": 1.3, "light": 50}]},
+            "face": {"width": 1000, "height": 1300, "light": 140, "jpeg": 1.0, "faces": []}}
+    results = [{"what": "yüzümü koy", "ok": True, "note": "Benzerlik şüpheli", "checks": {"arcface": 64.7, "sface": 76, "doubt": True}},
+               {"what": "kaslı yap", "ok": False, "error": "ekran kartının belleği yetmedi"}]
+    plan(env, gemini, "olmadı bu", photos=2, face_photo=True, look=look, results=results)
+    sent = json.dumps(gemini.sent[0][2], ensure_ascii=False)
+    assert "inlineData" not in sent and "fileData" not in sent  # still no picture
+    for words in ("soldaki büyük", "sağdaki küçük", "yana dönük", "bulanık", "düşük kaliteli JPEG",
+                  "Yüz fotoğrafı (yerel ölçüm)", "yüz bulunamadı", "arcface 65 / sface 76", "ölçüler anlaşmıyor",
+                  "“kaslı yap”: olmadı", "belleği yetmedi"):
+        assert words in sent, words
+
+
+def test_ideas_come_back_as_a_question_with_choices(env):
+    gemini = Gemini(turn({"text": "Şunlardan biri olabilir:"},
+                         call("ask_user", question="Hangisi?", options=["PAZARTESİ SENDROMU", "MONSTER ŞART", "DERS Mİ?"])))
+    out = plan(env, gemini, "bu fotoğrafa komik bir yazı bul", photos=1)
+    assert out["steps"] == [] and out["question"]["options"][1] == "MONSTER ŞART"
+    assert len(gemini.sent) == 1  # a question ends the plan: the user answers next
+
+
+def test_the_conversation_so_far_goes_along_for_follow_ups(env):
+    gemini = Gemini(turn(call("caption", top="YENİ YAZI")))
+    history = [{"role": "user", "text": "üstüne bir şey yaz"}, {"role": "model", "text": "[adımlar: caption(top=ESKİ YAZI)]"}]
+    out = brain.plan("yazıyı değiştir, daha komik olsun", {"photos": 1}, history, env, gemini)
+    contents = gemini.sent[0][2]["contents"]
+    assert [c["role"] for c in contents] == ["user", "model", "user"] and "ESKİ YAZI" in contents[1]["parts"][0]["text"]
+    assert out["steps"] == [{"tool": "caption", "top": "YENİ YAZI"}]
+
+
+def test_a_wrong_call_goes_back_to_the_model_with_what_is_wrong(env):
+    gemini = Gemini(turn(call("expression", expression="evil")), turn(call("expression", expression="angry", who="right")),
+                    turn({"text": "Sağdakini sinirli yapıyorum."}))
+    out = plan(env, gemini, "sağdakini şeytani yap", photos=1)
+    assert out["steps"] == [{"tool": "expression", "expression": "angry", "who": "right"}]
+    error = gemini.sent[1][2]["contents"][-1]["parts"][0]["functionResponse"]["response"]["error"]
+    assert "expression must be one of" in error
+
+
+def test_a_refusal_plans_nothing(env):
+    gemini = Gemini(turn({"text": "Bunu yapamam, ama onu süper kahraman yapabilirim."}))
+    out = plan(env, gemini, "bu adamı engelli diye aşağılayan bir meme yap", photos=1)
+    assert out["steps"] == [] and "yapamam" in out["reply"]
+
+
+def test_what_the_app_cannot_do_yet_is_said_not_faked(env):
+    # A thought bubble has no tool: the model can only say so; an invented tool is refused.
+    gemini = Gemini(turn(call("thought_bubble", base="img_1")), turn({"text": "Düşünce balonu henüz yok."}))
+    out = plan(env, gemini, "bunu düşünürken yap", photos=2)
+    assert out["steps"] == []
+    assert "unknown tool" in gemini.sent[1][2]["contents"][-1]["parts"][0]["functionResponse"]["response"]["error"]
+
+
+def test_a_plan_stops_after_the_most_steps(env):
+    gemini = Gemini(*[turn(call("sharpen")) for _ in range(brain.MAX_STEPS + 3)])
+    out = plan(env, gemini, "durmadan netleştir", photos=1)
+    assert len(out["steps"]) == brain.MAX_STEPS
+    assert len(gemini.sent) == brain.MAX_STEPS + 1 and out["reply"]
+
+
+@pytest.mark.parametrize("status, kind", [(429, "limit"), (403, "key"), (404, "answer"), (500, "answer")])
+def test_a_refused_request_says_why(env, status, kind):
+    gemini = Gemini((status, {"error": {"message": "nope"}}))
+    with pytest.raises(brain.BrainError) as e:
+        plan(env, gemini, "trend meme bul", photos=0)
+    assert e.value.kind == kind and KEY not in str(e.value)
+
+
+def test_without_a_key_or_turned_off_nothing_is_sent(env):
+    gemini = Gemini()
+    brain.save(env, enabled=False)
+    with pytest.raises(brain.BrainError) as e:
+        plan(env, gemini, "selam")
+    assert e.value.kind == "key"
+    brain.save(env, key="", enabled=True)
+    with pytest.raises(brain.BrainError):
+        plan(env, gemini, "selam")
+    assert gemini.sent == []
+
+
+def test_settings_are_kept_in_the_env_file_and_the_key_is_never_shown(env):
+    brain.save(env, model="gemini-3.5-flash-lite")
+    shown = brain.settings(env)
+    assert shown["configured"] and shown["enabled"] and shown["model"] == "gemini-3.5-flash-lite"
+    assert KEY not in json.dumps(shown)
+    text = open(env, encoding="utf-8").read()
+    assert "AI_PROVIDER=local" in text and text.count("GEMINI_API_KEY=") == 1
+    with pytest.raises(ValueError):
+        brain.save(env, key="not a key")
+    with pytest.raises(ValueError):
+        brain.save(env, model="../../etc")
+    brain.save(env, model="")
+    assert brain.settings(env)["model"] == brain.DEFAULT_MODEL
+
+
+def test_requests_made_today_are_counted(env):
+    before = brain.usage(env)
+    plan(env, Gemini(turn(call("sharpen")), turn({"text": "Tamam."})), "netleştir", photos=1)
+    assert brain.usage(env) == before + 2
+
+
+@pytest.fixture
+def state():
+    """Sets app.state values for a test and puts them back (monkeypatch deletes them on undo)."""
+    before = dict(backend.app.state._state)
+    yield backend.app.state
+    backend.app.state._state.clear()
+    backend.app.state._state.update(before)
+
+
+def test_the_page_gets_the_plan_or_why_not_and_only_from_its_own_origin(env, state):
+    state.env_path = env
+    gemini = Gemini(turn(call("hair", description="blonde hair")), turn({"text": "Tamam."}), (429, None))
+    state.brain_post = gemini
+    own = TestClient(backend.app, base_url="http://localhost:8787")
+    r = own.post("/api/brain", json={"message": "sarışın yap", "context": {"photos": 1}})
+    assert r.status_code == 200 and r.json()["steps"] == [{"tool": "hair", "description": "blonde hair"}]
+    r = own.post("/api/brain", json={"message": "trend meme bul"})
+    assert r.status_code == 503 and r.json()["detail"]["kind"] == "limit"
+    r = own.post("/api/brain", json={"message": "x"}, headers={"origin": "https://evil.example"})
+    assert r.status_code == 403
+    r = own.post("/api/brain/settings", data={"key": "AIzaSyOTHERotherOTHERotherOTHERothe99"}, headers={"origin": "https://evil.example"})
+    assert r.status_code == 403
+    r = own.get("/api/brain")
+    assert r.json()["configured"] and KEY not in r.text
+    r = own.post("/api/brain/settings", data={"enabled": "false"})
+    assert r.status_code == 200 and not r.json()["enabled"]
+
+
+def test_what_the_tools_cannot_do_becomes_a_request_for_the_developer(env):
+    gemini = Gemini(turn({"text": "Bunu yapamıyorum, geliştiriciye bir talep hazırladım."},
+                         call("request_feature", title="Konuşma balonu", wanted="Kişinin ağzından çıkan bir balon ve içinde yazı",
+                              why="Balon çizen bir araç yok")))
+    out = plan(env, gemini, "adamın ağzından 'selam' diye bir balon çıksın", photos=1, recipes=["Önce / Sonra", "Pazartesi modu"])
+    assert out["steps"] == [] and out["request"]["title"] == "Konuşma balonu"
+    assert len(gemini.sent) == 1  # a request ends the plan
+    assert "Kayıtlı tarifler: Önce / Sonra, Pazartesi modu" in json.dumps(gemini.sent[0][2], ensure_ascii=False)
+    # The model is told never to write code.
+    assert "yapmış gibi davranma" in gemini.sent[0][2]["systemInstruction"]["parts"][0]["text"]
+
+
+def test_a_new_key_is_tried_at_once_and_a_wrong_or_shortened_one_is_said(env, state):
+    state.env_path = env
+    asked = []
+
+    def google(url, headers):
+        asked.append((url, headers))
+        good = headers["x-goog-api-key"].startswith("AQ.")
+        return (200, {"name": "models/x"}) if good else (400, {"error": {"message": "API key not valid. Please pass a valid API key."}})
+
+    state.brain_get = google
+    own = TestClient(backend.app, base_url="http://localhost:8787")
+    # The newer kind of key, with dots in it, is taken and works.
+    r = own.post("/api/brain/settings", data={"key": "AQ.Ab8RN6LnewKindOfKey-with_dots.1234567890abc"})
+    assert r.status_code == 200 and r.json()["test"]["ok"]
+    assert asked[-1][0].startswith("https://generativelanguage.googleapis.com/") and "key" not in asked[-1][0].lower().split("models")[0]
+    # A wrong key is saved, and said not to work, before any plan.
+    r = own.post("/api/brain/settings", data={"key": KEY})
+    assert r.status_code == 200 and not r.json()["test"]["ok"] and "anahtar" in r.json()["test"]["message"].lower()
+    # The shortened key shown in AI Studio's list is not a key.
+    r = own.post("/api/brain/settings", data={"key": "…ZPFg"})
+    assert r.status_code == 422 and "kısaltılmış" in r.json()["detail"]
+    # Turning it on or off tries nothing.
+    n = len(asked)
+    own.post("/api/brain/settings", data={"enabled": "true"})
+    assert len(asked) == n
+
+
+def test_an_unexpected_failure_says_its_words_to_the_page_without_the_key(env, state, monkeypatch):
+    state.env_path = env
+
+    def broken(path, get):
+        raise RuntimeError("something broke near " + KEY)
+
+    monkeypatch.setattr(brain, "test", broken)
+    monkeypatch.setenv("GEMINI_API_KEY", KEY)
+    own = TestClient(backend.app, base_url="http://localhost:8787", raise_server_exceptions=False)
+    r = own.post("/api/brain/settings", data={"key": "AIzaSyOTHERotherOTHERotherOTHERothe99"})
+    assert r.status_code == 500 and "RuntimeError: something broke" in r.json()["detail"]
+    assert KEY not in r.text
+
+
+def grounded(text, *sources):
+    chunks = [{"web": {"uri": uri, "title": title}} for title, uri in sources]
+    return 200, {"candidates": [{"content": {"role": "model", "parts": [{"text": text}]}, "finishReason": "STOP",
+                                 "groundingMetadata": {"groundingChunks": chunks}}]}
+
+
+def test_a_web_search_asks_google_search_and_its_findings_go_back_to_the_model_and_the_user(env):
+    gemini = Gemini(turn(call("web_search", query="bu hafta trend meme")),
+                    grounded("Bu hafta 'mutlu kedi' memesi çok paylaşılıyor.", ("example.com", "https://example.com/kedi")),
+                    turn(call("web_search", query="a"), call("web_search", query="b"), call("caption", top="MUTLU KEDİ BEN")),
+                    grounded("b", ("x", "https://x.example")), turn({"text": "Trend memeye göre yazdım."}))
+    out = plan(env, gemini, "bu haftanın trend memesine göre yaz", photos=1)
+    assert out["steps"] == [{"tool": "caption", "top": "MUTLU KEDİ BEN"}]
+    assert out["searches"][0] == {"query": "bu hafta trend meme", "sources": [{"title": "example.com", "uri": "https://example.com/kedi"}]}
+    # The search is its own request: Google Search on, no app tools, the query as text only.
+    url, headers, body = gemini.sent[1]
+    assert body["tools"] == [{"google_search": {}}] and "systemInstruction" not in body and headers["x-goog-api-key"] == KEY
+    found = gemini.sent[2][2]["contents"][-1]["parts"][0]["functionResponse"]["response"]
+    assert "mutlu kedi" in found["summary"]
+    # Past the limit a search is refused, and the plan goes on.
+    answers = [p["functionResponse"]["response"] for p in gemini.sent[4][2]["contents"][-1]["parts"]]
+    assert "summary" in answers[0] and "error" in answers[1] and answers[2]["ok"]
+    assert len(out["searches"]) == brain.MAX_SEARCHES
+
+
+def test_a_failed_search_is_told_to_the_model_not_the_end_of_the_plan(env):
+    gemini = Gemini(turn(call("web_search", query="x")), brain.BrainError("offline", "yok"), turn(call("caption", top="YİNE DE")))
+    out = plan(env, gemini, "ara ve yaz", photos=1)
+    assert out["steps"] == [{"tool": "caption", "top": "YİNE DE"}] and out["searches"] == []
+    assert "error" in gemini.sent[2][2]["contents"][-1]["parts"][0]["functionResponse"]["response"]
+
+
+BALLOON = json.dumps([{"op": "shape", "kind": "ellipse", "anchor": "face", "box": [1.1, -0.9, 2.6, 0.1], "fill": "white", "outline": "black"},
+                      {"op": "text", "anchor": "face", "box": [1.2, -0.8, 2.5, 0], "text": "{text}", "colour": "black"}])
+
+
+def test_the_brain_makes_a_tool_fixes_its_mistake_and_uses_it_as_a_step(env):
+    wrong = json.dumps([{"op": "python", "code": "import os"}])
+    gemini = Gemini(turn(call("make_tool", name="Konuşma balonu", ops=wrong, params=["text=Selam"])),
+                    turn(call("make_tool", name="Konuşma balonu", description="Yüzün yanında balon", ops=BALLOON, params=["text=Selam"])),
+                    turn(call("use_tool", name="konuşma balonu", args='{"text": "Naber"}', who="left")),
+                    turn({"text": "Balonu ekliyorum."}))
+    out = plan(env, gemini, "ağzından naber diye balon çıksın", photos=1)
+    refused = gemini.sent[1][2]["contents"][-1]["parts"][0]["functionResponse"]["response"]
+    assert "op must be one of" in refused["error"]
+    assert out["steps"] == [{"tool": "use_tool", "name": "Konuşma balonu", "args": {"text": "Naber"}, "who": "left"}]
+    assert out["made"] == [{"id": "konusma-balonu", "name": "Konuşma balonu", "kind": "ops"}]
+    # Next time the brain is told the tool is there.
+    again = Gemini(turn({"text": "Tamam."}))
+    plan(env, again, "yine balon", photos=1)
+    assert "Konuşma balonu (text)" in again.sent[0][2]["contents"][-1]["parts"][0]["text"]
+
+
+def test_a_tool_used_with_a_param_it_does_not_have_is_sent_back(env):
+    # Otherwise the wrong name is dropped and the balloon says its default ("Selam").
+    gemini = Gemini(turn(call("make_tool", name="Balon", ops=BALLOON, params=["text=Selam"])),
+                    turn(call("use_tool", name="Balon", args='{"yazi": "Naber"}')),
+                    turn(call("use_tool", name="Balon", args='{"text": "Naber"}')),
+                    turn({"text": "Tamam."}))
+    out = plan(env, gemini, "naber balonu", photos=1)
+    refused = gemini.sent[2][2]["contents"][-1]["parts"][0]["functionResponse"]["response"]["error"]
+    assert "yazi" in refused and "text" in refused
+    assert out["steps"] == [{"tool": "use_tool", "name": "Balon", "args": {"text": "Naber"}}]
+
+
+def test_a_tool_that_is_not_saved_cannot_be_used(env):
+    gemini = Gemini(turn(call("use_tool", name="hayalet")), turn({"text": "Tamam."}))
+    out = plan(env, gemini, "hayalet aracı", photos=1)
+    assert out["steps"] == []
+    assert "make_tool" in gemini.sent[1][2]["contents"][-1]["parts"][0]["functionResponse"]["response"]["error"]
+
+
+def test_python_the_brain_writes_is_checked_saved_and_used_never_run_here(env):
+    broken = "def run(img, args, face)\n    return img"
+    fixed = "def run(img, args, face):\n    return 255 - img"
+    gemini = Gemini(turn(call("make_code_tool", name="Negatif", code=broken)),
+                    turn(call("make_code_tool", name="Negatif", description="Renkleri ters çevirir", code=fixed)),
+                    turn(call("use_tool", name="Negatif")), turn({"text": "Tamam."}))
+    out = plan(env, gemini, "fotoğrafı negatif yap", photos=1)
+    assert "SyntaxError" in gemini.sent[1][2]["contents"][-1]["parts"][0]["functionResponse"]["response"]["error"]
+    assert out["made"] == [{"id": "negatif", "name": "Negatif", "kind": "python"}]
+    assert out["steps"] == [{"tool": "use_tool", "name": "Negatif", "args": {}}]
+    again = Gemini(turn({"text": "Tamam."}))
+    plan(env, again, "yine", photos=1)
+    assert "Negatif [Python]" in again.sent[0][2]["contents"][-1]["parts"][0]["text"]
+
+
+def test_command_planning_is_deterministic_and_turkish_negation_is_explicit(env):
+    gemini = Gemini(turn({"text": "Olumsuz isteği uygulamıyorum."}))
+    plan(env, gemini, "kaslı yapma", photos=1)
+    body = gemini.sent[0][2]
+    assert body["generationConfig"]["temperature"] <= 0.5  # steady plans; still some play for jokes
+    instructions = body["systemInstruction"]["parts"][0]["text"]
+    assert "kaslı yapma" in instructions and "Olumsuz cümleyi asla olumluya çevirme" in instructions
+    assert "mümkün olan en az adımla" in instructions

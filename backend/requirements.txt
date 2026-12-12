@@ -1,0 +1,13 @@
+fastapi>=0.115
+uvicorn[standard]>=0.30
+python-multipart>=0.0.9
+python-dotenv>=1.0
+openai>=1.60
+pillow>=10.0
+# Finding faces (faces.py) for character changes that keep the face.
+opencv-python-headless>=4.8
+# Face swap (faceswap.py); its models are downloaded on first use.
+onnxruntime>=1.17
+onnx>=1.15
+# Training mode (tuning.py) picks the next settings to try; without it, a simpler search.
+optuna>=4.0

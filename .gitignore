@@ -15,3 +15,33 @@ nbproject/
 /node_modules/
 *.js.ignore
 
+
+# Backend
+.env
+.venv/
+__pycache__/
+.pytest_cache/
+backend/.app-profile/
+backend/.app-webview/
+backend/.app-icon.*
+backend/launch.log
+backend/debug/
+backend/setup-local.log
+backend/.local-ai.json
+backend/local-ai-worker.log
+backend/.update.json
+backend/models/inswapper_128_fp16.onnx
+backend/models/arcface_w600k_r50.onnx
+backend/models/2dfan4.onnx
+backend/models/xseg_1.onnx
+backend/models/bisenet_resnet_34.onnx
+backend/models/face_recognition_sface_2021dec.onnx
+backend/models/*.part
+backend/brain-usage.json
+backend/recipes.json
+backend/tools.json
+backend/models/pyodide/
+backend/tuned.json
+backend/tune-results.json
+backend/exam-report.json
+backend/models/lama_fp32.onnx

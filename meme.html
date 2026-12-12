@@ -1,0 +1,333 @@
+<!DOCTYPE html>
+<html lang="tr" translate="no">
+<head>
+	<meta charset="utf-8">
+	<meta name="google" content="notranslate">
+	<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+	<title>Hombi Şop</title>
+	<link rel="icon" href="src/meme-app/icon.svg" type="image/svg+xml">
+	<link rel="stylesheet" href="src/meme-app/meme.css">
+</head>
+<body>
+	<header class="top">
+		<h1>Hombi Şop</h1>
+		<a class="top-link" href="index.html">Gelişmiş editör</a>
+		<button type="button" class="icon-btn" id="settings" aria-label="Ayarlar (backend adresi)">
+			<svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="12" r="3"/><path d="M19.4 15a1.7 1.7 0 0 0 .3 1.8l.1.1a2 2 0 1 1-2.8 2.8l-.1-.1a1.7 1.7 0 0 0-1.8-.3 1.7 1.7 0 0 0-1 1.5V21a2 2 0 1 1-4 0v-.1a1.7 1.7 0 0 0-1.1-1.5 1.7 1.7 0 0 0-1.8.3l-.1.1a2 2 0 1 1-2.8-2.8l.1-.1a1.7 1.7 0 0 0 .3-1.8 1.7 1.7 0 0 0-1.5-1H3a2 2 0 1 1 0-4h.1a1.7 1.7 0 0 0 1.5-1.1 1.7 1.7 0 0 0-.3-1.8l-.1-.1a2 2 0 1 1 2.8-2.8l.1.1a1.7 1.7 0 0 0 1.8.3H9a1.7 1.7 0 0 0 1-1.5V3a2 2 0 1 1 4 0v.1a1.7 1.7 0 0 0 1 1.5 1.7 1.7 0 0 0 1.8-.3l.1-.1a2 2 0 1 1 2.8 2.8l-.1.1a1.7 1.7 0 0 0-.3 1.8V9a1.7 1.7 0 0 0 1.5 1H21a2 2 0 1 1 0 4h-.1a1.7 1.7 0 0 0-1.5 1z"/></svg>
+		</button>
+		<div class="top-tools">
+			<label class="speed" id="speed-box" hidden title="Yapay zekâ ne kadar hızlı, ne kadar özenli çizsin">Hız
+				<select id="speed">
+					<option value="superfast">Süper hızlı</option>
+					<option value="fast">Hızlı</option>
+					<option value="balanced">Dengeli</option>
+					<option value="quality">Kaliteli</option>
+				</select>
+			</label>
+			<button type="button" class="update-btn" id="tune" hidden aria-describedby="tune-state">Eğitim <span class="brain-state" id="tune-state"></span></button>
+			<button type="button" class="update-btn" id="brain" hidden aria-describedby="brain-state">Beyin <span class="brain-state" id="brain-state">kapalı</span></button>
+			<button type="button" class="update-btn" id="disk" hidden>Disk</button>
+			<button type="button" class="update-btn" id="update" hidden>Güncelle<span class="dot" id="update-dot" hidden aria-hidden="true"></span></button>
+		</div>
+	</header>
+
+	<aside class="side" id="side" aria-label="Araç kutusu"></aside>
+
+	<main id="chat" aria-live="polite" aria-label="Sohbet">
+		<div class="empty" id="empty">
+			<figure class="sample-meme" aria-hidden="true">
+				<span class="sample-top">Fotoğrafını at</span>
+				<span class="sample-bottom">Gerisini ben hallederim</span>
+			</figure>
+			<p class="empty-title">Fotoğraf ekle ya da ne istediğini yaz</p>
+			<div class="suggestions">
+			<button type="button" class="suggestion" data-action="generate">
+				<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M21 12v5a3 3 0 0 1-3 3H6a3 3 0 0 1-3-3V7a3 3 0 0 1 3-3h6"/><path d="M3 16l5-5 5 5 2-2 6 6"/><path d="M18 2v6M15 5h6"/></svg>
+				<span>Görsel oluştur</span>
+			</button>
+			<button type="button" class="suggestion" data-action="photo">
+				<svg viewBox="0 0 24 24" aria-hidden="true"><rect x="3" y="4" width="18" height="16" rx="3"/><circle cx="15.5" cy="9.5" r="2"/><path d="M3 17l5-5 5 5 3-3 5 5"/></svg>
+				<span>Fotoğrafı düzenle</span>
+			</button>
+			<button type="button" class="suggestion" data-action="caption">
+				<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M5 5h14M12 5v14M8 19h8"/></svg>
+				<span>Meme yazısı ekle</span>
+			</button>
+			</div>
+		</div>
+	</main>
+
+	<form class="composer" id="composer" autocomplete="off">
+		<div class="attachment" id="attachment" hidden>
+			<img id="attachment-img" alt="Üzerinde çalışılan fotoğraf">
+			<span id="attachment-label">Bu fotoğraf düzenlenecek</span>
+			<button type="button" class="chip-btn" id="paint-open">
+				<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M18 3l3 3-9 9-3-3z"/><path d="M9 12l-3 3c-2 0-3 1.5-3 4 2.5 0 4-1 4-3l3-3"/></svg>
+				<span id="paint-open-label">Değişecek yeri boya</span>
+			</button>
+			<button type="button" class="chip-x" id="attachment-clear" aria-label="Fotoğrafı kaldır">&times;</button>
+			<button type="button" class="chip-btn" id="face-add" title="Yüz değiştirmek için: kimin yüzü gelecekse onun fotoğrafı">+ Yüz fotoğrafı</button>
+			<span class="face-chip" id="face-chip" hidden>
+				<img id="face-img" alt="Yüzü gelecek fotoğraf">
+				<span>Gelecek yüz</span>
+				<span id="face-more" hidden></span>
+				<button type="button" class="chip-x" id="face-clear" aria-label="Yüz fotoğrafını kaldır">&times;</button>
+				<label class="hair-pick">Saçın
+					<select id="hair-style" title="Kafa yeniden çizilirken saçın böyle çizilir; bu tarayıcıda saklanır">
+						<option value="">kendiliğinden</option>
+						<option value="short-straight">kısa düz</option>
+						<option value="short-curly">kısa kıvırcık</option>
+						<option value="wavy">dalgalı</option>
+						<option value="long-straight">uzun düz</option>
+						<option value="long-curly">uzun kıvırcık</option>
+						<option value="buzz">çok kısa (asker tıraşı)</option>
+						<option value="bald">kel</option>
+					</select>
+				</label>
+				<label class="hair-pick">Rengi
+					<select id="hair-colour">
+						<option value="">kendiliğinden</option>
+						<option value="black">siyah</option>
+						<option value="brown">kahverengi</option>
+						<option value="blond">sarı</option>
+						<option value="red">kızıl</option>
+						<option value="grey">gri</option>
+					</select>
+				</label>
+			</span>
+			<div class="photo-tray" id="photo-tray" role="group" aria-label="Diğer fotoğraflar" hidden></div>
+		</div>
+		<div class="plus-menu" id="plus-menu" role="group" aria-label="Fotoğraf ve modlar" hidden>
+			<p class="side-title" aria-hidden="true">Araç kutusu</p>
+			<button type="button" class="chip-btn add-photo" id="menu-add">+ Fotoğraf ekle</button>
+			<div class="modes" id="tests" role="group" aria-labelledby="tests-title" hidden>
+				<span class="modes-title" id="tests-title">Kayıtlı testler (fotoğraflar ve mesaj tek tıkla gelir):</span>
+				<span id="test-list"></span>
+				<button type="button" class="chip-btn" id="test-new" hidden>+ Bunu test olarak kaydet</button>
+			</div>
+			<div class="modes" id="looks" role="group" aria-labelledby="looks-title" hidden>
+				<span class="modes-title" id="looks-title">Görünüm (arka plan aynı kalır):</span>
+				<span id="look-list"></span>
+			</div>
+			<div class="modes" id="effects" role="group" aria-labelledby="effects-title" hidden>
+				<span class="modes-title" id="effects-title">Efektler (yapay zekâsız):</span>
+				<span id="effect-list"></span>
+			</div>
+			<div class="modes" id="recipes" role="group" aria-labelledby="recipes-title" hidden>
+				<span class="modes-title" id="recipes-title">Tarifler:</span>
+				<span id="recipe-list"></span>
+			</div>
+			<div class="modes" id="tools" role="group" aria-labelledby="tools-title" hidden>
+				<span class="modes-title" id="tools-title">Araçlar (beynin yaptıkları):</span>
+				<span id="tool-list"></span>
+			</div>
+			<div class="modes" id="modes" role="group" aria-labelledby="modes-title" hidden>
+				<span class="modes-title" id="modes-title">Karaktere dönüştür (yüz aynı kalır):</span>
+				<span id="mode-list"></span>
+				<button type="button" class="chip-btn" id="mode-new">+ Yeni mod</button>
+			</div>
+		</div>
+		<div class="mode" id="mode" hidden>
+			<span>Meme yazısı · <kbd>Üst yazı | Alt yazı</kbd></span>
+			<label class="sr-only" for="caption-font">Yazı tipi</label>
+			<select id="caption-font" title="Yazı tipi">
+				<option value="impact">Impact (klasik)</option>
+				<option value="anton">Anton</option>
+				<option value="bebas">Bebas Neue</option>
+				<option value="bangers">Bangers (çizgi roman)</option>
+			</select>
+			<button type="button" class="chip-x" id="mode-clear" aria-label="Meme yazısı modunu kapat">&times;</button>
+		</div>
+		<div class="bar">
+			<button type="button" class="icon-btn plus" id="add" aria-label="Fotoğraf ekle ve modlar" aria-controls="plus-menu" aria-expanded="false">
+				<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 5v14M5 12h14"/></svg>
+			</button>
+			<button type="button" class="icon-btn caption-toggle" id="caption-toggle" aria-pressed="false" aria-label="Meme yazısı modu">Aa</button>
+			<input type="file" id="file" accept="image/*" multiple hidden>
+			<label for="prompt" class="sr-only">Mesaj</label>
+			<textarea id="prompt" rows="1" placeholder="Ne istediğini yaz…"></textarea>
+			<button type="submit" class="send" id="send" aria-label="Gönder">
+				<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 19V5M5 12l7-7 7 7"/></svg>
+			</button>
+		</div>
+	</form>
+
+	<dialog class="painter" id="painter" aria-labelledby="painter-title">
+		<h2 id="painter-title">Değişecek yeri boya</h2>
+		<p class="painter-help" id="painter-help">Sadece boyadığın yer değişir; yüz ve arka plan olduğu gibi kalır. Sonra boyadığın yere ne gelmesini istediğini yaz (ör. <q>kaslı kollar</q>).</p>
+		<div class="painter-stage">
+			<canvas id="painter-canvas" role="img" aria-label="Fotoğraf; boyanan yerler kırmızı görünür" aria-describedby="painter-help"></canvas>
+		</div>
+		<div class="painter-tools">
+			<label class="painter-size">Fırça boyutu <input type="range" id="painter-size" min="5" max="120" value="40"></label>
+			<button type="button" id="painter-erase" aria-pressed="false">Silgi</button>
+			<button type="button" id="painter-clear">Hepsini sil</button>
+			<span class="spacer"></span>
+			<button type="button" id="painter-cancel">Vazgeç</button>
+			<button type="button" class="primary" id="painter-done">Tamam</button>
+		</div>
+		<p class="sr-only" id="painter-status" role="status"></p>
+	</dialog>
+
+	<dialog class="painter" id="fit-dialog" aria-labelledby="fit-title">
+		<h2 id="fit-title">Kafayı ayarla</h2>
+		<p class="painter-help" id="fit-help">Kafayı düğmelerle taşı, büyüt ya da döndür; önizleme hızlıdır (yapay zekâsız). <b>Uygula</b> deyince son hâli yapay zekâyla oturtulur.</p>
+		<div class="painter-stage"><img id="fit-img" class="fit-img" alt="Önizleme: kafa yeni yerinde" aria-describedby="fit-help"></div>
+		<div class="painter-tools" role="group" aria-label="Kafanın yeri, boyu ve açısı">
+			<button type="button" data-fit="x:-1">← Sola</button>
+			<button type="button" data-fit="x:1">Sağa →</button>
+			<button type="button" data-fit="y:-1">↑ Yukarı</button>
+			<button type="button" data-fit="y:1">↓ Aşağı</button>
+			<button type="button" data-fit="scale:-1">− Küçült</button>
+			<button type="button" data-fit="scale:1">+ Büyüt</button>
+			<button type="button" data-fit="angle:-1">↺ Sola döndür</button>
+			<button type="button" data-fit="angle:1">↻ Sağa döndür</button>
+			<button type="button" id="fit-reset">Sıfırla</button>
+		</div>
+		<div class="painter-tools">
+			<span id="fit-state" class="painter-help"></span>
+			<span class="spacer"></span>
+			<button type="button" id="fit-cancel">Vazgeç</button>
+			<button type="button" class="primary" id="fit-done">Uygula</button>
+		</div>
+		<p class="sr-only" id="fit-status" role="status"></p>
+	</dialog>
+	<dialog class="painter" id="mode-dialog" aria-labelledby="mode-dialog-title">
+		<form method="dialog" id="mode-form">
+			<h2 id="mode-dialog-title">Yeni mod</h2>
+			<p class="painter-help">Uygulamada olmayan bir modu kendin tanımla. Sonra adını yazman ya da düğmesine basman yeter.</p>
+			<label class="field">Adı <input id="mode-name" required maxlength="40" placeholder="ör. Mogger King"></label>
+			<label class="field">Nasıl görünsün? <textarea id="mode-prompt" required rows="3" maxlength="400" placeholder="ör. altın taçlı, çok kaslı bir kral, kırmızı pelerin, altın taht, dramatik ışık"></textarea></label>
+			<div class="painter-tools">
+				<span class="spacer"></span>
+				<button type="button" id="mode-cancel">Vazgeç</button>
+				<button type="submit" class="primary" id="mode-save">Kaydet</button>
+			</div>
+		</form>
+	</dialog>
+
+	<dialog class="painter" id="test-dialog" aria-labelledby="test-dialog-title">
+		<form method="dialog" id="test-form">
+			<h2 id="test-dialog-title">Test olarak kaydet</h2>
+			<p class="painter-help" id="test-help">Şu anki fotoğraflar (düzenlenen, gelecek yüz ve diğerleri, aynı sırayla) ve mesaj kaydedilir. Sonra + menüsünden tek tıkla geri gelir. Yalnızca bu tarayıcıda, senin bilgisayarında saklanır.</p>
+			<label class="field">Adı <input id="test-name" required maxlength="40" placeholder="ör. Selfie ve meme"></label>
+			<label class="field">Mesaj (boş kalabilir) <textarea id="test-text" rows="2" maxlength="400" placeholder="ör. soldaki adamı sağdaki adamın suratına koyar mısın"></textarea></label>
+			<div class="painter-tools">
+				<span class="spacer"></span>
+				<button type="button" id="test-cancel">Vazgeç</button>
+				<button type="submit" class="primary" id="test-save">Kaydet</button>
+			</div>
+		</form>
+	</dialog>
+
+	<dialog class="painter" id="update-dialog" aria-labelledby="update-title">
+		<form method="dialog" id="update-form">
+			<h2 id="update-title">Güncelle</h2>
+			<p class="painter-help" id="update-text" role="status">Bakılıyor…</p>
+			<div id="update-token-box" hidden>
+				<p class="painter-help">Kod gizli bir GitHub deposunda; indirebilmem için bir kez okuma anahtarı gerekiyor:</p>
+				<ol class="painter-help update-steps">
+					<li>github.com'da oturum aç, <b>Settings → Developer settings → Personal access tokens → Fine-grained tokens → Generate new token</b>.</li>
+					<li><b>Repository access</b>: <i>Only select repositories</i> → <b>minipaint-ai</b>.</li>
+					<li><b>Permissions → Repository permissions → Contents</b>: <i>Read-only</i>. Başka izin verme.</li>
+					<li><b>Generate token</b>, çıkan <code>github_pat_…</code> anahtarını aşağı yapıştır.</li>
+				</ol>
+				<label class="field">GitHub anahtarı <input id="update-token" type="password" autocomplete="off" spellcheck="false" placeholder="github_pat_…"></label>
+				<p class="painter-help">Anahtar sadece bu bilgisayarda, <code>backend/.env</code> dosyasında saklanır; sayfaya geri gönderilmez.</p>
+			</div>
+			<div class="painter-tools">
+				<span class="spacer"></span>
+				<button type="button" id="update-cancel">Kapat</button>
+				<button type="button" id="update-retry" hidden>Yeniden dene</button>
+				<button type="button" id="update-save" hidden>Anahtarı kaydet</button>
+				<button type="button" class="primary" id="update-go" hidden>Şimdi güncelle</button>
+			</div>
+		</form>
+	</dialog>
+
+	<dialog class="painter" id="disk-dialog" aria-labelledby="disk-title">
+		<form method="dialog" id="disk-form">
+			<h2 id="disk-title">Disk temizliği</h2>
+			<p class="painter-help">Yapay zekâ indirmelerinin bilgisayarda bıraktıkları. <b>Temizle</b> yalnızca yeniden indirilebilen ya da hiç okunmayan dosyaları siler: indirme artıkları, modellerin eski sürümleri, fp16 kopyası olan büyük dosyalar ve uygulamanın kendi artıkları. Uygulamanın kullandığı modeller silinmez; fotoğrafların ve ayarların silinmez.</p>
+			<p class="painter-help" id="disk-text" role="status">Bakılıyor…</p>
+			<ul class="disk-list" id="disk-items"></ul>
+			<h3 class="disk-sub" id="disk-models-title" hidden>İndirilmiş modeller</h3>
+			<ul class="disk-list" id="disk-models" aria-labelledby="disk-models-title"></ul>
+			<div class="painter-tools">
+				<span class="spacer"></span>
+				<button type="button" id="disk-cancel">Kapat</button>
+				<button type="button" class="primary" id="disk-clean">Temizle</button>
+			</div>
+		</form>
+	</dialog>
+
+	<dialog class="painter" id="brain-dialog" aria-labelledby="brain-title">
+		<form method="dialog" id="brain-form">
+			<h2 id="brain-title">Beyin</h2>
+			<p class="painter-help">Beyin, kurallarımın anlamadığı, birkaç adımlı ya da fikir isteyen mesajları (“kaslı yap sonra üstüne yaz”, “komik bir yazı bul”) Google'ın ücretsiz Gemini modeline sorar ve uygulamanın araçlarıyla adım adım yapar. Basit komutlar yine internetsiz, anında çalışır.</p>
+			<p class="painter-help"><b>Gizlilik:</b> Google'a yalnızca yazdığın mesaj, son birkaç mesaj ve kaç fotoğraf olduğu gider; <b>fotoğraf asla gönderilmez</b>. Ücretsiz katmanda Google gönderilen yazıları ürünlerini geliştirmek için kullanabilir.</p>
+			<p class="painter-help" id="brain-text" role="status">Bakılıyor…</p>
+			<div id="brain-key-box">
+				<ol class="painter-help update-steps">
+					<li><b>aistudio.google.com</b> adresine Google hesabınla gir.</li>
+					<li><b>Get API key → Create API key</b>; kart bilgisi gerekmez.</li>
+					<li>Çıkan anahtarı (genelde <code>AIza…</code> ile başlar) aşağı yapıştır.</li>
+				</ol>
+				<label class="field">Gemini anahtarı <input id="brain-key" type="password" autocomplete="off" spellcheck="false" placeholder="AIza…"></label>
+				<p class="painter-help">Anahtar sadece bu bilgisayarda, <code>backend/.env</code> dosyasında saklanır; sayfaya geri gönderilmez.</p>
+			</div>
+			<label class="field">Model <input id="brain-model" type="text" autocomplete="off" spellcheck="false" placeholder="gemini-flash-lite-latest"></label>
+			<label class="check"><input id="brain-on" type="checkbox"> Beyin açık</label>
+			<div id="exam-box" hidden>
+				<p class="painter-help"><b>Beyni sına:</b> beyne hazır <span id="exam-count">54</span> istek sorulur (“kaslı yap”, “gözlerine sansür bandı çek”…) ve her planı doğru mu diye puanlanır. Resim çizilmez, fotoğraf gönderilmez; yaklaşık 10 dakika sürer ve günlük ücretsiz haktan 100-150 istek harcar. Raporu kopyalayıp Claude'a gönderirsen beynin talimatları düzeltilir, sonra tekrar sınarsın.</p>
+				<p class="painter-help" id="exam-text" role="status" aria-live="polite"></p>
+				<pre class="exam-report" id="exam-report" tabindex="0" aria-label="Sınav raporu" hidden></pre>
+				<button type="button" id="exam-start">Beyni sına</button>
+				<button type="button" id="exam-copy" hidden>Raporu kopyala</button>
+			</div>
+			<div id="requests-box" hidden>
+				<p class="painter-help" id="requests-text"></p>
+				<button type="button" id="requests-copy">Hepsini kopyala</button>
+				<button type="button" id="requests-clear">Temizle</button>
+			</div>
+			<div class="painter-tools">
+				<span class="spacer"></span>
+				<button type="button" id="brain-cancel">Kapat</button>
+				<button type="button" class="primary" id="brain-save">Kaydet</button>
+			</div>
+		</form>
+	</dialog>
+
+	<dialog class="painter" id="tune-dialog" aria-labelledby="tune-title">
+		<form method="dialog" id="tune-form">
+			<h2 id="tune-title">Eğitim modu</h2>
+			<p class="painter-help">Örnek fotoğraflar ve istersen olmasını istediğin sonuçları ver. Uygulama bu özelliğin ayarlarını tek tek dener, her sonucu puanlar ve en iyi 3'ü gösterir; seçtiğin, o özelliğin yeni varsayılanı olur. Model değişmez, yalnızca ayarlar değişir; her şey bu bilgisayarda kalır.</p>
+			<label class="field">Özellik
+				<select id="tune-mode">
+					<option value="swap">Yüzümü koy (yüz değiştirme)</option>
+					<option value="expression">İfade değiştirme</option>
+				</select>
+			</label>
+			<label class="field" id="tune-expression-box" hidden>İfade <select id="tune-expression"></select></label>
+			<label class="field">Test paketi (isteğe bağlı: ornekler/, hedefler/, yuz/ klasörlü bir .zip; kutuları tek seferde doldurur) <input type="file" id="tune-pack" accept=".zip,application/zip"></label>
+			<p class="painter-help" id="tune-pack-text" role="status" aria-live="polite"></p>
+			<label class="field">Örnek fotoğraflar (1-5: değişecek fotoğraflar) <input type="file" id="tune-images" accept="image/*" multiple></label>
+			<label class="field">Hedef sonuçlar (isteğe bağlı: her örnek için olmasını istediğin sonuç, dosya adına göre aynı sırada) <input type="file" id="tune-targets" accept="image/*" multiple></label>
+			<label class="field" id="tune-face-box">Yüz fotoğrafların (1-5 selfie, ilki asıl) <input type="file" id="tune-face" accept="image/*" multiple></label>
+			<label class="field">Deneme sayısı (1-40) <input type="number" id="tune-trials" min="1" max="40" value="20"></label>
+			<p class="painter-help" id="tune-pairs"></p>
+			<p class="painter-help" id="tune-text" role="status" aria-live="polite"></p>
+			<div id="tune-results"></div>
+			<div class="painter-tools">
+				<button type="button" id="tune-reset">Varsayılana dön</button>
+				<span class="spacer"></span>
+				<button type="button" id="tune-close">Kapat</button>
+				<button type="button" id="tune-stop" hidden>Eğitimi durdur</button>
+				<button type="button" class="primary" id="tune-start">Eğitimi başlat</button>
+			</div>
+		</form>
+	</dialog>
+
+	<script type="module" src="src/meme-app/meme.js"></script>
+</body>
+</html>
