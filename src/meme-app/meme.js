@@ -5,7 +5,7 @@
  * no cost). Talks to the same Python backend as the editor (backend/), which holds the key.
  */
 import { LINE_HEIGHT, MAX_BOX_SHARE, MAX_SIZE_SHARE, fit_caption } from '../js/libs/meme-fit.js';
-import { route, faceFrom, people, swapSays, wantsBrain, wantsErase, fromBrain, mergeCaption, recipeIn, capitals, EFFECTS, EXPRESSIONS, localPlan } from './router.js';
+import { route, faceFrom, people, swapSays, wantsBrain, wantsErase, fromBrain, mergeCaption, recipeIn, capitals, EFFECTS, EXPRESSIONS, localPlan, adjusted, keepsIn } from './router.js';
 import { readZip, sortPack } from './pack.js';
 import { CAGE_WAIT_MS, endedByUser, mayStart } from './ended.js';
 
@@ -190,7 +190,9 @@ function showNote(el) {
 	scrollDown();
 }
 
-function showResult(el, canvas, label) {
+/** adopt false: the photo edited was changed while this was made (another one picked): the
+ * result is shown, not edited on (stale), unless the user takes it ("Bununla devam et"). */
+function showResult(el, canvas, label, adopt = true) {
 	el.className = 'msg bot';
 	el.removeAttribute('aria-label');
 	el.textContent = '';
@@ -235,6 +237,14 @@ function showResult(el, canvas, label) {
 	}
 	el.appendChild(actions);
 	scrollDown();
+	if (!adopt) {
+		const p = document.createElement('p');
+		p.className = 'note';
+		p.setAttribute('role', 'status');
+		p.textContent = 'Bu iş sürerken başka bir fotoğraf seçtin: sonuç burada, ama seçtiğin fotoğraf düzenlenmeye devam ediyor. Bu sonucu kullanmak için “Bununla devam et”.';
+		el.appendChild(p);
+		return;
+	}
 	if (current) history.push(current);
 	if (history.length > HISTORY) history.shift();
 	setCurrent(canvas, 'Son sonuç düzenlenecek');
@@ -243,8 +253,12 @@ function showResult(el, canvas, label) {
 /** The photos edited before each result, the last one last ("geri al" goes back to it). */
 const HISTORY = 20;
 const history = [];
-/** The last request: what was asked, on which photo and face, for "bir daha". */
+/** The last request: what was asked, on which photo and face, for "bir daha"; its tool or
+ * look too (`tool`, `mode`), for "daha hafif" / "daha güçlü". */
 let lastRun = null;
+/** What stays as it is in every change from now on ("yüzü koru"): 'face', 'hair', 'background'. */
+const preserved = new Set();
+const PART_NAMES = { face: 'yüz', hair: 'saç', background: 'arka plan' };
 
 /** A short answer from the bot. */
 function say(text) {
@@ -484,6 +498,67 @@ export function drawCaptions(source, text, font = captionFont()) {
 /** The last caption drawn: on which photo, its words and the result. */
 let lastCaption = null;
 
+/** `after` with the parts kept (preserved) put back from `before`, the photo it was made from;
+ * not the part the change itself is about (`what`: its tool or look), which is said. */
+async function keptBack(before, after, what) {
+	if (!preserved.size || !before || !after || before.width !== after.width || before.height !== after.height) return after;
+	const kind = what ? (what.tool || '') : '';
+	if (['effect', 'combine', 'border', 'ratio', 'use_tool', 'caption', 'sharpen'].includes(kind) || (what && what.area === 'sharpen')) return after;
+	const about = new Set();
+	if (what && (['face', 'expression', 'swap'].includes(what.area) || ['face', 'expression', 'swap'].includes(kind))) about.add('face');
+	if (what && (what.area === 'hair' || kind === 'hair' || what.mode === 'head')) about.add('hair');
+	if (what && (what.area === 'background' || kind === 'background')) about.add('background');
+	const parts = [...preserved].filter((p) => !about.has(p));
+	const said = [];
+	if (parts.length < preserved.size) said.push('İstediğin değişiklik korunan ' + [...preserved].filter((p) => about.has(p)).map((p) => PART_NAMES[p]).join(', ') + ' üzerine, o bu sefer korunmadı.');
+	const mask = document.createElement('canvas');
+	mask.width = before.width;
+	mask.height = before.height;
+	const m = mask.getContext('2d');
+	const found = [];
+	try {
+		if (parts.includes('face')) {
+			for (const face of await findFaces(before)) m.drawImage(lookArea(before.width, before.height, face, 'face'), 0, 0);
+			found.push('face');
+		}
+		if (parts.includes('hair') || parts.includes('background')) {
+			const person = await findPerson(before, parts.includes('background') ? PERSON_MARGIN : null);
+			if (parts.includes('hair') && person.faces.length) {
+				m.drawImage(hairArea(person.person, person.faces[0]), 0, 0);
+				found.push('hair');
+			}
+			if (parts.includes('background')) {
+				m.drawImage(backgroundArea(person.person), 0, 0);
+				found.push('background');
+			}
+		}
+	} catch (e) {
+		said.push('Korunacak yer bulunamadı (' + ((e && e.message) || e) + ').');
+	}
+	if (found.length && hasPaint(mask)) {
+		// The kept part of the photo before, its edge softened, over the result.
+		const back = document.createElement('canvas');
+		back.width = before.width;
+		back.height = before.height;
+		const b = back.getContext('2d');
+		b.filter = 'blur(' + Math.max(2, Math.round(Math.min(before.width, before.height) / 200)) + 'px)';
+		b.drawImage(mask, 0, 0);
+		b.filter = 'none';
+		b.globalCompositeOperation = 'source-in';
+		b.drawImage(before, 0, 0);
+		const out = document.createElement('canvas');
+		out.width = after.width;
+		out.height = after.height;
+		const o = out.getContext('2d');
+		o.drawImage(after, 0, 0);
+		o.drawImage(back, 0, 0);
+		said.push('Korundu: ' + found.map((p) => PART_NAMES[p]).join(', ') + ' (fotoğraftaki hâli geri kondu).');
+		after = out;
+	}
+	if (said.length) resultNote = (resultNote ? resultNote + ' ' : '') + said.join(' ');
+	return after;
+}
+
 /** chosen: a mode picked from its button (else the typed text, which may name a mode).
  * planned: a step the brain planned (router fromBrain, with its `text` to show). True when a
  * result came. */
@@ -509,7 +584,48 @@ async function submit(chosen = null, planned = null) {
 	let heardAs = text;
 	let meant = null;
 	if (!chosen && !planned && !captionMode) {
+		// "…ama yüzü aynen kalsın": the part to keep remembered, the rest asked as usual.
+		const kept = keepsIn(text);
+		if (kept.keep.length) {
+			for (const part of kept.keep) preserved.add(part);
+			const names = [...preserved].map((p) => PART_NAMES[p]).join(', ');
+			prompt.value = kept.rest;
+			autoGrow();
+			if (!kept.rest) {
+				userMessage(text, null);
+				say('Tamam: bundan sonraki değişikliklerde korunacak: ' + names + '. Kaldırmak için “korumayı bırak”.');
+				return true;
+			}
+			say('Korunacak: ' + names + ' (“korumayı bırak” ile kalkar). İstek: “' + kept.rest + '”');
+			return submit();
+		}
 		let asked = route(text);
+		if (asked.tool === 'unkeep') {
+			userMessage(text, null);
+			prompt.value = '';
+			say(preserved.size ? 'Korunanlar bırakıldı (' + [...preserved].map((p) => PART_NAMES[p]).join(', ') + '); artık her yer değişebilir.' : 'Korunan bir şey yoktu.');
+			preserved.clear();
+			return true;
+		}
+		if (asked.tool === 'adjust') {
+			prompt.value = '';
+			const how = asked.way === 'less' ? 'daha hafif' : 'daha güçlü';
+			const base = lastRun && (lastRun.tool || lastRun.mode);
+			const next = adjusted(base, asked.way);
+			if (!next) {
+				userMessage(text, null);
+				const knob = base && (typeof base.strength === 'number' || base.tool === 'expression' || base.tool === 'effect' || base.area === 'expression');
+				say(!lastRun ? 'Önce bir değişiklik iste; sonra “' + how + '” ile ayarlarım.'
+					: knob ? 'Son değişiklik zaten en ' + (asked.way === 'less' ? 'hafif' : 'güçlü') + ' hâlinde.'
+						: 'Son işlemin gücü ayarlanamıyor (yüz değiştirme, karakter ve bütün fotoğraf düzenlemesinde yok); “bir daha” ile yeniden deneyebilirsin.');
+				return true;
+			}
+			// The same change, on the same photo it was made on, lighter or stronger.
+			if (lastRun.input) setCurrent(lastRun.input, 'Bu fotoğraf düzenlenecek');
+			if (lastRun.face) setFacePhoto(lastRun.face);
+			if (lastRun.tool) return submit(null, { ...next, text: (lastRun.tool.label || lastRun.text) + ' (' + how + ')' });
+			return submit(next);
+		}
 		if (asked.tool === 'noop') {
 			userMessage(text, current);
 			say(asked.label);
@@ -547,7 +663,8 @@ async function submit(chosen = null, planned = null) {
 			userMessage(text, current);
 			prompt.value = '';
 			autoGrow();
-			say('Yerel plan: ' + offlinePlan.map((tool) => tool.label).join(' → '));
+			const el = addMessage('bot', (m) => { m.textContent = 'Yerel plan: ' + offlinePlan.map((tool) => tool.label).join(' → '); });
+			if (!(await approved(el))) return false;
 			return runPlan(offlinePlan.map((tool) => ({ step: tool, tool })));
 		}
 		// Not understood by the words: matched by meaning on this computer ("spor salonundan
@@ -609,6 +726,7 @@ async function submit(chosen = null, planned = null) {
 	busy = true;
 	send.disabled = true;
 	lastRun = { text, chosen, planned, input: current, face: facePhoto };
+	const startedOn = current;
 	const mode = captionMode || planned ? null : chosen || swapLook || modeIn(text);
 	// A photo and free text: pick the tool for it (background, hair, body, a caption, ...).
 	const routed = planned || (!captionMode && !mode && current ? route(heardAs) : null);
@@ -617,6 +735,8 @@ async function submit(chosen = null, planned = null) {
 		: !mode && paintMask && current && wantsErase(text) ? { tool: 'erase', painted: true, label: 'Boyanan yer siliniyor, yeri arkasındaki gibi doldurulur' }
 		: routed && (routed.tool === 'caption' || (!paintMask && routed.tool !== 'edit')) ? routed : null;
 	// What the request was taken for, so a misunderstanding shows at once.
+	lastRun.tool = tool;
+	lastRun.mode = mode;
 	const shown = planned ? text
 		: tool ? text + ' → ' + tool.label + (meant ? ' (anlamından: “' + meant.say + '”)' : '')
 		: mode && mode.area === 'swap' && (mode.samePhoto || mode.face) ? text + ' → ' + swapSays(mode, photos.indexOf(mode.face) + 1, photos.indexOf(current) + 1, photos.length)
@@ -654,8 +774,9 @@ async function submit(chosen = null, planned = null) {
 		} else if (tool) {
 			lastPromptUsed = null;
 			resultNote = null;
-			showResult(el, await toolRequest(tool), 'Yapay zekâ sonucu: ' + text);
-			ok = true;
+			const out = await keptBack(startedOn, await toolRequest(tool), tool);
+			ok = current === startedOn;
+			showResult(el, out, 'Yapay zekâ sonucu: ' + text, ok);
 			showNote(el);
 		} else {
 			lastPromptUsed = null;
@@ -664,8 +785,9 @@ async function submit(chosen = null, planned = null) {
 			const made = mode ? modeRequest(mode, text)
 				: planned ? aiRequest(planned.prompt, null, null, false, planned.tool === 'create' ? null : current)
 					: aiRequest(text);
-			showResult(el, await made, 'Yapay zekâ sonucu: ' + text);
-			ok = true;
+			const out = await keptBack(startedOn, await made, mode);
+			ok = current === startedOn;
+			showResult(el, out, 'Yapay zekâ sonucu: ' + text, ok);
 			showNote(el);
 			if (!planned && lastPromptUsed && lastPromptUsed !== text) {
 				const used = document.createElement('p');
@@ -746,6 +868,8 @@ async function askBrain(text, fixing = false) {
 	if ((answer.made || []).length) await loadTools();
 	showPlan(el, answer, steps, text);
 	cageFailure = null;
+	// Several steps: shown first, run when the user says so (one step runs at once).
+	if (steps.filter(({ tool }) => tool).length >= 2 && !fixing && !(await approved(el))) return false;
 	const ok = await runPlan(steps);
 	if (!ok && cageFailure && !fixing) {
 		const failed = cageFailure;
@@ -1166,6 +1290,40 @@ function showPlan(el, answer, steps, asked = '') {
 	note.textContent = 'Beyin (Gemini) planladı; fotoğraf gönderilmedi.';
 	el.appendChild(note);
 	scrollDown();
+}
+
+/** "Uygula" / "Vazgeç" under a plan of several steps: true when the user runs it. */
+function approved(el) {
+	return new Promise((resolve) => {
+		const actions = document.createElement('div');
+		actions.className = 'actions';
+		actions.setAttribute('role', 'group');
+		actions.setAttribute('aria-label', 'Planı uygula ya da vazgeç');
+		const go = document.createElement('button');
+		go.type = 'button';
+		go.textContent = 'Uygula';
+		const no = document.createElement('button');
+		no.type = 'button';
+		no.textContent = 'Vazgeç';
+		const done = (ok) => {
+			if (ok && busy) { say('Şu an başka bir iş sürüyor; bitince “Uygula”ya yeniden bas.'); return; }
+			go.disabled = true;
+			no.disabled = true;
+			const p = document.createElement('p');
+			p.className = 'note';
+			p.setAttribute('role', 'status');
+			p.textContent = ok ? 'Plan uygulanıyor.' : 'Plan uygulanmadı, fotoğraf değişmedi.';
+			el.appendChild(p);
+			prompt.focus();
+			resolve(ok);
+		};
+		go.addEventListener('click', () => done(true));
+		no.addEventListener('click', () => done(false));
+		actions.append(go, no);
+		el.appendChild(actions);
+		scrollDown();
+		setTimeout(() => go.focus(), 0);
+	});
 }
 
 /** The photo a plan started from (combine "start"). */
@@ -2303,7 +2461,7 @@ async function lookRequest(look, text) {
 	const described = more ? look.prompt + ', ' + more : look.prompt;
 	if (!current) throw new Error('Önce + ile bir fotoğraf ekle.');
 	if (look.area === 'sharpen') return sharpenRequest();
-	if (look.area === 'expression') return expressionRequest({ expression: look.expression, who: null, level: '' });
+	if (look.area === 'expression') return expressionRequest({ expression: look.expression, who: null, level: look.level || '' });
 	if (look.area === 'swap') return swapRequest(look.face, look.everyone, look.mode, look);
 	if (paintMask) return aiRequest(described, paintMask, look.strength);
 	if (look.area === 'body' || look.area === 'muscles') {

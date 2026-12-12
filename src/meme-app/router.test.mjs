@@ -3,7 +3,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import fs from 'node:fs';
-import { route, faceFrom, swapSays, heard, wantsBrain, wantsErase, fromBrain, mergeCaption, recipeIn, capitals, localPlan } from './router.js';
+import { route, faceFrom, swapSays, heard, wantsBrain, wantsErase, fromBrain, mergeCaption, recipeIn, capitals, localPlan, adjusted, keepsIn } from './router.js';
 
 test('a face is put on another person in the same photo, by where they stand', () => {
 	assert.deepEqual(pick(route('soldaki adamın yüzünü sağdakine koy')), { tool: 'swap', from: 'left', to: 'right', both: false });
@@ -218,4 +218,42 @@ test('an unquoted caption needs its place; a request for an idea is not written 
 	assert.notEqual(route('komik bir şey yaz').tool, 'caption');
 	assert.notEqual(route('bir şeyler yaz').tool, 'caption');
 	assert.equal(route('üstüne "bunu yapma" yaz').caption, 'bunu yapma'); // the quote is not a "don't"
+});
+
+test('"daha hafif" and "daha güçlü" on their own redo the last change lighter or stronger', () => {
+	for (const text of ['daha hafif', 'Bunu bir daha, ama daha hafif yap.', 'biraz daha yumuşak olsun']) {
+		assert.deepEqual([route(text).tool, route(text).way], ['adjust', 'less'], text);
+	}
+	assert.deepEqual([route('daha güçlü olsun').tool, route('daha güçlü olsun').way], ['adjust', 'more']);
+	assert.equal(route('daha az kaslı yap').tool, 'body');  // names its own change
+	assert.equal(route('bir daha').tool, 'repeat');
+	assert.equal(localPlan('kaslı yap sonra daha hafif'), null);  // not a step of its own
+
+	const body = route('kaslı yap');
+	const lighter = adjusted(body, 'less');
+	const stronger = adjusted(body, 'more');
+	assert.ok(lighter.strength < body.strength && lighter.chest < body.chest);
+	assert.ok(stronger.strength > body.strength && stronger.strength <= 0.95);
+	let s = body;
+	for (let i = 0; i < 20 && adjusted(s, 'less'); i++) s = adjusted(s, 'less');
+	assert.ok(s.strength > 0 && adjusted(s, 'less') === null);  // never down to nothing, and says so
+	const sad = route('üzgün yap');
+	assert.equal(adjusted(sad, 'less').level, 'less');
+	assert.equal(adjusted(adjusted(sad, 'more'), 'more'), null);  // already as strong as it goes
+	assert.equal(adjusted(route('yüzümü koy'), 'less'), null);  // no knob: said plainly, not faked
+});
+
+test('what is to stay is split from what is to change, and the rest is routed as before', () => {
+	assert.deepEqual(keepsIn('Bu fotoğraftaki adamı biraz daha kaslı yap ama yüzü aynen kalsın.'),
+		{ keep: ['face'], rest: 'Bu fotoğraftaki adamı biraz daha kaslı yap' });
+	const kept = keepsIn('arka plan aynı kalsın, kıyafeti değiştir');
+	assert.deepEqual(kept.keep, ['background']);
+	assert.equal(route(kept.rest).tool, 'clothes');  // was taken for a background change
+	assert.deepEqual(keepsIn('kaslı yap ama yüzü değiştirme').keep, ['face']);
+	assert.deepEqual(keepsIn('saçımı koru').keep, ['hair']);
+	assert.equal(keepsIn('yüzü aynen kalsın').rest, '');
+	for (const text of ['yüzümü koy', 'korkmuş yap', 'saçı kıvırcık yap', 'arka planı uzay yap']) {
+		assert.deepEqual(keepsIn(text).keep, [], text);
+	}
+	assert.equal(route('korumayı bırak').tool, 'unkeep');
 });

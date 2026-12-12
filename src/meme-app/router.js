@@ -298,6 +298,13 @@ const MORE = has(['cok\\b', 'cok fazla', 'fazla\\b', 'asiri', 'iyice', 'daha da'
 const UNDO = /^\W*(?:(?:bunu|sunu|son yaptigini|az oncekini)\s+)?(geri al|geri don|geriye al|eski hal|oncekine don|onceki haline getir|iptal|undo)\b/;
 const REPEAT = /^\W*(bir daha|bi daha|tekrar|yeniden|farkli yap|baska turlu|baska (bir )?(versiyon|tane|deneme|sonuc)|again|one more|try again|retry)\b/;
 
+// Said on its own after a change: the same change again, lighter or stronger ("daha hafif",
+// "bir daha ama daha güçlü"). "daha az kaslı yap" names its change and is not this.
+const ADJUST = /^\W*(?:(?:bunu|sunu|onu)\s+)?(?:(?:bir daha|bi daha|tekrar|yeniden)\W+(?:ama\s+|fakat\s+)?)?(?:biraz\s+|bir tik\s+|azicik\s+)?daha\s+(hafif|hafifce|az|yumusak|sade|dogal|guclu|fazla|cok|belirgin|abartili|sert)\b(?:\s+(?:olsun|yap|dene|degistir|degissin|lutfen))*\W*$/;
+const LIGHTER_WORDS = ['hafif', 'hafifce', 'az', 'yumusak', 'sade', 'dogal'];
+// "Korumayı bırak": what was kept (keepsIn) may change again.
+const UNKEEP = /^\W*(?:(?:korumayi|korumalari|korunanlari)\s+(?:birak|kaldir|kapat|sil|iptal)|artik\s+koruma\b|her sey degisebilir)/;
+
 /** strength made smaller by "biraz" and bigger by "çok" in t (never past 0.95). */
 function strengthFor(t, strength) {
 	if (LESS.test(t) && !/cok az/.test(t) && MORE.test(t)) return strength;
@@ -359,6 +366,12 @@ export function route(text) {
 	text = command.text;
 	const t = heard(text);
 	if (t.length < 40 && UNDO.test(t)) return { tool: 'undo', label: 'Geri alındı' };
+	const adjust = t.length < 60 && ADJUST.exec(t);
+	if (adjust) {
+		const way = LIGHTER_WORDS.includes(adjust[1]) ? 'less' : 'more';
+		return { tool: 'adjust', way, label: way === 'less' ? 'Son değişiklik daha hafif yapılıyor' : 'Son değişiklik daha güçlü yapılıyor' };
+	}
+	if (t.length < 40 && UNKEEP.test(t)) return { tool: 'unkeep', label: 'Korunanlar bırakıldı' };
 	if (t.length < 40 && REPEAT.test(t)) return { tool: 'repeat', label: 'Bir daha deneniyor' };
 	const caption = captionRequest(text);
 	if (caption) return caption;
@@ -432,7 +445,7 @@ export function localPlan(text) {
 	if (parts.length < 2 || parts.length > 4) return null;
 	const tools = parts.map((part) => route(part));
 	// Never silently perform only the understood half of a request.
-	if (tools.some((tool) => ['edit', 'noop', 'undo', 'repeat'].includes(tool.tool))) return null;
+	if (tools.some((tool) => ['edit', 'noop', 'undo', 'repeat', 'adjust', 'unkeep'].includes(tool.tool))) return null;
 	return tools;
 }
 
@@ -450,8 +463,54 @@ export function wantsBrain(text, routed) {
 	const t = heard(command.text);
 	if (localPlan(command.text)) return false;
 	if (STEPS.test(t) || IDEAS.test(t) || QUESTION.test(t)) return true;
-	if (routed && ['noop', 'undo', 'repeat', 'caption'].includes(routed.tool)) return false;
+	if (routed && ['noop', 'undo', 'repeat', 'caption', 'adjust', 'unkeep'].includes(routed.tool)) return false;
 	return !!routed && routed.tool === 'edit';
+}
+
+/** `tool` (as route or fromBrain made it, or a look) made lighter (way 'less') or stronger
+ * ('more'): its strength (and the chest's) or its level; null when it has no such knob or is
+ * already as light or as strong as it goes. */
+export function adjusted(tool, way) {
+	if (!tool) return null;
+	const step = (s) => (way === 'less'
+		? Math.max(0.15, Math.round(s * 0.75 * 100) / 100)
+		: Math.min(0.95, Math.round((s + (1 - s) * 0.5) * 100) / 100));
+	if (typeof tool.strength === 'number') {
+		const strength = step(tool.strength);
+		if (strength === tool.strength) return null;
+		return { ...tool, strength, ...(tool.chest ? { chest: step(tool.chest) } : {}) };
+	}
+	if (tool.tool === 'expression' || tool.tool === 'effect' || tool.area === 'expression') {
+		const levels = ['less', '', 'more'];
+		const at = levels.indexOf(tool.level || '') + (way === 'less' ? -1 : 1);
+		if (at < 0 || at >= levels.length) return null;
+		return { ...tool, level: levels[at] };
+	}
+	return null;
+}
+
+// What is to stay as it is in this and the next changes ("yüzü koru", "arka plan aynı
+// kalsın", "saçımı değiştirme"): its part of the photo before is put back after each change.
+const KEEP_PARTS = [
+	['face', has(['yuz', 'surat', 'face'])],
+	['hair', has(['sac\\b', 'saci', 'sacim', 'saclar', 'hair'])],
+	['background', has(['arka ?plan', 'arkasi\\b', 'background'])],
+];
+const KEEP_VERB = /(?:\bkoru|ayni kal|aynen kal|ayni olsun|oldugu gibi kal|degismesin|degistirme|dokunma|elleme|sabit kal|\bkeep\b)/;
+const KEEP_SPLIT = /\s+(?:ama|fakat|ancak|ve|sonra)\s+|[,;]/iu;
+
+/** The parts of the photo `text` asks to keep ('face', 'hair', 'background') and the rest of
+ * the request without those clauses: { keep: [], rest: text } when it asks to keep nothing. */
+export function keepsIn(text) {
+	const keep = [];
+	const rest = [];
+	for (const clause of String(text || '').split(KEEP_SPLIT).map((c) => c.trim()).filter(Boolean)) {
+		const t = heard(clause);
+		const parts = KEEP_VERB.test(t) ? KEEP_PARTS.filter(([, words]) => words.test(t)).map(([name]) => name) : [];
+		if (parts.length) keep.push(...parts.filter((p) => !keep.includes(p)));
+		else rest.push(clause);
+	}
+	return keep.length ? { keep, rest: rest.join(', ') } : { keep: [], rest: String(text || '') };
 }
 
 function levelled(strength, level) {
