@@ -548,3 +548,23 @@ def test_each_plan_leaves_a_line_of_counts_and_never_what_was_said(env, monkeypa
     os.remove(metrics)
     os.mkdir(metrics)
     assert brain.plan("x", {}, [], env, Gemini())["reply"] == "Tamam."
+
+
+def test_with_many_saved_tools_only_those_fitting_the_request_are_told_and_the_rest_still_run(env):
+    import drawops
+
+    pad = [{"op": "pad", "size": 0.05, "colour": "red"}]
+    for n in range(brain.SHOWN + 3):
+        drawops.save(env, {"name": f"Çerçeve {n}", "ops": pad, "description": "renkli kenar"})
+    drawops.save(env, {"name": "Konuşma balonu", "ops": json.loads(BALLOON), "params": [{"name": "text", "default": "Selam"}],
+                       "description": "yüzün yanına balon"})
+    gemini = Gemini(turn(call("use_tool", name="Çerçeve 3")), turn({"text": "Tamam."}))
+    out = plan(env, gemini, "baloncuk ekle, içine selam yaz", photos=1)
+    told = json.dumps(gemini.sent[0][2]["contents"], ensure_ascii=False)
+    assert "Konuşma balonu" in told and "Çerçeve 3" not in told and f"{brain.SHOWN + 3} kayıtlı araç daha" in told
+    assert out["steps"] == [{"tool": "use_tool", "name": "Çerçeve 3", "args": {}}]  # left out, still run by name
+    # A word in the last message counts (with Turkish letters and an ending), and few are all told.
+    gemini = Gemini(turn({"text": "Tamam."}))
+    brain.plan("bir daha", {"photos": 1}, [{"role": "user", "text": "ÇERÇEVEYİ kalın yap"}], env, gemini)
+    told = json.dumps(gemini.sent[0][2]["contents"], ensure_ascii=False)
+    assert told.count("Çerçeve ") == brain.SHOWN and "Konuşma balonu" not in told

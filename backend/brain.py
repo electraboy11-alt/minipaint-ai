@@ -588,10 +588,36 @@ def _facts(context: dict[str, Any]) -> str:
     if results:
         parts.append("Son adımlar: " + " ".join(_result(r) for r in results))
     names = [_clean(n, 60) for n in (context.get("recipes") or []) if str(n).strip()][:50]
-    parts.append("Kayıtlı tarifler: " + ", ".join(names) + "." if names else "Kayıtlı tarif yok.")
+    left = count(context.get("recipes_more"))
+    parts.append(("Kayıtlı tarifler: " + ", ".join(names) + "." if names else "Kayıtlı tarif yok." if not left else "")
+                 + (f" ({left} tarif daha var, bu isteğe uymadığı için yazılmadı; adı söylenirse recipe ile çalışır.)" if left else ""))
     tools = [_clean(n, 120) for n in (context.get("tools") or [])][:drawops.MAX_TOOLS]
-    parts.append("Kayıtlı araçlar (use_tool): " + "; ".join(tools) + "." if tools else "Kayıtlı araç yok.")
-    return " ".join(parts)
+    left = count(context.get("tools_more"))
+    parts.append(("Kayıtlı araçlar (use_tool): " + "; ".join(tools) + "." if tools else "Kayıtlı araç yok." if not left else "")
+                 + (f" ({left} kayıtlı araç daha var, bu isteğe uymadığı için yazılmadı; adı söylenirse use_tool ile çalışır.)" if left else ""))
+    return " ".join(p for p in parts if p)
+
+
+SHOWN = 12  # more saved tools or recipes than this: only those that fit the request are told
+FOLD = str.maketrans("çğıöşüâîû", "cgiosuaiu")
+STEM = 4  # words alike in their first letters are one word (Turkish endings, a typo near the end)
+
+
+def _stems(text: str) -> set[str]:
+    """The words of a text, folded (Turkish letters, case) and cut to their first STEM letters."""
+    folded = text.replace("İ", "i").replace("I", "ı").lower().translate(FOLD)
+    return {w[:STEM] for w in re.findall(r"[a-z0-9]+", folded) if len(w) >= 3}
+
+
+def _fitting(items: list[str], said: str) -> tuple[list[str], int]:
+    """The saved tools or recipes (their facts: name, params, description) worth telling for
+    what was said: all when there are few (SHOWN), else those sharing a word with it, the
+    order kept; and how many were left out (still run by name: use_tool finds any saved one)."""
+    if len(items) <= SHOWN:
+        return items, 0
+    wanted = _stems(said)
+    kept = [i for i in items if _stems(i) & wanted][:SHOWN]
+    return kept, len(items) - len(kept)
 
 
 MAX_RESULTS = 3  # the last steps told to the brain
@@ -735,7 +761,12 @@ def _plan(message: str, context: dict[str, Any] | None, history: list[dict[str, 
     headers = {"x-goog-api-key": key, "Content-Type": "application/json"}
     post = _guarded(post)
     saved = drawops.all_tools(env_path) if env_path and keep else []
-    context = {**(context or {}), "tools": [_tool_fact(t) for t in saved]}
+    # What was said lately decides which saved tools and recipes are worth telling.
+    said = " ".join([message] + [str(t.get("text", "")) for t in (history or [])[-2:] if isinstance(t, dict)])
+    tools, tools_more = _fitting([_tool_fact(t) for t in saved], said)
+    recipes, recipes_more = _fitting([str(n) for n in ((context or {}).get("recipes") or [])
+                                      if isinstance(n, str) and n.strip()][:drawops.MAX_TOOLS * 4], said)
+    context = {**(context or {}), "tools": tools, "tools_more": tools_more, "recipes": recipes, "recipes_more": recipes_more}
     contents = _contents(message.strip(), history or [], context)
     searches: list[dict[str, Any]] = []
     made: list[dict[str, Any]] = []
