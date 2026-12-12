@@ -194,6 +194,63 @@ def test_a_refused_request_says_why(env, status, kind):
     assert e.value.kind == kind and KEY not in str(e.value)
 
 
+def quota(per, delay=None):
+    details = [{"@type": "type.googleapis.com/google.rpc.QuotaFailure", "violations": [
+        {"quotaMetric": "generativelanguage.googleapis.com/generate_content_free_tier_requests",
+         "quotaId": f"GenerateRequestsPer{per}PerProjectPerModel-FreeTier"}]}]
+    if delay:
+        details.append({"@type": "type.googleapis.com/google.rpc.RetryInfo", "retryDelay": delay})
+    return 429, {"error": {"code": 429, "message": "You exceeded your current quota.", "status": "RESOURCE_EXHAUSTED",
+                           "details": details}}
+
+
+def test_the_daily_limit_is_told_apart_and_nothing_is_sent_until_google_starts_a_new_day(env, monkeypatch):
+    import datetime
+
+    clock = [datetime.datetime(2026, 12, 12, 20, 0, tzinfo=datetime.timezone.utc).timestamp()]
+    monkeypatch.setattr(brain, "_now", lambda: clock[0])
+    gemini = Gemini(quota("Day", "20s"))
+    with pytest.raises(brain.BrainError) as e:
+        plan(env, gemini, "trend meme bul")
+    assert (e.value.kind, e.value.scope) == ("limit", "day") and "bugünkü" in str(e.value)
+    assert 11 * 3600 < e.value.seconds <= 12 * 3600  # until Google's day ends, not the 20 s it also said
+    with pytest.raises(brain.BrainError) as again:
+        plan(env, gemini, "başka bir şey")
+    assert again.value.scope == "day" and len(gemini.sent) == 1  # nothing sent while it waits
+    assert brain.settings(env)["paused"]["scope"] == "day"
+    clock[0] += 12 * 3600
+    assert plan(env, gemini, "yeni gün")["reply"] == "Tamam." and brain.settings(env)["paused"] is None
+
+
+def test_the_minute_limit_waits_only_as_long_as_google_says(env, monkeypatch):
+    clock = [1_000_000.0]
+    monkeypatch.setattr(brain, "_now", lambda: clock[0])
+    gemini = Gemini(quota("Minute", "43.2s"))
+    with pytest.raises(brain.BrainError) as e:
+        plan(env, gemini, "trend meme bul")
+    assert (e.value.scope, e.value.seconds) == ("minute", 44) and "44 saniye" in str(e.value)
+    clock[0] += 30
+    with pytest.raises(brain.BrainError):
+        plan(env, gemini, "x")
+    assert len(gemini.sent) == 1
+    clock[0] += 15
+    assert plan(env, gemini, "x")["reply"] == "Tamam." and len(gemini.sent) == 2
+    # Another key is its own quota: asked at once.
+    gemini = Gemini(quota("Minute"))
+    with pytest.raises(brain.BrainError) as e:
+        plan(env, gemini, "x")
+    assert (e.value.scope, e.value.seconds) == ("minute", brain.MINUTE_WAIT)
+    brain.save(env, key="AIzaSyOTHERotherOTHERotherOTHERothe99")
+    assert plan(env, Gemini(), "x")["reply"] == "Tamam."
+
+
+def test_a_limit_in_a_search_stops_the_plan_instead_of_asking_again(env):
+    gemini = Gemini(turn(call("web_search", query="trend meme")), quota("Minute", "5s"), turn({"text": "Tamam."}))
+    with pytest.raises(brain.BrainError) as e:
+        plan(env, gemini, "trend olan meme ne")
+    assert e.value.scope == "minute" and len(gemini.sent) == 2
+
+
 def test_without_a_key_or_turned_off_nothing_is_sent(env):
     gemini = Gemini()
     brain.save(env, enabled=False)
@@ -244,7 +301,8 @@ def test_the_page_gets_the_plan_or_why_not_and_only_from_its_own_origin(env, sta
     r = own.post("/api/brain", json={"message": "sarışın yap", "context": {"photos": 1}})
     assert r.status_code == 200 and r.json()["steps"] == [{"tool": "hair", "description": "blonde hair"}]
     r = own.post("/api/brain", json={"message": "trend meme bul"})
-    assert r.status_code == 503 and r.json()["detail"]["kind"] == "limit"
+    assert r.status_code == 503 and r.json()["detail"]["kind"] == "limit" and r.json()["detail"]["seconds"] > 0
+    assert own.get("/api/brain").json()["paused"]["seconds"] > 0  # the page knows how long the brain waits
     r = own.post("/api/brain", json={"message": "x"}, headers={"origin": "https://evil.example"})
     assert r.status_code == 403
     r = own.post("/api/brain/settings", data={"key": "AIzaSyOTHERotherOTHERotherOTHERothe99"}, headers={"origin": "https://evil.example"})

@@ -41,7 +41,8 @@ Endpoints
 - POST /api/brain     JSON {"message", "context"?, "history"?} -> {"reply", "steps", "question"}: the
                       request planned as steps of the app's tools by Gemini (brain.py; only text is sent: JSON
                       only, pictures pasted into text taken out, Gemini's address only)
-- GET  /api/brain     {"configured", "enabled", "model", "today"} (never the key);
+- GET  /api/brain     {"configured", "enabled", "model", "today", "paused"} (never the key; paused:
+                      {"scope", "seconds"} while a free limit is waited out);
                       POST /api/brain/settings saves the key, model, on/off (backend/.env)
 - POST /api/local-setup  start setup_local_ai.py (in its own window on Windows)
 - GET  /api/local-setup  {"running", "returncode"} of that setup
@@ -777,14 +778,18 @@ app.state.brain_get = brain.default_get
 @app.post("/api/brain")
 def brain_plan(request: Request, body: BrainRequest) -> dict[str, Any]:
     """The message planned as steps of the app's tools (from the app's own page only). When
-    the brain can't answer: 503 with {"kind", "message"} (no key, the free limit, offline),
-    and the page goes on with its own word rules."""
+    the brain can't answer: 503 with {"kind", "message"} (no key, the free limit, offline;
+    for the limit also "scope" day|minute and "seconds" it waits), and the page goes on with
+    its own word rules."""
     check_own_origin(request)
     try:
         return brain.plan(body.message, body.context, body.history, app.state.env_path or os.path.join(HERE, ".env"),
                           app.state.brain_post)
     except brain.BrainError as e:
-        raise HTTPException(503, {"kind": e.kind, "message": str(e)}) from e
+        detail: dict[str, Any] = {"kind": e.kind, "message": str(e)}
+        if e.kind == "limit":
+            detail.update(scope=e.scope, seconds=e.seconds)
+        raise HTTPException(503, detail) from e
 
 
 # The brain's exam (exam.py): run in the background, followed by GET /api/exam.

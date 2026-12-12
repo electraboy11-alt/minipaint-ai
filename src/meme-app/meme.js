@@ -682,9 +682,15 @@ async function submit(chosen = null, planned = null) {
 		}
 		// Several steps, ideas, a question, or not understood: the brain plans it (when it is on).
 		if (brainOn && !paintMask && !skipBrain && wantsBrain(heardAs, current ? asked : null)) {
-			prompt.value = '';
-			autoGrow();
-			return askBrain(text);
+			if (Date.now() < brainPausedUntil) {
+				const minutes = Math.ceil((brainPausedUntil - Date.now()) / 60000);
+				say('Beyin ücretsiz sınır yüzünden ' + (minutes >= 90 ? 'yaklaşık ' + Math.round(minutes / 60) + ' saat' : minutes + ' dakika')
+					+ ' bekliyor; kendi kurallarımla deniyorum.');
+			} else {
+				prompt.value = '';
+				autoGrow();
+				return askBrain(text);
+			}
 		}
 	}
 	const shownAlready = skipBrain;
@@ -868,6 +874,9 @@ let madeTools = [];
 const brainHistory = [];
 /** Set to run a message with the word rules after the brain could not answer it. */
 let skipBrain = false;
+/** When a free limit of the brain is over (ms; the backend says how long it waits). Until
+ * then messages go to the word rules, without asking. */
+let brainPausedUntil = 0;
 
 /** A Python tool's error in the cage, sent back to the brain once to be fixed. */
 let cageFailure = null;
@@ -897,6 +906,7 @@ async function askBrain(text, fixing = false) {
 		const j = await r.json().catch(() => null);
 		if (r.ok && j) answer = j;
 		else why = j && j.detail ? (j.detail.message || (typeof j.detail === 'string' ? j.detail : 'HTTP ' + r.status)) : 'HTTP ' + r.status;
+		if (!answer && j && j.detail && j.detail.kind === 'limit' && j.detail.seconds > 0) brainPausedUntil = Date.now() + j.detail.seconds * 1000;
 	} catch (e) {
 		why = 'uygulamaya ulaşılamadı';
 	}
@@ -3093,12 +3103,15 @@ loadTools();
 	function render(s) {
 		brainOn = !!(s && s.enabled);
 		$('brain-state').textContent = brainOn ? 'açık' : 'kapalı';
+		brainPausedUntil = s && s.paused && s.paused.seconds > 0 ? Date.now() + s.paused.seconds * 1000 : 0;
 		if (!s) { text.textContent = 'Beyin ayarları alınamadı: uygulama kapalı olabilir.'; return; }
 		modelInput.value = s.model || '';
 		onBox.checked = s.enabled || !s.configured;
 		keyInput.placeholder = s.configured ? 'Kayıtlı (değiştirmek için yenisini yapıştır)' : 'AIza…';
 		text.textContent = !s.configured ? 'Beyni açmak için bir Gemini anahtarı gerekiyor (ücretsiz).'
-			: (s.enabled ? 'Beyin açık.' : 'Beyin kapalı.') + ' Bugün ' + s.today + ' istek gitti (ücretsiz katmanda günde birkaç yüz istek hakkı var).';
+			: (s.enabled ? 'Beyin açık.' : 'Beyin kapalı.') + ' Bugün ' + s.today + ' istek gitti (ücretsiz katmanda günde birkaç yüz istek hakkı var).'
+				+ (s.paused ? (s.paused.scope === 'day' ? ' Bugünkü kota doldu; Google\'ın günü bitince yeniden açılır.'
+					: ' Dakikalık sınır doldu; ' + s.paused.seconds + ' saniye sonra yeniden açılır.') : '');
 	}
 
 	async function load() {

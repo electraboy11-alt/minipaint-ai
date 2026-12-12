@@ -28,9 +28,11 @@ made today are counted in backend/brain-usage.json (the free tier allows some hu
 from __future__ import annotations
 
 import datetime
+import hashlib
 import json
 import os
 import re
+import time
 from typing import Any, Callable
 
 import cage
@@ -68,9 +70,75 @@ class BrainError(Exception):
     free daily or per-minute limit), "offline" (Google not reached), "answer" (an answer
     that could not be read). The message is Turkish, for the user."""
 
-    def __init__(self, kind: str, message: str):
+    def __init__(self, kind: str, message: str, scope: str = "", seconds: int = 0):
         super().__init__(message)
         self.kind = kind
+        # For "limit": "day" or "minute" ("" when Google did not say) and how long the brain waits.
+        self.scope = scope
+        self.seconds = seconds
+
+
+# The free limits (429). Google says in the answer which one was hit: the per-minute one
+# ("…PerMinute…", with a RetryInfo delay) or the daily one ("…PerDay…", reset at midnight
+# Pacific time, 07:00 or 08:00 UTC). After one, no request goes out until it is over: for a
+# daily one until 08:00 UTC (the later of the two), for a minute one the delay Google gave.
+# Kept in memory only, per key and model (a new key or model is asked again).
+MINUTE_WAIT = 60
+MAX_MINUTE_WAIT = 300
+DAY_RESET_UTC = 8
+_paused: dict[str, Any] = {}
+_now = time.time
+
+
+def _limit(answer: Any) -> tuple[str, int]:
+    """("day" | "minute" | "", seconds to wait) from a 429 answer."""
+    error = answer.get("error") if isinstance(answer, dict) else None
+    error = error if isinstance(error, dict) else {}
+    ids, delay = "", None
+    for d in error.get("details") or []:
+        if not isinstance(d, dict):
+            continue
+        for v in d.get("violations") or []:
+            if isinstance(v, dict):
+                ids += " " + str(v.get("quotaId", "")) + " " + str(v.get("quotaMetric", ""))
+        found = re.fullmatch(r"(\d+(?:\.\d+)?)s", str(d.get("retryDelay", "")))
+        if found:
+            delay = float(found.group(1))
+    words = (ids + " " + str(error.get("message", ""))).lower()
+    if "perday" in words or "per day" in words or "daily" in words:
+        now = datetime.datetime.fromtimestamp(_now(), datetime.timezone.utc)
+        reset = now.replace(hour=DAY_RESET_UTC, minute=0, second=0, microsecond=0)
+        if reset <= now:
+            reset += datetime.timedelta(days=1)
+        return "day", max(60, int((reset - now).total_seconds()))
+    seconds = int(min(MAX_MINUTE_WAIT, max(1.0, delay if delay is not None else MINUTE_WAIT)) + 0.999)
+    return ("minute" if "perminute" in words or "per minute" in words or delay is not None else ""), seconds
+
+
+def _pause_key(key: str, model: str) -> str:
+    return hashlib.sha256(f"{key}\n{model}".encode("utf-8")).hexdigest()
+
+
+def _limit_error(scope: str, seconds: int) -> BrainError:
+    if scope == "day":
+        hours = max(1, round(seconds / 3600))
+        said = f"Beynin bugünkü ücretsiz kotası doldu; yaklaşık {hours} saat sonra (Google'ın günü bitince) yeniden açılır"
+    elif scope == "minute":
+        said = f"Beyin dakikalık ücretsiz sınıra takıldı; {seconds} saniye sonra yeniden açılır"
+    else:
+        said = f"Beynin ücretsiz sınırı doldu; {seconds} saniye sonra yeniden denenir"
+    return BrainError("limit", said + "; basit komutlar çalışmaya devam ediyor", scope, seconds)
+
+
+def paused(key: str, model: str) -> dict[str, Any] | None:
+    """{"scope", "seconds"} while the brain waits for a free limit for this key and model."""
+    p = _paused.get(_pause_key(key, model))
+    left = int(p["until"] - _now() + 0.999) if p else 0
+    return {"scope": p["scope"], "seconds": left} if p and left > 0 else None
+
+
+def _pause(key: str, model: str, error: BrainError) -> None:
+    _paused[_pause_key(key, model)] = {"scope": error.scope, "until": _now() + error.seconds}
 
 
 SYSTEM = """Sen Hombi Şop'un meme yapım asistanısın. Kullanıcı Türkçe konuşur, sen de kısa ve samimi Türkçe yanıt verirsin.
@@ -330,8 +398,9 @@ def settings(env_path: str) -> dict[str, Any]:
     env = _env(env_path)
     key = bool((env.get("GEMINI_API_KEY") or "").strip())
     off = (env.get("BRAIN") or "").strip().lower() == "off"
-    return {"configured": key, "enabled": key and not off, "model": (env.get("BRAIN_MODEL") or "").strip() or DEFAULT_MODEL,
-            "today": usage(env_path)}
+    model = (env.get("BRAIN_MODEL") or "").strip() or DEFAULT_MODEL
+    waiting = paused((env.get("GEMINI_API_KEY") or "").strip(), model) if key else None
+    return {"configured": key, "enabled": key and not off, "model": model, "today": usage(env_path), "paused": waiting}
 
 
 def save(env_path: str, key: str | None = None, model: str | None = None, enabled: bool | None = None) -> None:
@@ -545,7 +614,7 @@ def _error(status: int, answer: Any) -> BrainError:
     if isinstance(answer, dict) and isinstance(answer.get("error"), dict):
         detail = str(answer["error"].get("message", ""))[:200]
     if status == 429:
-        return BrainError("limit", "Günlük ücretsiz beyin limiti doldu (ya da dakikada çok istek gitti); basit komutlar çalışmaya devam ediyor")
+        return _limit_error(*_limit(answer))
     if status in (401, 403) or (status == 400 and "API key" in detail):
         return BrainError("key", "Gemini anahtarı çalışmadı; Beyin ayarlarından yeni bir anahtar gir")
     if status == 404:
@@ -568,6 +637,20 @@ def plan(message: str, context: dict[str, Any] | None = None, history: list[dict
     if (env.get("BRAIN") or "").strip().lower() == "off":
         raise BrainError("key", "Beyin kapalı; üstteki Beyin düğmesinden açabilirsin")
     model = (env.get("BRAIN_MODEL") or "").strip() or DEFAULT_MODEL
+    waiting = paused(key, model)
+    if waiting:  # a free limit was hit: nothing is sent until it is over
+        raise _limit_error(waiting["scope"], waiting["seconds"])
+    try:
+        return _plan(message, context, history, env_path, post, keep, key, model)
+    except BrainError as e:
+        if e.kind == "limit":
+            _pause(key, model, e)
+        raise
+
+
+def _plan(message: str, context: dict[str, Any] | None, history: list[dict[str, Any]] | None, env_path: str,
+          post: Callable[[str, dict[str, str], dict[str, Any]], tuple[int, Any]], keep: bool, key: str,
+          model: str) -> dict[str, Any]:
     url = API.format(model=model)
     headers = {"x-goog-api-key": key, "Content-Type": "application/json"}
     post = _guarded(post)
@@ -686,6 +769,8 @@ def _searched(args: Any, searches: list[dict[str, Any]], url: str, headers: dict
     try:
         found = search(query, url, headers, post)
     except BrainError as e:
+        if e.kind == "limit":  # the next request would be refused too: the plan stops
+            raise
         return {"error": f"search failed: {e}"}
     finally:
         _count(env_path)
