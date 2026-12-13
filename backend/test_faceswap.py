@@ -269,6 +269,26 @@ def test_big_old_hair_and_ears_round_the_old_head_are_cleared_but_a_hand_and_the
     assert cleared.getpixel((425, 200)) == 0 and cleared.getpixel((306, 320)) == 0  # the hand, the shoulders
 
 
+def test_the_neck_under_a_new_head_of_other_skin_is_toned_to_it_but_not_the_collar():
+    S = faceswap.SIZE
+    # In the head frame itself (the old head's matrix is the identity): a dark neck with a
+    # white collar across it, under a light new face.
+    photo = np.full((faceswap.HEAD, faceswap.HEAD, 3), (110, 70, 50), dtype=np.uint8)
+    photo[S + 138:S + 144] = (245, 245, 245)  # the collar
+    placed = np.full_like(photo, (220, 170, 140))
+    face_mask = np.zeros(photo.shape[:2], np.uint8)
+    face_mask[S + 20:S + 100, S + 30:S + 98] = 255
+    person = np.full(photo.shape[:2], 255, np.uint8)
+    out = faceswap._tone_neck(photo.astype(np.float32), photo, placed, face_mask, np.eye(3), person)
+    toward = lambda img, y: np.abs(img[y, S + 64].astype(float) - placed[0, 0]).sum()
+    assert toward(out, S + 122) < toward(photo, S + 122) - 60  # just under the chin: much nearer the new face
+    assert toward(out, S + 122) < toward(out, S + 170) < toward(photo, S + 170)  # fading down the neck
+    assert (out[S + 138:S + 144] == photo[S + 138:S + 144]).all()  # the collar is left
+    assert (out[S + 190:] == photo[S + 190:]).all()  # below the band: as it was
+    alike = np.full_like(photo, (112, 71, 51))  # a new face of the neck's own skin: nothing to tone
+    assert (faceswap._tone_neck(photo.astype(np.float32), photo, alike, face_mask, np.eye(3), person) == photo).all()
+
+
 def test_a_side_the_photo_does_not_show_is_filled_from_the_other():
     import cv2
 

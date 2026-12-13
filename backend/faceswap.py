@@ -1836,6 +1836,45 @@ def _head_area(person: Any, _unused: Any = None) -> Any:
     return area & keep
 
 
+NECK_GAP = 6.0  # Lab distance between the new face's skin and the old neck worth toning
+NECK_SKIN = 22.0  # Lab distance from the old neck's skin: further is a collar or clothes, left as it is
+NECK_TONE = 0.8  # how far the neck just under the chin goes to the new face's skin
+
+
+def _tone_neck(out: Any, photo: Any, placed: Any, face_mask: Any, old_frame: Any, person: Any) -> Any:
+    """out (float RGB) with the old neck just under the new head's chin toned to the new face's
+    skin, fading out down the neck: the neck stays the photo's (see _head_area), and a new face
+    lighter or redder than the old one met it in a line at the chin. Only the neck's skin: a
+    collar or clothes (far from its colour) are left. Nothing when they are alike (NECK_GAP)."""
+    import cv2
+    import numpy as np
+
+    h, w = out.shape[:2]
+    frame = np.zeros((HEAD, HEAD), np.float32)
+    fall = np.linspace(1.0, 0.0, 64, dtype=np.float32)[:, None]
+    frame[SIZE + 118:SIZE + 182, SIZE + 30:SIZE + 98] = fall  # under the chin, down the neck
+    weight = cv2.warpAffine(frame, old_frame[:2], (w, h), flags=cv2.INTER_LINEAR)
+    low = np.zeros((HEAD, HEAD), np.uint8)
+    low[SIZE + 150:SIZE + 182, SIZE + 40:SIZE + 88] = 1  # below the chin's shadow: the neck itself
+    low = (cv2.warpAffine(low, old_frame[:2], (w, h), flags=cv2.INTER_NEAREST) > 0) & (person > 127)
+    face = face_mask > 127
+    if np.count_nonzero(low) < 16 or np.count_nonzero(face) < 16:
+        return out
+    old = cv2.cvtColor(photo, cv2.COLOR_RGB2LAB).astype(np.float32)
+    new_skin = np.median(cv2.cvtColor(placed, cv2.COLOR_RGB2LAB).astype(np.float32)[face], axis=0)
+    neck = np.median(old[low], axis=0)
+    delta = new_skin - neck
+    if float(np.linalg.norm(delta)) < NECK_GAP:
+        return out
+    now = cv2.cvtColor(np.clip(out, 0, 255).round().astype(np.uint8), cv2.COLOR_RGB2LAB).astype(np.float32)
+    skin = (np.linalg.norm(now - neck, axis=2) < NECK_SKIN) & (person > 127) & (weight > 0)
+    now[skin] += delta * (weight[skin] * NECK_TONE)[:, None]
+    toned = cv2.cvtColor(np.clip(now, 0, 255).astype(np.uint8), cv2.COLOR_LAB2RGB).astype(np.float32)
+    out = out.copy()
+    out[skin] = toned[skin]  # only the neck's skin: the rest is not taken through Lab and back
+    return out
+
+
 HEAD_WIDE = (105, 130)  # the head frame: how far big old hair may reach round the head and be cleared
 EAR_BAND = 74  # the head frame: below the eyes, how far from the face's middle an old ear may stick out
 
@@ -1978,7 +2017,7 @@ def head(target: Image.Image, source: Image.Image, everyone: bool = False,
         face_mask = new & cv2.warpAffine(_shape(SIZE), to_photo, (w, h), borderValue=0)
         placed = _relight(placed, photo, face_mask, float(np.sqrt(max(1, np.count_nonzero(face_mask)))))
         placed = _match_sharpness(placed, photo, new)
-        heads.append((placed, new, filled))
+        heads.append((placed, new, filled, face_mask, old_frame))
     if not heads:
         raise SwapError("düzenlenen fotoğraftaki yüzün duruşu okunamadı")
     # A little past the old head's outline: an ear or hair at its edge must not show beside
@@ -1995,8 +2034,9 @@ def head(target: Image.Image, source: Image.Image, everyone: bool = False,
     out = np.asarray(out).astype(np.float32)
     new_all = np.zeros((h, w), dtype=np.float32)
     filled_all = np.zeros((h, w), dtype=np.float32)
-    for placed, new, filled in heads:
+    for placed, new, filled, face_mask, old_frame in heads:
         alpha = cv2.GaussianBlur(new.astype(np.float32) / 255.0, (0, 0), max(1.0, np.sqrt(np.count_nonzero(new)) / 120))
+        out = _tone_neck(out, photo, placed, face_mask, old_frame, person)  # the old neck, before the head covers its top
         out = out * (1 - alpha[..., None]) + placed.astype(np.float32) * alpha[..., None]
         new_all = np.maximum(new_all, alpha)
         filled_all = np.maximum(filled_all, filled * alpha)
