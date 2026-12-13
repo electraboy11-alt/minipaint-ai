@@ -1836,6 +1836,34 @@ def _head_area(person: Any, _unused: Any = None) -> Any:
     return area & keep
 
 
+HEAD_WIDE = (105, 130)  # the head frame: how far big old hair may reach round the head and be cleared
+EAR_BAND = 74  # the head frame: below the eyes, how far from the face's middle an old ear may stick out
+
+
+def _old_head_area(person: Any) -> Any:
+    """The old head to clear, in the head frame: _head_area, and the person joined to it
+    beyond the head's room: big hair round it above the eyes (HEAD_WIDE) and the ears beside
+    the face down to the mouth (EAR_BAND). Left, they showed round a smaller new head. A hand
+    held beside the face, joined to it only thinly, is cut off as in _head_area; nothing
+    below the mouth is taken (the shoulders, the neck)."""
+    import cv2
+    import numpy as np
+
+    area = _head_area(person)
+    wide = np.zeros_like(person)
+    cv2.ellipse(wide, (SIZE + 64, SIZE + 30), HEAD_WIDE, 0, 0, 360, 255, -1)
+    wide[SIZE + 60:] = 0
+    wide[SIZE + 60:SIZE + 100, SIZE + 64 - EAR_BAND:SIZE + 64 + EAR_BAND] = 255
+    wide &= person
+    cut = cv2.erode(wide, cv2.getStructuringElement(cv2.MORPH_ELLIPSE, (9, 9)))
+    count, labels = cv2.connectedComponents(cut)
+    middle = labels[SIZE + 40, SIZE + 64]  # between the brows
+    if count < 2 or middle == 0:
+        return area
+    joined = cv2.dilate((labels == middle).astype(np.uint8) * 255, cv2.getStructuringElement(cv2.MORPH_ELLIPSE, (9, 9)))
+    return area | (joined & wide)
+
+
 def clear_plain(image: Any, mask: Any) -> Any:
     """image with the area in mask filled from what is around it (OpenCV's inpainting, no
     model): a blank where the old head was."""
@@ -1935,7 +1963,7 @@ def head(target: Image.Image, source: Image.Image, everyone: bool = False,
         new = cv2.warpAffine(_head_area(cv2.warpAffine(mask_src, to_frame[:2], frame, flags=cv2.INTER_NEAREST)),
                              from_frame[:2], (w, h), flags=cv2.INTER_LINEAR)
         new = cv2.erode((new > 127).astype(np.uint8) * 255, np.ones((3, 3), np.uint8))  # no halo of the old background
-        old = cv2.warpAffine(_head_area(cv2.warpAffine(person, np.linalg.inv(old_frame)[:2], frame, flags=cv2.INTER_NEAREST)),
+        old = cv2.warpAffine(_old_head_area(cv2.warpAffine(person, np.linalg.inv(old_frame)[:2], frame, flags=cv2.INTER_NEAREST)),
                              old_frame[:2], (w, h), flags=cv2.INTER_NEAREST)
         chin = np.zeros(frame, np.uint8)
         cv2.ellipse(chin, (SIZE + 64, SIZE + 128), (46, 26), 0, 0, 360, 255, -1)

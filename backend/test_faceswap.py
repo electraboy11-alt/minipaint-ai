@@ -239,6 +239,36 @@ def test_a_head_comes_with_its_hair_and_what_is_left_of_the_old_one_is_redrawn(m
     assert (out[350:, :150] == (30, 90, 40)).all() and cleared.getpixel((50, 350)) == 0  # the room
 
 
+def test_big_old_hair_and_ears_round_the_old_head_are_cleared_but_a_hand_and_the_shoulders_are_not(monkeypatch):
+    import cv2
+    import faces
+
+    src = np.full((400, 400, 3), 40, dtype=np.uint8)
+    src_person = np.zeros((400, 400), dtype=np.uint8)
+    cv2.ellipse(src_person, (156, 150), (55, 80), 0, 0, 360, 255, -1)
+    cv2.ellipse(src, (156, 150), (55, 80), 0, 0, 360, (225, 170, 140), -1)
+    # The old head: big hair well past the head's room, ears, and a hand held up beside the
+    # face, joined to the hair only by a thin finger; then the shoulders.
+    photo = np.full((400, 600, 3), (30, 90, 40), dtype=np.uint8)
+    person = np.zeros((400, 600), dtype=np.uint8)
+    cv2.ellipse(person, (306, 135), (100, 75), 0, 0, 360, 255, -1)  # the hair
+    cv2.ellipse(person, (306, 165), (60, 75), 0, 0, 360, 255, -1)  # the face
+    person[150:185, 236:376] = 255  # the ears
+    person[175:215, 400:440] = 255  # a hand
+    person[170:176, 400:404] = 255
+    person[245:, 200:420] = 255  # the shoulders
+    photo[person > 0] = (200, 150, 120)
+    source, target = Image.fromarray(src), Image.fromarray(photo)
+    found = {source.size: [face_at(100, 100, 112)], target.size: [face_at(250, 100, 112)]}
+    masks = {source.size: src_person, target.size: person}
+    monkeypatch.setattr(faces, "find", lambda img: found[img.size])
+    monkeypatch.setattr(faces, "person_mask", lambda img, grow=0: Image.fromarray(masks[img.size]))
+    _, _, cleared, _ = faceswap.head(target, source)
+    assert cleared.getpixel((218, 120)) == 255 and cleared.getpixel((394, 120)) == 255  # the hair's far sides
+    assert cleared.getpixel((240, 168)) == 255  # an ear
+    assert cleared.getpixel((425, 200)) == 0 and cleared.getpixel((306, 320)) == 0  # the hand, the shoulders
+
+
 def test_a_side_the_photo_does_not_show_is_filled_from_the_other():
     import cv2
 
