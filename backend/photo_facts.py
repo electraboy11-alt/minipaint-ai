@@ -169,4 +169,7 @@ def compare(current: dict[str, Any], face: dict[str, Any]) -> str:
             name = PLACE_WORDS.get(where) or (f"soldan {where}." if where.isdigit() else "")
             parts.append((f"{name} yüzle: " if name else "") + ", ".join(said))
     head = "Yüz fotoğrafı ile düzenlenen fotoğraftaki yüz (yerel ölçüm): "
-    return head + ("; ".join(parts) if parts else "belirgin poz/ışık farkı yok") + "."
+    # Too few pixels whatever it goes on: the swap has little to go by (faceswap.advise says it after).
+    tiny = (f" Yüz fotoğrafındaki yüz çok küçük (yaklaşık {round(s_pixels)} piksel; {faceswap.SMALL_FACE} altı): "
+            "sonuç bulanık olabilir, yakından çekilmiş bir fotoğraf iste." if s_pixels is not None and s_pixels < faceswap.SMALL_FACE else "")
+    return head + ("; ".join(parts) if parts else "belirgin poz/ışık farkı yok") + "." + tiny

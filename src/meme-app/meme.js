@@ -8,6 +8,7 @@ import { LINE_HEIGHT, MAX_BOX_SHARE, MAX_SIZE_SHARE, fit_caption } from '../js/l
 import { route, heard, faceFrom, people, swapSays, wantsBrain, wantsErase, fromBrain, mergeCaption, recipeIn, capitals, EFFECTS, EXPRESSIONS, localPlan, adjusted, keepsIn } from './router.js';
 import { readZip, sortPack } from './pack.js';
 import { CAGE_WAIT_MS, endedByUser, mayStart } from './ended.js';
+import { faceTips } from './facetips.js';
 import { aboutWords, keep } from './kept.js';
 import { LAYOUT_SIDE, REFERENCE_SIDE, layoutOf, layoutWords, recipeLines, referenceFileProblem, referenceForBrain, referenceLink, referenceRecipe } from './reference.js';
 
@@ -2517,6 +2518,35 @@ function setFacePhoto(canvas) {
 	if (canvas) $('face-img').src = canvas.toDataURL('image/png');
 }
 
+/** The face photo's problems (faceTips) with "Yine de dene" / "Başka fotoğraf seç": true to go on. */
+function goOnWithFace(lines) {
+	return new Promise((resolve) => {
+		addMessage('bot', (el) => {
+			for (const line of lines) {
+				const p = document.createElement('p');
+				p.textContent = line;
+				el.appendChild(p);
+			}
+			const actions = document.createElement('div');
+			actions.className = 'actions';
+			actions.setAttribute('role', 'group');
+			actions.setAttribute('aria-label', 'Bu yüz fotoğrafıyla devam edilsin mi');
+			const pick = (label, ok) => {
+				const b = document.createElement('button');
+				b.type = 'button';
+				b.textContent = label;
+				b.addEventListener('click', () => { actions.remove(); resolve(ok); });
+				return b;
+			};
+			const other = pick('Başka fotoğraf seç', false);
+			actions.append(other, pick('Yine de dene', true));
+			el.appendChild(actions);
+			setTimeout(() => other.focus(), 0);
+		});
+		scrollDown();
+	});
+}
+
 /** The file f as the face for a face swap; true when it could be read. */
 async function attachFace(f) {
 	if (!f.type.startsWith('image/')) {
@@ -2560,6 +2590,13 @@ faceFile.addEventListener('change', async () => {
 		if (canvas) { photos.push(canvas); more.push(canvas); }
 	}
 	setMoreFaces(more);
+	// Measured here first (/api/look): a face too small or none found is said before the swap
+	// takes its minutes, and the user picks another photo or goes on.
+	const tips = faceTips(await lookAt(facePhoto));
+	if (tips && tips.lines.length) {
+		if (faceOnly) { for (const line of tips.lines) say(line); return; }
+		if (!(await goOnWithFace(tips.lines))) { faceOnly = false; faceFile.click(); return; }
+	}
 	if (faceOnly) return;
 	const look = LOOKS.find((l) => l.area === 'swap' && l.mode === faceMode);
 	submit({ ...look, face: facePhoto, everyone: faceForEveryone, person: faceTarget, ...faceWords });
