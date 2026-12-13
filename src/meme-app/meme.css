@@ -277,6 +277,11 @@ textarea:focus { outline: none; }
 	padding: 0 8px; min-height: 24px; border-radius: 8px; font-size: 13px; cursor: pointer;
 }
 .msg .note .ref-pick:hover { background: var(--surface-2); }
+.ref-preview img { display: block; max-width: 240px; max-height: 240px; margin-top: 8px; border-radius: 8px; }
+.msg .ref-link {
+	min-width: 220px; flex: 1; min-height: 32px; padding: 4px 8px; border-radius: 8px;
+	border: 1px solid var(--line-strong); background: var(--surface); color: var(--text); font-size: 14px;
+}
 
 .chip-btn {
 	display: inline-flex; align-items: center; gap: 8px;

@@ -48,6 +48,9 @@ Endpoints
 - POST /api/local-setup  start setup_local_ai.py (in its own window on Windows)
 - GET  /api/local-setup  {"running", "returncode"} of that setup
 - POST /api/cancel       stop the picture or training being made on this computer
+- POST /api/reference/fetch  JSON {"url"} -> {"image": base64 PNG}: the one reference picture the
+                      user asked for (a direct picture link, or a YouTube video's thumbnail),
+                      guarded (meme_reference.py); kept nowhere here
 
 It also serves the pages (meme.html, the editor's index.html and the folders they load), so
 one process runs the whole app at http://localhost:8787/. Only those files are served; the
@@ -66,6 +69,7 @@ import json
 import os
 import subprocess
 import sys
+import threading
 import time
 import traceback
 from functools import partial
@@ -91,6 +95,7 @@ import exam
 import faces
 import faceswap
 import local_ai
+import meme_reference
 import photo_facts
 import local_client
 import recipes
@@ -791,6 +796,34 @@ def brain_plan(request: Request, body: BrainRequest) -> dict[str, Any]:
         if e.kind == "limit":
             detail.update(scope=e.scope, seconds=e.seconds)
         raise HTTPException(503, detail) from e
+
+
+class ReferenceRequest(BaseModel):
+    url: str = Field(min_length=8, max_length=2000)
+
+
+# One reference picture taken at a time (the page asks for one; a second is told to wait).
+app.state.reference_lock = threading.Lock()
+app.state.reference_fetch = meme_reference.fetch
+app.state.reference_youtube = meme_reference.youtube
+
+
+@app.post("/api/reference/fetch")
+def reference_fetch(request: Request, body: ReferenceRequest) -> dict[str, Any]:
+    """The reference picture the user asked for, small, as base64 PNG: from a direct picture
+    link, or a YouTube video's own thumbnail (oEmbed). From the app's own page only; nothing
+    is saved. 400 with a Turkish message when it can't be taken (see meme_reference)."""
+    check_own_origin(request)
+    if not app.state.reference_lock.acquire(blocking=False):
+        raise HTTPException(429, "başka bir referans görseli alınıyor; bitince tekrar dene")
+    try:
+        take = app.state.reference_youtube if meme_reference.is_youtube(body.url) else app.state.reference_fetch
+        png = take(body.url)
+    except meme_reference.FetchError as e:
+        raise HTTPException(400, str(e)) from None
+    finally:
+        app.state.reference_lock.release()
+    return {"image": base64.b64encode(png).decode("ascii")}
 
 
 # The brain's exam (exam.py): run in the background, followed by GET /api/exam.

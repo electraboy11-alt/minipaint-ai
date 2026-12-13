@@ -5,9 +5,10 @@
  * no cost). Talks to the same Python backend as the editor (backend/), which holds the key.
  */
 import { LINE_HEIGHT, MAX_BOX_SHARE, MAX_SIZE_SHARE, fit_caption } from '../js/libs/meme-fit.js';
-import { route, faceFrom, people, swapSays, wantsBrain, wantsErase, fromBrain, mergeCaption, recipeIn, capitals, EFFECTS, EXPRESSIONS, localPlan, adjusted, keepsIn } from './router.js';
+import { route, heard, faceFrom, people, swapSays, wantsBrain, wantsErase, fromBrain, mergeCaption, recipeIn, capitals, EFFECTS, EXPRESSIONS, localPlan, adjusted, keepsIn } from './router.js';
 import { readZip, sortPack } from './pack.js';
 import { CAGE_WAIT_MS, endedByUser, mayStart } from './ended.js';
+import { REFERENCE_SIDE, referenceFileProblem, referenceForBrain, referenceLink } from './reference.js';
 
 const BACKEND_KEY = 'ai_backend_url';
 // Served by the backend itself (the desktop launcher): talk to the same address. Served by
@@ -261,26 +262,113 @@ let lastRun = null;
 const preserved = new Set();
 const PART_NAMES = { face: 'yüz', hair: 'saç', background: 'arka plan' };
 
-/** "Referans al" under a search: that source is the reference of the next requests (see
- * `reference`), until another is picked or it is taken off. */
+/** "Referans al" under a search: that source is the reference of the next requests. */
 function pickReference(source, found) {
-	reference = { title: String(source.title || '').slice(0, 100), uri: String(source.uri || '').slice(0, 500),
-		query: String(found.query || '').slice(0, 200), summary: String(found.summary || '').slice(0, 400) };
-	const picked = reference;
+	offerReference({ title: String(source.title || '').slice(0, 100), uri: String(source.uri || '').slice(0, 500),
+		query: String(found.query || '').slice(0, 200), summary: String(found.summary || '').slice(0, 400) });
+}
+
+/** `picked` is the reference of the next requests (see `reference`), until another is picked or
+ * it is taken off; the message offers to add its picture: a file the user chooses, or the
+ * picture at a link (a direct picture link, or a YouTube video's thumbnail), each only when
+ * clicked. link: one the user wrote, filled in. */
+function offerReference(picked, link = '') {
+	if (reference && reference.image && reference !== picked) reference.image = null;
+	reference = picked;
 	addMessage('bot', (el) => {
-		el.textContent = 'Referans seçildi: “' + picked.title + '”. Görseli indirilmedi; beyin yalnızca başlığını, bağlantısını ve arama özetini görür, '
-			+ 'ondan düzeni, yazı yerleşimini ve renk havasını alır (yüzün ve saçın senin kalır). Şimdi ne yapılacağını yaz, ör. “bu düzende yap”.';
+		const words = document.createElement('p');
+		words.textContent = 'Referans seçildi: “' + picked.title + '”. Beyin yalnızca başlığını, bağlantısını ve arama özetini görür; '
+			+ 'ondan düzeni, yazı yerleşimini ve renk havasını alır (yüzün ve saçın senin kalır). İstersen görselini de ekle: '
+			+ 'yalnızca bu sayfada durur, hiçbir yere gönderilmez. Sonra ne yapılacağını yaz, ör. “bu düzende yap”.';
+		el.appendChild(words);
+		const preview = document.createElement('div');
+		preview.className = 'ref-preview';
+		el.appendChild(preview);
+		const status = document.createElement('p');
+		status.className = 'note';
+		status.setAttribute('role', 'status');
+		el.appendChild(status);
+		const show = (canvas, from) => {
+			if (reference !== picked) { status.textContent = 'Bu referans artık seçili değil.'; return; }
+			picked.image = canvas;
+			preview.textContent = '';
+			const img = document.createElement('img');
+			img.src = canvas.toDataURL('image/png');
+			img.alt = 'Referans görseli: ' + picked.title;
+			preview.appendChild(img);
+			status.textContent = 'Referans görseli eklendi (' + from + '). Yalnızca bu sayfada duruyor.';
+		};
+		const small = (img) => {
+			const scale = Math.min(1, REFERENCE_SIDE / Math.max(img.width, img.height));
+			const c = document.createElement('canvas');
+			c.width = Math.max(1, Math.round(img.width * scale));
+			c.height = Math.max(1, Math.round(img.height * scale));
+			c.getContext('2d').drawImage(img, 0, 0, c.width, c.height);
+			return c;
+		};
 		const actions = document.createElement('div');
 		actions.className = 'actions';
+		const file = document.createElement('input');
+		file.type = 'file';
+		file.accept = 'image/png,image/jpeg,image/webp';
+		file.hidden = true;
+		file.addEventListener('change', async () => {
+			const chosen = file.files && file.files[0];
+			file.value = '';
+			const problem = referenceFileProblem(chosen);
+			if (problem) { status.textContent = problem; return; }
+			const url = URL.createObjectURL(chosen);
+			try {
+				show(small(await loadImage(url)), 'dosyadan');
+			} catch (e) {
+				status.textContent = 'Görsel açılamadı.';
+			} finally {
+				URL.revokeObjectURL(url);
+			}
+		});
+		const add = document.createElement('button');
+		add.type = 'button';
+		add.textContent = 'Referans görseli ekle';
+		add.addEventListener('click', () => file.click());
+		const linkBox = document.createElement('input');
+		linkBox.type = 'url';
+		linkBox.className = 'ref-link';
+		linkBox.placeholder = 'https://… görsel ya da YouTube bağlantısı';
+		linkBox.setAttribute('aria-label', 'Referans görselinin bağlantısı');
+		linkBox.value = link;
+		const take = document.createElement('button');
+		take.type = 'button';
+		take.textContent = 'Bağlantıdan görseli al';
+		take.addEventListener('click', async () => {
+			const url = linkBox.value.trim();
+			if (!url.startsWith('https://')) { status.textContent = 'Yalnızca https:// ile başlayan bir bağlantı alınır.'; return; }
+			take.disabled = true;
+			status.textContent = 'Görsel alınıyor… (yalnızca bu bağlantı, korumalı)';
+			try {
+				const r = await fetch(backendUrl() + '/api/reference/fetch', {
+					method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ url }),
+				});
+				const j = await r.json().catch(() => null);
+				if (!r.ok || !j || !j.image) throw new Error(j && typeof j.detail === 'string' ? j.detail : 'HTTP ' + r.status);
+				show(small(await loadImage('data:image/png;base64,' + j.image)), 'bağlantıdan');
+			} catch (e) {
+				status.textContent = 'Görsel alınamadı: ' + e.message;
+			} finally {
+				take.disabled = false;
+			}
+		});
 		const off = document.createElement('button');
 		off.type = 'button';
 		off.textContent = 'Referansı kaldır';
 		off.addEventListener('click', () => {
+			picked.image = null;
 			if (reference === picked) reference = null;
-			off.disabled = true;
+			preview.textContent = '';
+			for (const b of [add, take, off]) b.disabled = true;
+			linkBox.disabled = true;
 			say('Referans kaldırıldı.');
 		});
-		actions.appendChild(off);
+		actions.append(add, file, linkBox, take, off);
 		el.appendChild(actions);
 	});
 }
@@ -610,6 +698,18 @@ async function submit(chosen = null, planned = null) {
 	let heardAs = text;
 	let meant = null;
 	if (!chosen && !planned && !captionMode) {
+		// "Bu bağlantıdaki görseli referans al https://…": a reference of the user's own link; its
+		// picture is taken only when they click (offerReference).
+		const link = referenceLink(text, heard(text));
+		if (link) {
+			userMessage(text, null);
+			prompt.value = '';
+			autoGrow();
+			let host = link;
+			try { host = new URL(link).hostname; } catch (e) { /* the link itself */ }
+			offerReference({ title: host, uri: link, query: '', summary: '' }, link);
+			return true;
+		}
 		// "…ama yüzü aynen kalsın": the part to keep remembered, the rest asked as usual.
 		const kept = keepsIn(text);
 		if (kept.keep.length) {
@@ -896,9 +996,11 @@ let toolList = [];
 let madeTools = [];
 /** The conversation with the brain so far (text only), for "yazıyı değiştir" and the like. */
 const brainHistory = [];
-/** The web source the user picked under a search ("Referans al"): { title, uri, query, summary },
- * in this page's memory only (not in history, not saved). Its picture is never downloaded:
- * the brain gets these words, and takes from it only the layout, caption place, shape and mood. */
+/** The web source the user picked under a search ("Referans al") or gave as a link:
+ * { title, uri, query, summary, image? }, in this page's memory only (not in history, not
+ * saved). Its picture (image: a small canvas) is taken only when the user asks (a file they
+ * choose, or a link the backend fetches, guarded) and is never sent anywhere: the brain gets
+ * the words alone (referenceForBrain), and takes only the layout, caption place, shape and mood. */
 let reference = null;
 /** Set to run a message with the word rules after the brain could not answer it. */
 let skipBrain = false;
@@ -926,7 +1028,7 @@ async function askBrain(text, fixing = false) {
 				message: text.slice(0, 1000),
 				context: {
 					photos: photos.length, current: photos.indexOf(current) + 1 || null, face_photo: !!facePhoto, recipes: recipeList.map((r) => r.name),
-					look, results: outcomes.slice(-3), reference,
+					look, results: outcomes.slice(-3), reference: referenceForBrain(reference),
 				},
 				history: brainHistory.slice(-10),
 			}),

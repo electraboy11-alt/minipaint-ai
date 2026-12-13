@@ -609,3 +609,39 @@ def test_a_cuda_failure_ends_the_worker_but_running_out_of_memory_does_not():
     assert local_worker.gpu_broken(RuntimeError('!handles_.at(i) INTERNAL ASSERT FAILED at "CUDACachingAllocator.cpp":487'))
     assert not local_worker.gpu_broken(RuntimeError("CUDA out of memory. Tried to allocate 20.00 MiB"))
     assert not local_worker.gpu_broken(ValueError("yüz bulunamadı"))
+
+
+def test_a_reference_picture_is_taken_only_from_the_app_s_page_one_at_a_time(monkeypatch):
+    import base64
+
+    import meme_reference
+
+    taken = []
+
+    def fetch(url):
+        taken.append(("fetch", url))
+        if "bad" in url:
+            raise meme_reference.FetchError("bu bilgisayardaki ya da yerel ağdaki adresler alınmaz")
+        return b"\x89PNG small"
+
+    monkeypatch.setattr(backend.app.state, "reference_fetch", fetch)
+    monkeypatch.setattr(backend.app.state, "reference_youtube", lambda url: taken.append(("youtube", url)) or b"\x89PNG thumb")
+    own = TestClient(backend.app, base_url="http://localhost:8787")
+    page = {"origin": "http://localhost:8787"}
+    r = own.post("/api/reference/fetch", json={"url": "https://cdn.example/a.png"}, headers=page)
+    assert r.status_code == 200 and base64.b64decode(r.json()["image"]) == b"\x89PNG small"
+    r = own.post("/api/reference/fetch", json={"url": "https://www.youtube.com/watch?v=abc"}, headers=page)
+    assert base64.b64decode(r.json()["image"]) == b"\x89PNG thumb"
+    r = own.post("/api/reference/fetch", json={"url": "https://bad.example/a.png"}, headers=page)
+    assert r.status_code == 400 and "yerel ağ" in r.json()["detail"]
+    # Another website open in the browser can't make this computer fetch for it.
+    r = client.post("/api/reference/fetch", json={"url": "https://cdn.example/b.png"}, headers={"origin": "https://evil.example"})
+    assert r.status_code == 403
+    # While one is being taken, a second is told to wait (not run beside it).
+    backend.app.state.reference_lock.acquire()
+    try:
+        assert own.post("/api/reference/fetch", json={"url": "https://cdn.example/c.png"}, headers=page).status_code == 429
+    finally:
+        backend.app.state.reference_lock.release()
+    assert taken == [("fetch", "https://cdn.example/a.png"), ("youtube", "https://www.youtube.com/watch?v=abc"),
+                     ("fetch", "https://bad.example/a.png")]

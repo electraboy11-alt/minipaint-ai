@@ -448,6 +448,16 @@ def test_a_picked_web_reference_reaches_the_brain_as_marked_text_only(env):
         assert "web referansı" not in json.dumps(gemini.sent[0][2]["contents"], ensure_ascii=False)
 
 
+def test_a_reference_picture_in_the_page_never_goes_to_google(env):
+    """The page keeps the reference's picture in memory; were it put in the context by mistake,
+    only the reference's words would go: no picture, and the plan still runs."""
+    reference = {"title": "Drake", "uri": "https://example.com/d", "image": "data:image/png;base64," + "iVBORw0KGgo" * 40}
+    gemini = Gemini(turn({"text": "Tamam."}))
+    plan(env, gemini, "bu düzende yap", photos=1, reference=reference)
+    sent = json.dumps(gemini.sent[0], ensure_ascii=False)
+    assert "Drake" in sent and "data:image" not in sent and "iVBORw0KGgo" not in sent
+
+
 def test_a_failed_search_is_told_to_the_model_not_the_end_of_the_plan(env):
     gemini = Gemini(turn(call("web_search", query="x")), brain.BrainError("offline", "yok"), turn(call("caption", top="YİNE DE")))
     out = plan(env, gemini, "ara ve yaz", photos=1)
