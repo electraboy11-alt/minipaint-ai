@@ -604,6 +604,8 @@ def _load(kind: str, model: str, loader: Any, download: bool = True) -> Any:
     dev = device()
     fp32 = full_precision()
     dtype = torch.float32 if fp32 else torch.float16
+    if dev == "cuda":
+        cap_card_memory()
     if dev == "cuda" and needs_cudnn_benchmark(gpu()[0]):
         torch.backends.cudnn.benchmark = True
         if not fp32:
@@ -805,21 +807,75 @@ def attention_in_full_precision() -> bool:
     if sdpa is None or getattr(sdpa, "_full_precision", False):
         return False
 
+    names = ("attn_mask", "dropout_p", "is_causal", "scale", "enable_gqa")
+
     def wide_sdpa(query: Any, key: Any, value: Any, *args: Any, **kwargs: Any) -> Any:
         if query.dtype != torch.float16:
             return sdpa(query, key, value, *args, **kwargs)
+        kwargs.update(zip(names, args))
         mask = kwargs.get("attn_mask")
         if isinstance(mask, torch.Tensor) and mask.dtype == torch.float16:
-            kwargs["attn_mask"] = mask.float()
-        if args and isinstance(args[0], torch.Tensor) and args[0].dtype == torch.float16:
-            args = (args[0].float(), *args[1:])
-        return sdpa(query.float(), key.float(), value.float(), *args, **kwargs).to(torch.float16)
+            mask = kwargs["attn_mask"] = mask.float()
+        key, value = key.float(), value.float()
+        rows = query.shape[-2]
+        step = attention_rows(query.shape, key.shape[-2])
+        if kwargs.get("is_causal") or rows <= step:
+            return sdpa(query.float(), key, value, **kwargs).to(torch.float16)
+        # In pieces of query rows: the fp32 attention scores of a whole 512 px picture are
+        # larger than a 4 GB card, and the excess spilled into the computer's memory (a
+        # user's log: peak 6.0 GB on a 4.0 GB card, half an hour for one swap). Each query
+        # row's answer depends only on that row, so the result is the same.
+        cut = isinstance(mask, torch.Tensor) and mask.dim() >= 2 and mask.shape[-2] == rows
+        parts = []
+        for start in range(0, rows, step):
+            piece = dict(kwargs)
+            if cut:
+                piece["attn_mask"] = mask[..., start:start + step, :]
+            parts.append(sdpa(query[..., start:start + step, :].float(), key, value, **piece).to(torch.float16))
+        return torch.cat(parts, dim=-2)
 
     wide_sdpa._full_precision = True  # type: ignore[attr-defined]
     functional.scaled_dot_product_attention = wide_sdpa
     # Matrix products in fp16 also add up in fp32, not in fp16, on these cards.
     torch.backends.cuda.matmul.allow_fp16_reduced_precision_reduction = False
     _note("attention in fp32 inside the fp16 model (GTX 16 card)")
+    return True
+
+
+# The most card memory the fp32 attention scores of one piece of query rows may take.
+ATTENTION_CHUNK_MB = 256
+
+
+def attention_rows(query_shape: Any, key_rows: int) -> int:
+    """How many query rows one piece of the fp32 attention takes (at least one)."""
+    heads = 1
+    for n in tuple(query_shape)[:-2]:
+        heads *= int(n)
+    return max(1, int(ATTENTION_CHUNK_MB * 2**20 // (4 * max(1, int(key_rows)) * max(1, heads))))
+
+
+# The share of the card the models may take. Past it PyTorch reports "out of memory", which
+# _make answers by streaming the model more and drawing smaller, instead of Windows quietly
+# moving the excess into the computer's memory, which made one swap take half an hour.
+# LOCAL_CARD_CAP=0 in backend/.env turns it off.
+CARD_SHARE = 0.9
+_card_capped = False
+
+
+def cap_card_memory() -> bool:
+    """Caps this process at CARD_SHARE of the graphics card, once. True when it was set now."""
+    global _card_capped
+    if _card_capped or os.environ.get("LOCAL_CARD_CAP", "1").strip() == "0":
+        return False
+    try:
+        import torch
+
+        torch.cuda.set_per_process_memory_fraction(CARD_SHARE)
+    except Exception as e:  # no card, or an old PyTorch: run as before
+        _note(f"graphics card memory not capped: {e}")
+        return False
+    _card_capped = True
+    _note(f"graphics card memory capped at {CARD_SHARE:.0%}; past it the model is streamed more or drawn smaller")
     return True
 
 

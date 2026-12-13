@@ -1557,3 +1557,50 @@ def test_the_identity_adapter_loads_are_counted_only_while_a_request_is_timed(mo
         monkeypatch.setattr(local_ai, "_face_id_missing", False)
         assert not local_ai._face_id_on(FaceIdPipe(missing=True))  # not had: not a load
     assert local_ai.timing["adapter_loads"] == 2
+
+
+def test_full_precision_attention_is_worked_out_in_pieces_with_the_same_answer(monkeypatch):
+    # The fp32 scores of a whole picture were larger than a 4 GB card and spilled into the
+    # computer's memory (half an hour for one swap). In pieces of query rows: same answer.
+    torch = pytest.importorskip("torch")
+    import torch.nn.functional as functional
+
+    real = functional.scaled_dot_product_attention
+    calls = []
+
+    def recorder(q, k, v, *a, **kw):
+        calls.append(q.shape[-2])
+        return real(q, k, v, *a, **kw)
+
+    monkeypatch.setattr(functional, "scaled_dot_product_attention", recorder)
+    matmul = torch.backends.cuda.matmul
+    before = matmul.allow_fp16_reduced_precision_reduction
+    try:
+        assert local_ai.attention_in_full_precision()
+        torch.manual_seed(0)
+        q = torch.randn(1, 2, 64, 8).half()
+        k = torch.randn(1, 2, 48, 8).half()
+        v = torch.randn(1, 2, 48, 8).half()
+        mask = torch.randn(1, 1, 64, 48).half()
+        whole = real(q.float(), k.float(), v.float(), attn_mask=mask.float()).half()
+        monkeypatch.setattr(local_ai, "ATTENTION_CHUNK_MB", 1 / 64)  # a few rows per piece
+        out = functional.scaled_dot_product_attention(q, k, v, mask)
+        assert len(calls) > 1 and max(calls) < 64 and sum(calls) == 64
+        assert out.dtype == torch.float16 and torch.allclose(out.float(), whole.float(), atol=1e-3)
+    finally:
+        matmul.allow_fp16_reduced_precision_reduction = before
+
+
+def test_the_graphics_card_is_capped_once_and_not_when_turned_off(monkeypatch):
+    import sys
+    from types import SimpleNamespace
+
+    shares = []
+    fake = SimpleNamespace(cuda=SimpleNamespace(set_per_process_memory_fraction=shares.append))
+    monkeypatch.setitem(sys.modules, "torch", fake)
+    monkeypatch.setattr(local_ai, "_card_capped", False)
+    monkeypatch.setenv("LOCAL_CARD_CAP", "0")
+    assert not local_ai.cap_card_memory() and shares == []
+    monkeypatch.delenv("LOCAL_CARD_CAP")
+    assert local_ai.cap_card_memory() and not local_ai.cap_card_memory()
+    assert len(shares) == 1 and 0 < shares[0] < 1
