@@ -3,7 +3,7 @@ import config from './../config.js';
 import Base_tools_class from './../core/base-tools.js';
 import Base_layers_class from './../core/base-layers.js';
 import Layer_raster_class from './../modules/layer/raster.js';
-import alertify from './../../../node_modules/alertifyjs/build/alertify.min.js';
+import alertify from '../libs/notify.js';
 
 class Clone_class extends Base_tools_class {
 

@@ -14,7 +14,7 @@ import config from './../../config.js';
 import Base_layers_class from './../../core/base-layers.js';
 import Base_selection_class from './../../core/base-selection.js';
 import Dialog_class from './../../libs/popup.js';
-import alertify from './../../../../node_modules/alertifyjs/build/alertify.min.js';
+import alertify from '../../libs/notify.js';
 
 const BACKEND_KEY = 'ai_backend_url';
 const DEFAULT_BACKEND = location.protocol.startsWith('http') && location.port !== '8080' ? location.origin : 'http://localhost:8787';

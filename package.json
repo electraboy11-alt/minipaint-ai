@@ -14,7 +14,7 @@
     "server": "webpack serve --mode development --env development --open",
     "dev": "webpack --mode development",
     "build": "webpack --mode production",
-    "test": "node --test src/meme-app/router.test.mjs src/meme-app/pack.test.mjs src/meme-app/ended.test.mjs src/meme-app/reference.test.mjs src/meme-app/kept.test.mjs"
+    "test": "node --test src/meme-app/router.test.mjs src/meme-app/pack.test.mjs src/meme-app/ended.test.mjs src/meme-app/reference.test.mjs src/meme-app/kept.test.mjs src/js/libs/notify.test.mjs"
   },
   "repository": {
     "type": "git",
@@ -36,7 +36,6 @@
   },
   "dependencies": {
     "@babel/runtime": "^7.14.5",
-    "alertifyjs": "^1.13.1",
     "blueimp-canvas-to-blob": "^3.28.0",
     "exif-js": "^2.3.0",
     "file-saver": "^2.0.5",

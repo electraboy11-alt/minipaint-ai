@@ -25,7 +25,6 @@ Bu liste hukuki görüş değildir. Kişisel kullanımda da lisans koşulları g
 
 | Paket | Sürüm | Lisans | Durum | Not |
 |---|---|---|---|---|
-| alertifyjs | 1.14.0 | GPL-3.0 | paket bildirimi + LICENSE dosyası okundu; **dikkat** | miniPaint'ten gelir, `dist/bundle.js` içine gömülü ve `src/js` altında 95 dosyada kullanılıyor. Kişisel kullanımda sorun yok. Uygulama dağıtılırsa GPL-3.0 yükümlülükleri (kaynak kodu sunma, aynı lisans) doğar. Değiştirmek ayrı bir iştir. |
 | @babel/runtime | 7.29.2 | MIT | paket bildirimi | |
 | blueimp-canvas-to-blob | 3.29.0 | MIT | paket bildirimi | |
 | exif-js | 2.3.0 | MIT | paket bildirimi | |
@@ -40,6 +39,8 @@ Bu liste hukuki görüş değildir. Kişisel kullanımda da lisans koşulları g
 | webfontloader | 1.6.28 | Apache-2.0 | paket bildirimi | |
 
 Derleme araçları (`devDependencies`: babel, webpack ve yükleyicileri) yalnızca geliştirmede kullanılır, uygulamaya girmez.
+
+Editörün bildirimleri eskiden miniPaint'ten gelen alertifyjs (GPL-3.0) ile gösteriliyordu. Artık bunun yerine sıfırdan yazılmış kendi modülümüz `src/js/libs/notify.js` kullanılıyor. alertifyjs bağımlılıklardan ve `dist/bundle.js`'ten çıkarıldı. Deponun git geçmişindeki eski `dist/` sürümleri onu hâlâ içerir.
 
 ## Python kafesi (Pyodide)
 

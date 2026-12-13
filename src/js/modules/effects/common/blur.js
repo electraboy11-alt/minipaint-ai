@@ -2,7 +2,7 @@ import config from '../../../config.js';
 import Effects_common_class from '../abstract/css.js';
 import Dialog_class from '../../../libs/popup.js';
 import Base_layers_class from './../../../core/base-layers.js';
-import alertify from './../../../../../node_modules/alertifyjs/build/alertify.min.js';
+import alertify from '../../../libs/notify.js';
 
 class Effects_blur_class extends Effects_common_class {
 

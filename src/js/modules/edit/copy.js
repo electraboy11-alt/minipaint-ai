@@ -2,7 +2,7 @@ import config from "../../config";
 import Base_layers_class from './../../core/base-layers.js';
 import File_save_class from './../file/save.js';
 import Helper_class from './../../libs/helpers.js';
-import alertify from './../../../../node_modules/alertifyjs/build/alertify.min.js';
+import alertify from '../../libs/notify.js';
 
 var instance = null;
 

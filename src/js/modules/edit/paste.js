@@ -1,4 +1,4 @@
-import alertify from './../../../../node_modules/alertifyjs/build/alertify.min.js';
+import alertify from '../../libs/notify.js';
 
 class Edit_paste_class {
 

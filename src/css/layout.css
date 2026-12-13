@@ -720,9 +720,31 @@ canvas{
 	height: 0;
 	border: none;
 }
-.alertify-notifier{
-	color: black;
+/* Notices (src/js/libs/notify.js): a column in the bottom right corner. */
+.notify{
+	position: fixed;
+	right: 12px;
+	bottom: 12px;
+	z-index: 100000;
+	display: flex;
+	flex-direction: column;
+	gap: 8px;
+	max-width: min(320px, calc(100vw - 24px));
 }
+.notify-item{
+	padding: 10px 14px;
+	border-radius: 8px;
+	color: #ffffff;
+	background: #333333;
+	box-shadow: 0 2px 8px rgba(0, 0, 0, 0.25);
+	font-size: 14px;
+	line-height: 1.4;
+	cursor: pointer;
+	overflow-wrap: anywhere;
+}
+.notify-error{ background: #b3261e; }
+.notify-success{ background: #1e6b33; }
+.notify-warning{ background: #7a4a00; }
 .effectsPreview{
 	cursor: pointer;
 	background-color: #ddd;

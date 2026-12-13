@@ -11,6 +11,7 @@ import Base_layers_class from "../base-layers";
 import Tools_settings_class from './../../modules/tools/settings.js';
 import Helper_class from './../../libs/helpers.js';
 import Tools_translate_class from './../../modules/tools/translate.js';
+import alertify from './../../libs/notify.js';
 
 var template = `
 	<div class="row">

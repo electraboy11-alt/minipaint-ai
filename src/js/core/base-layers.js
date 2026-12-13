@@ -11,7 +11,7 @@ import Image_trim_class from "./../modules/image/trim.js";
 import View_ruler_class from "./../modules/view/ruler.js";
 import zoomView from "./../libs/zoomView.js";
 import Helper_class from "./../libs/helpers.js";
-import alertify from "./../../../node_modules/alertifyjs/build/alertify.min.js";
+import alertify from "./../libs/notify.js";
 
 var instance = null;
 

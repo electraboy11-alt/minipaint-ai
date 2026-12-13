@@ -4,7 +4,7 @@ import Dialog_class from './../../libs/popup.js';
 import Base_layers_class from './../../core/base-layers.js';
 import glfx from './../../libs/glfx.js';
 import ImageFilters_class from './../../libs/imagefilters.js';
-import alertify from './../../../../node_modules/alertifyjs/build/alertify.min.js';
+import alertify from '../../libs/notify.js';
 
 class Effects_nightVision_class {
 

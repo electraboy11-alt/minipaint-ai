@@ -5,7 +5,7 @@ import GUI_tools_class from './../../core/gui/gui-tools.js';
 import Base_selection_class from './../../core/base-selection.js';
 import Selection_class from './../../tools/selection.js';
 import Helper_class from './../../libs/helpers.js';
-import alertify from './../../../../node_modules/alertifyjs/build/alertify.min.js';
+import alertify from '../../libs/notify.js';
 
 class Layer_new_class {
 

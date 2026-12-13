@@ -4,7 +4,7 @@ import Base_layers_class from './../../core/base-layers.js';
 import Dialog_class from './../../libs/popup.js';
 import ImageFilters from './../../libs/imagefilters.js';
 import Image_trim_class from './../image/trim.js';
-import alertify from './../../../../node_modules/alertifyjs/build/alertify.min.js';
+import alertify from '../../libs/notify.js';
 
 class Tools_contentFill_class {
 

@@ -8,7 +8,7 @@ import GUI_tools_class from './../core/gui/gui-tools.js';
 import Helper_class from './../libs/helpers.js';
 import Dialog_class from './../libs/popup.js';
 import WebFont from 'webfontloader';
-import alertify from './../../../node_modules/alertifyjs/build/alertify.min.js';
+import alertify from '../libs/notify.js';
 
 /**
  * TODO

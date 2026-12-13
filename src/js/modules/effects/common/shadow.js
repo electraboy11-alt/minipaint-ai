@@ -3,7 +3,7 @@ import Effects_common_class from '../abstract/css.js';
 import Dialog_class from '../../../libs/popup.js';
 import Effects_browser_class from '../browser.js';
 import Base_layers_class from './../../../core/base-layers.js';
-import alertify from './../../../../../node_modules/alertifyjs/build/alertify.min.js';
+import alertify from '../../../libs/notify.js';
 
 class Effects_brightness_class extends Effects_common_class {
 

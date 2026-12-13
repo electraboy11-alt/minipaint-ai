@@ -4,7 +4,7 @@ import Base_tools_class from './../core/base-tools.js';
 import File_open_class from './../modules/file/open.js';
 import Tools_settings_class from './../modules/tools/settings.js';
 import Dialog_class from './../libs/popup.js';
-import alertify from './../../../node_modules/alertifyjs/build/alertify.min.js';
+import alertify from '../libs/notify.js';
 
 class Media_class extends Base_tools_class {
 
