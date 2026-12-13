@@ -969,9 +969,9 @@ def test_a_swapped_head_is_drawn_again_as_the_person_then_swapped_once_more(card
         # The head drawn with the person's identity (none for the unconditioned half), then
         # swapped once more, and the edge drawn over without the adapter.
         assert pipe.strengths == [local_ai.REDRAW_STRENGTH] * 2 + [local_ai.SWAP_BLEND]
-        # Counted (local_ai.timing): the adapter is loaded once to see it can be had, then
-        # again for each of the two drawings; the head drawing is one of the steps timed.
-        assert local_ai.timing["adapter_loads"] == 3 and local_ai.timing["ok"]
+        # Counted (local_ai.timing): the adapter is loaded once to see it can be had, and
+        # stays in for both drawings; the head drawing is one of the steps timed.
+        assert local_ai.timing["adapter_loads"] == 1 and local_ai.timing["ok"]
         assert "3_head_drawn" in [s["stage"] for s in local_ai.timing["stages"]]
         given = pipe.identities[0]
         assert not given[0].any() and np.allclose(given[1].ravel(), who)
@@ -1604,3 +1604,79 @@ def test_the_graphics_card_is_capped_once_and_not_when_turned_off(monkeypatch):
     monkeypatch.delenv("LOCAL_CARD_CAP")
     assert local_ai.cap_card_memory() and not local_ai.cap_card_memory()
     assert len(shares) == 1 and 0 < shares[0] < 1
+
+
+def test_a_model_streamed_with_a_controlnet_is_not_loaded_again_for_the_next_try(card, monkeypatch):
+    # A user's log, 4 GB card: after each try the inpainting model and the ControlNet were
+    # loaded again from the disk (about a minute and a half per try).
+    import sys
+    from types import SimpleNamespace
+
+    card("NVIDIA GeForce GTX 1650", 4.0)
+    monkeypatch.setattr(local_ai, "_pipes", {})
+    monkeypatch.setattr(local_ai, "_carried", {})
+    monkeypatch.setattr(local_ai, "_controls_missing", set())
+    monkeypatch.setattr(local_ai, "_note", lambda *a: None)
+    monkeypatch.setattr(local_ai, "_place", lambda *a: None)
+    monkeypatch.setattr(local_ai, "_from_pretrained", lambda *a, **k: object())
+    loads = []
+    monkeypatch.setattr(local_ai, "_load", lambda kind, model, *a, **k: loads.append(model) or base)
+
+    class Pipe:
+        unet = SimpleNamespace(device=SimpleNamespace(type="cpu"))
+
+        def remove_all_hooks(self):
+            pass
+
+        def set_progress_bar_config(self, **k):
+            pass
+
+        def to(self, *a):
+            return self
+
+    made = SimpleNamespace(from_pipe=lambda pipe, controlnet: Pipe())
+    monkeypatch.setitem(sys.modules, "diffusers", SimpleNamespace(
+        ControlNetModel=object, StableDiffusionControlNetInpaintPipeline=made, AutoPipelineForInpainting=object))
+    base = Pipe()
+    model = local_ai.inpaint_models()[0]
+    local_ai._pipes[f"inpaint:{model}"] = base
+
+    pose = local_ai._with_pose(base)
+    assert pose is not None and f"inpaint:{model}" not in local_ai._pipes  # streamed together
+    assert local_ai._inpaint() == (base, True) and loads == []  # the next try: no loading
+    assert local_ai._with_pose(local_ai._inpaint()[0]) is pose
+    edge = local_ai._with_lines(local_ai._inpaint()[0])  # another ControlNet on the same model
+    assert edge is not None and edge is not pose and local_ai._inpaint() == (base, True) and loads == []
+    local_ai._pipes.clear()  # the ControlNet pipeline let go: the model goes with it
+    assert local_ai._inpaint() == (base, True) and loads == [model]
+
+
+def test_the_identity_adapter_stays_in_for_all_tries_of_a_head(monkeypatch):
+    np = pytest.importorskip("numpy")
+    import faceswap
+
+    pipe = object()
+    monkeypatch.setattr(local_ai, "_pipes", {"inpaint:m": pipe})
+    monkeypatch.setattr(local_ai, "_inpaint", lambda: (local_ai._pipes["inpaint:m"], True))
+    state = {"in": 0, "loads": 0}
+
+    def on(p):
+        state["in"] += 1
+        state["loads"] += 1
+        return True
+
+    monkeypatch.setattr(local_ai, "_face_id_on", on)
+    monkeypatch.setattr(local_ai, "_face_id_off", lambda p: state.update({"in": state["in"] - 1}))
+    monkeypatch.setattr(local_ai, "_checked", lambda make, drawn=None: make())
+    drawn_with = []
+    monkeypatch.setattr(local_ai, "_fill", lambda prompt, rgb, *a, **k: drawn_with.append(state["in"]) or (rgb, rgb))
+    monkeypatch.setattr(faceswap, "likeness", lambda *a: 0.5)
+    monkeypatch.setattr(local_ai, "speed_override", "quality")
+    assert local_ai.SPEEDS["quality"]["tries"] > 1
+    photo = Image.new("RGB", (64, 64))
+    area = Image.new("L", photo.size, 0)
+    area.paste(255, (16, 16, 48, 48))
+    head = faceswap.Head(np.ones(512, np.float32), area, Image.new("L", photo.size, 0), None)
+    assert local_ai._redraw_heads(photo, [head, head]) is not None
+    assert len(drawn_with) == 2 * local_ai.SPEEDS["quality"]["tries"] and set(drawn_with) == {1}
+    assert state["loads"] == 1 and state["in"] == 0  # loaded once, and out again at the end

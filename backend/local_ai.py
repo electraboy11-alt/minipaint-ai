@@ -127,6 +127,9 @@ class _HardwareLock:
 
 _lock = _HardwareLock()
 _pipes: dict[str, Any] = {}
+# A pipeline whose model a ControlNet pipeline streams through a small card (_with_control):
+# no longer in _pipes, but still the way to that model while that ControlNet pipeline is.
+_carried: dict[str, Any] = {}
 
 
 _device: str | None = None
@@ -687,6 +690,9 @@ def _with_control(pipe: Any, model: str) -> Any | None:
         # Never add ControlNet to a model already filling a small card. Stream both through
         # the GPU instead; this avoids the 3+ GB VRAM peaks seen on the 4 GB GTX 1650.
         for k in [k for k, v in _pipes.items() if v is pipe]:
+            # Kept within reach: dropped, the next fill loaded the model again from the disk,
+            # and the ControlNet after it (a user's log: about a minute and a half per try).
+            _carried[k] = pipe
             del _pipes[k]
         remove = getattr(pipe, "remove_all_hooks", None)
         if callable(remove):
@@ -1004,6 +1010,9 @@ def _inpaint() -> tuple[Any, bool]:
     for model in inpaint_models():
         if f"inpaint:{model}" in _pipes:
             return _pipes[f"inpaint:{model}"], True
+    carried = _carried_pipe("inpaint:")
+    if carried is not None:
+        return carried, True
     global _inpaint_missing
     errors = []
     # What is already on this computer first, best first: a request never waits for a
@@ -1019,6 +1028,17 @@ def _inpaint() -> tuple[Any, bool]:
         _inpaint_missing = True
         _note(f"inpainting model not available, filling in with {gen_model()}: {errors[-1] if errors else ''}")
     return _shared_inpaint(), False
+
+
+def _carried_pipe(prefix: str) -> Any | None:
+    """The model a ControlNet pipeline in _pipes streams (see _carried), or None."""
+    if not any(k.startswith("lines:") for k in _pipes):
+        _carried.clear()
+        return None
+    for key, pipe in _carried.items():
+        if key.startswith(prefix):
+            return pipe
+    return None
 
 
 def _shared_inpaint() -> Any:
@@ -1108,7 +1128,7 @@ def _timed(op: str) -> Iterator[None]:
     loads = faceswap.loads
     timing.clear()
     timing.update(op=op, n=_timed_requests, cold=_timed_requests == 1, speed=speed(), ok=False, stages=[],
-                  adapter_loads=0, inpaint_ready=any(k.startswith("inpaint") for k in _pipes), _last=start)
+                  adapter_loads=0, inpaint_ready=any(k.startswith("inpaint") for k in [*_pipes, *_carried]), _last=start)
     try:
         yield
         timing["ok"] = True
@@ -1737,6 +1757,30 @@ def _face_id_off(pipe: Any) -> None:
         unload()
 
 
+class _Identity:
+    """The face-identity adapter loaded once for several drawings, not once per drawing (a
+    user's log: adapter_loads 3 for one head). on() loads it into the current fill-in
+    pipeline when that one doesn't have it yet (the model may have been loaded again in
+    between, after running out of memory or in full precision); off() takes it out again."""
+
+    def __init__(self) -> None:
+        self.pipe: Any = None
+
+    def on(self) -> Any:
+        pipe = _inpaint()[0]
+        if pipe is not self.pipe:
+            self.off()
+            if not _face_id_on(pipe):
+                raise RuntimeError("yüz modeli yüklenemedi (the face identity adapter could not be loaded)")
+            self.pipe = pipe
+        return pipe
+
+    def off(self) -> None:
+        pipe, self.pipe = self.pipe, None
+        if pipe is not None:
+            _face_id_off(pipe)
+
+
 def _redraw_heads(picture: Image.Image, heads: list[Any], hair: str = "", glasses: bool = False,
                   kept: list[Image.Image | None] | None = None, wanted: str = "",
                   used: list[str] | None = None) -> Image.Image | None:
@@ -1758,21 +1802,17 @@ def _redraw_heads(picture: Image.Image, heads: list[Any], hair: str = "", glasse
     if not _face_id_on(_inpaint()[0]):
         _redraw_missed("yüz kimliği modeli (IP-Adapter FaceID) yüklenemedi; internet açıkken bir kez daha dene")
         return None
-    _face_id_off(_inpaint()[0])  # it can be had: loaded for each head below
+    identity = _Identity()
+    identity.pipe = _inpaint()[0]  # it can be had, and stays in for the drawings below
     _note(f"drawing {len(heads)} head(s) again with the new identity")
 
     def draw(picture: Image.Image, mask: Image.Image, head: Any, prompt: str) -> tuple[Image.Image, Image.Image]:
-        # The pipeline is fetched each time: _checked may load it again (in full precision).
-        pipe = _inpaint()[0]
-        if not _face_id_on(pipe):
-            raise RuntimeError("yüz modeli yüklenemedi (the face identity adapter could not be loaded)")
-        try:
-            return _fill(prompt, picture, mask,
-                         REDRAW_STRENGTH, side=256, identity=head.who,
-                         points=head.guide if head.guide is not None else head.points, refine=False,
-                         avoid=CHILD_FACE + NO_COLLAR + ("" if glasses else NO_GLASSES))
-        finally:
-            _face_id_off(pipe)
+        # Checked each time: _checked may load the model again (in full precision).
+        identity.on()
+        return _fill(prompt, picture, mask,
+                     REDRAW_STRENGTH, side=256, identity=head.who,
+                     points=head.guide if head.guide is not None else head.points, refine=False,
+                     avoid=CHILD_FACE + NO_COLLAR + ("" if glasses else NO_GLASSES))
 
     # Each drawing is another throw of the dice: on a blurry meme one read 0.56 alike to the
     # person, another 0.69 (ArcFace). With "tries" (see SPEEDS) the most alike is kept.
@@ -1804,6 +1844,8 @@ def _redraw_heads(picture: Image.Image, heads: list[Any], hair: str = "", glasse
               + traceback.format_exc(limit=-6))
         _redraw_missed(f"{type(e).__name__}: {str(e)[:200]}")
         return None
+    finally:
+        identity.off()  # every other fill runs without an identity
     return picture
 
 
@@ -2132,7 +2174,8 @@ def express(image: Image.Image, expression: str, person: str | None = None, leve
         head = heads[0]
         if not _inpaint()[1] or not _face_id_on(_inpaint()[0]):
             raise Blocked("ifade değiştirmek için yüz modeli gerekiyor; internete bağlıyken bir kez dene, kendiliğinden iner")
-        _face_id_off(_inpaint()[0])
+        identity = _Identity()
+        identity.pipe = _inpaint()[0]  # stays in for the tries below
         box = head.area.getbbox()
         mask = Image.new("RGBA", rgb.size, (0, 0, 0, 255))
         reach = _grown(head.area.convert("L"), round(max(box[2] - box[0], box[3] - box[1]) * EXPRESSION_REACH)) if box else head.area
@@ -2147,25 +2190,23 @@ def express(image: Image.Image, expression: str, person: str | None = None, leve
             wears = False
 
         def draw() -> tuple[Image.Image, Image.Image]:
-            pipe = _inpaint()[0]
-            if not _face_id_on(pipe):
-                raise RuntimeError("yüz modeli yüklenemedi (the face identity adapter could not be loaded)")
-            try:
-                return _fill(EXPRESSION_PROMPT + EXPRESSIONS[expression], rgb, mask, strength, side=256,
-                             identity=head.who, points=outline, refine=False, pose_scale=EXPRESSION_POSE_SCALE,
-                             avoid=EXPRESSION_AVOID + ("" if wears else NO_GLASSES))
-            finally:
-                _face_id_off(pipe)
+            identity.on()
+            return _fill(EXPRESSION_PROMPT + EXPRESSIONS[expression], rgb, mask, strength, side=256,
+                         identity=head.who, points=outline, refine=False, pose_scale=EXPRESSION_POSE_SCALE,
+                         avoid=EXPRESSION_AVOID + ("" if wears else NO_GLASSES))
 
         # Like a head drawn again: each drawing another throw of the dice, the most alike kept.
         tries = SPEEDS[speed()]["tries"]
         best, alike = None, -2.0
-        for n in range(tries):
-            drawn, _ = _checked(draw, drawn=lambda r: r[1])
-            score = faceswap.likeness(drawn, head.who, head.area)
-            _note(f"expression drawn, try {n + 1}: alike {score:.2f}")
-            if best is None or score > alike:
-                best, alike = drawn, score
+        try:
+            for n in range(tries):
+                drawn, _ = _checked(draw, drawn=lambda r: r[1])
+                score = faceswap.likeness(drawn, head.who, head.area)
+                _note(f"expression drawn, try {n + 1}: alike {score:.2f}")
+                if best is None or score > alike:
+                    best, alike = drawn, score
+        finally:
+            identity.off()
         out = best
         if alike < EXPRESSION_ALIKE:  # swapped again only when unlike: the swap flattens the expression
             enlarge = (lambda im: upscale.enlarge4(im, device())) if upscale.available() else None
@@ -2678,6 +2719,7 @@ def _ram(free: bool) -> float:
 def unload() -> None:
     global _checker
     _pipes.clear()
+    _carried.clear()
     _checker = None  # otherwise its ~0.6 GB weights survive every model switch
     gc.collect()
     try:
