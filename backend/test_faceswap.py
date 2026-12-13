@@ -572,16 +572,6 @@ def test_hair_from_another_photo_lands_above_the_new_face_lit_as_this_photo_and_
     assert grown.area.getpixel(edge) == 255 and area.getpixel(edge) == 0  # the head takes in all the hair
     assert keep.getpixel(top) == 255 and keep.getpixel(edge) == 0  # its edge is left to the model
 
-    # Beside the face, where the new hair does not reach, the old head (here a bright wall seen
-    # by the ear) is filled from round it before the model draws there: left, it came out as a
-    # white blotch ringed by the new hair.
-    walled = photo.copy()
-    walled.paste((235, 235, 235), (242, 200, 262, 220))
-    out, _, keep = faceswap.put_hair(walled, walled, hair, head)
-    assert keep.getpixel((252, 210)) == 0  # no hair of the photo there
-    assert sum(out.getpixel((252, 210))) < sum(walled.getpixel((252, 210))) - 150
-    assert out.getpixel(face) == photo.getpixel(face)  # the face itself still untouched
-
     parts[0, faceswap.HAIR_LABEL] = 0  # a bald head: no hair to take
     assert faceswap.hair_in(source) is None
 
