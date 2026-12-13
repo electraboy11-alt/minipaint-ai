@@ -646,6 +646,22 @@ def test_hair_from_another_photo_lands_above_the_new_face_lit_as_this_photo_and_
     assert grown.area.getpixel(edge) == 255 and area.getpixel(edge) == 0  # the head takes in all the hair
     assert keep.getpixel(top) == 255 and keep.getpixel(edge) == 0  # its edge is left to the model
 
+    # Beside the face, where the new hair does not reach, the old head lighter than the face
+    # (a bright wall seen by the ear) is given the hair's colour before the model draws there:
+    # left, it came out as a white blotch ringed by the new hair. Darker (old hair) is left.
+    walled = photo.copy()
+    walled.paste((235, 235, 235), (242, 200, 262, 220))
+    walled.paste((20, 15, 10), (242, 222, 262, 240))
+    out, _, keep = faceswap.put_hair(walled, walled, hair, head)
+    assert keep.getpixel((252, 210)) == 0 and keep.getpixel((252, 231)) == 0  # no hair of the photo there
+    assert sum(out.getpixel((252, 210))) < sum(walled.getpixel((252, 210))) - 150
+    assert out.getpixel((252, 233)) == walled.getpixel((252, 233))  # the dark old hair: as it was
+    eared = photo.copy()
+    eared.paste((240, 190, 160), (242, 200, 262, 220))  # a lit ear, lighter than the face: skin
+    out, _, _ = faceswap.put_hair(eared, eared, hair, head)
+    assert out.getpixel((252, 210)) == eared.getpixel((252, 210))  # left (was painted hair colour)
+    assert out.getpixel(face) == photo.getpixel(face)  # the face itself untouched
+
     parts[0, faceswap.HAIR_LABEL] = 0  # a bald head: no hair to take
     assert faceswap.hair_in(source) is None
 
