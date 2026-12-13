@@ -1845,7 +1845,8 @@ def _tone_neck(out: Any, photo: Any, placed: Any, face_mask: Any, old_frame: Any
     """out (float RGB) with the old neck just under the new head's chin toned to the new face's
     skin, fading out down the neck: the neck stays the photo's (see _head_area), and a new face
     lighter or redder than the old one met it in a line at the chin. Only the neck's skin: a
-    collar or clothes (far from its colour) are left. Nothing when they are alike (NECK_GAP)."""
+    collar or clothes (far from its colour) are left. Nothing when they are alike (NECK_GAP),
+    or when what shows under the old face is not of its skin (a high collar, no neck)."""
     import cv2
     import numpy as np
 
@@ -1863,6 +1864,11 @@ def _tone_neck(out: Any, photo: Any, placed: Any, face_mask: Any, old_frame: Any
     old = cv2.cvtColor(photo, cv2.COLOR_RGB2LAB).astype(np.float32)
     new_skin = np.median(cv2.cvtColor(placed, cv2.COLOR_RGB2LAB).astype(np.float32)[face], axis=0)
     neck = np.median(old[low], axis=0)
+    cheeks = np.zeros((HEAD, HEAD), np.uint8)
+    cheeks[SIZE + 50:SIZE + 95, SIZE + 34:SIZE + 94] = 1  # the old face, between the eyes and the chin
+    cheeks = (cv2.warpAffine(cheeks, old_frame[:2], (w, h), flags=cv2.INTER_NEAREST) > 0) & (person > 127)
+    if np.count_nonzero(cheeks) < 16 or float(np.linalg.norm(np.median(old[cheeks], axis=0) - neck)) > NECK_SKIN:
+        return out  # no neck showing under the old face (a high collar, a scarf): not skin, left
     delta = new_skin - neck
     if float(np.linalg.norm(delta)) < NECK_GAP:
         return out

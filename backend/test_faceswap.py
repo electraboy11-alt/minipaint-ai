@@ -287,6 +287,13 @@ def test_the_neck_under_a_new_head_of_other_skin_is_toned_to_it_but_not_the_coll
     assert (out[S + 190:] == photo[S + 190:]).all()  # below the band: as it was
     alike = np.full_like(photo, (112, 71, 51))  # a new face of the neck's own skin: nothing to tone
     assert (faceswap._tone_neck(photo.astype(np.float32), photo, alike, face_mask, np.eye(3), person) == photo).all()
+    # A black high collar under the old face, no neck showing: it is not skin, left as it is
+    # (it was taken for the neck and painted the new face's colour).
+    covered = photo.copy()
+    covered[S + 40:S + 100] = (180, 130, 105)  # the old face
+    covered[S + 110:] = (12, 12, 14)  # the collar up to the chin
+    out = faceswap._tone_neck(covered.astype(np.float32), covered, placed, face_mask, np.eye(3), person)
+    assert (out == covered).all()
 
 
 def test_a_side_the_photo_does_not_show_is_filled_from_the_other():
