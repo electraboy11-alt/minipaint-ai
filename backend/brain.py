@@ -659,6 +659,8 @@ def _done(checks: dict[str, Any]) -> list[str]:
         said.append(f"{faces} kafa yeniden çizildi (saç ve kafa şekli kişiye göre)")
     if checks.get("redrawn") is False:
         said.append("kafa yeniden çizilemedi: yalnız yüzün içi değişti, saç ve kafa şekli eskisi")
+    if checks.get("pose_gap") is True:
+        said.append("kafa fotoğrafındaki yüz hedef yüzden çok farklı (ya da ters) dönük: yüz değiştirme (mode swap) daha uygun olabilir")
     if checks.get("glasses_off") is True:
         said.append("eski yüzdeki gözlük çıkarıldı")
     if checks.get("front") is True:

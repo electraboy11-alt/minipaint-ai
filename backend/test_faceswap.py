@@ -277,6 +277,23 @@ def test_the_new_head_keeps_the_pose_of_its_photo(monkeypatch):
     assert seen and seen[0] > 0.1  # still looking right
 
 
+def test_a_head_looking_the_other_way_or_turned_much_more_is_told_and_a_like_one_is_not(monkeypatch):
+    import faces
+
+    def looking(by):
+        f = face_at(100, 100, 112)
+        f["kps"][2][0] += by  # the nose off the eyes' middle: turned (see turn)
+        return f
+
+    source, target = Image.new("RGB", (400, 400)), Image.new("RGB", (600, 400))
+    for src, old, told in ((25, -25, True), (25, 22, False), (0, 2, False), (0, 30, True)):
+        monkeypatch.setattr(faces, "find", lambda img, s=src, o=old: [looking(s if img.size == source.size else o)])
+        said = faceswap.head_pose_gap(target, source)
+        assert (said is not None) == told, (src, old)
+        if told:
+            assert "Yüz değiştirme" in said  # the face swap, which keeps this photo's pose, is offered
+
+
 def test_the_user_can_move_size_and_turn_the_new_head(monkeypatch):
     import faces
 

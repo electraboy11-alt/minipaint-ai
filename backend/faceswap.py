@@ -250,6 +250,29 @@ def advise(target: Image.Image, source: Image.Image, person: str | None = None,
     return said
 
 
+HEAD_TURN_GAP = 0.3  # eye distances (see turn): a head this differently turned does not sit its new neck
+HEAD_FRONT = 0.15  # turned less than this, a face looks at the camera (photo_facts.FRONT)
+
+
+def head_pose_gap(target: Image.Image, source: Image.Image, person: str | None = None,
+                  source_person: str | None = None) -> str | None:
+    """For a head swap (head): the head is carried as its photo shows it, not mirrored nor
+    turned, so a face looking the other way from the one it replaces, or turned much more or
+    less, looks off on its new neck. Then the words that say so (and that a face swap, which
+    keeps the photo's pose, may fit better); None when they look alike enough or a face's
+    points are missing. Measured only (the face finder): nothing is changed."""
+    src, targets = _faces(target, source, person, source_person)
+    if src.get("kps") is None or not targets or targets[0].get("kps") is None:
+        return None
+    a, b = turn(src["kps"]), turn(targets[0]["kps"])
+    opposite = min(abs(a), abs(b)) >= HEAD_FRONT and a * b < 0
+    if not opposite and abs(a - b) < HEAD_TURN_GAP:
+        return None
+    return ("Kafa fotoğrafındaki yüz " + ("öbür yöne bakıyor" if opposite else "bu fotoğraftaki yüzden çok farklı dönük")
+            + "; kafa olduğu gibi taşındığı için yeni boynuna yamuk oturabilir. Yüz değiştirme (“yüzümü koy”) bu "
+            "fotoğrafın duruşunu korur, bu durumda daha uygun olabilir.")
+
+
 # The two judges' raw likeness (cosine) on one scale, 0-100: 0 is as alike as strangers come
 # (the 95th percentile of two different people), 100 as alike as two ordinary photos of one
 # person (their median). Measured on 600 LFW verification pairs (labelled same/different

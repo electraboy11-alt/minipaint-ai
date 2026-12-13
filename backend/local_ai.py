@@ -1801,6 +1801,14 @@ def swap(image: Image.Image, face: Image.Image | None, everyone: bool = False, m
                 advice.extend(faceswap.advise(rgb, face, person, source_person, bool(more)))
             except faceswap.SwapError:
                 pass  # said by the swap itself, below
+        if mode == "head" and not preview and not both:
+            try:
+                gap = faceswap.head_pose_gap(rgb, face, person, source_person)
+            except faceswap.SwapError:
+                gap = None  # said by the head swap itself, below
+            if gap:
+                advice.append(gap)
+                checks["pose_gap"] = True
         try:
             blend = os.environ.get("LOCAL_SWAP_BLEND", "1") != "0" and not preview
             enlarge = (lambda im: upscale.enlarge4(im, device())) if upscale.available() else None
