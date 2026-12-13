@@ -1152,7 +1152,10 @@ def likeness(picture: Image.Image, who: Any, area: Image.Image, read: Callable[[
     return best
 
 
-TONE = 0.8  # how far the new face's skin goes to the old one's colour in this light
+# How far the new face's skin goes to the old one's colour in this light. At 0.8 the face
+# stayed paler and less warm than the meme round it (takım: a* -3.2 against the old face's
+# skin), pasted on; at 1.0 -1.7, as alike to the person (ArcFace 0.76).
+TONE = 1.0
 
 
 def _new_points(out: Any, head: Head) -> Any | None:
@@ -1223,7 +1226,7 @@ def _tone(out: Any, photo: Any, head: Head, points: Any) -> Any:
     return np.where(keep, out.astype(np.float32), done)
 
 
-BODY_LIGHT = 0.5  # how far the face's brightness goes to that of the person's other skin (_body_skin)
+BODY_LIGHT = 0.8  # how far the face's brightness goes to that of the person's other skin (_body_skin)
 
 
 def _body_skin(photo: Any, head: Head, face_px: int) -> float | None:
@@ -1416,8 +1419,10 @@ def _texture(out: Any, head: Head, points: Any) -> Any:
 
 # A head drawn again may be this much sharper than the photo it goes into (Laplacian
 # variance): the eyes still read, but it no longer looks cut out. Half way from drawn to the
-# photo's sharpness left a head 4.5 times as sharp as a blurry meme around it.
-SHARP_OVER = 1.6
+# photo's sharpness left a head 4.5 times as sharp as a blurry meme around it. At 1.6 a head
+# still read as pasted on (ceket: 1.38 times the old face's sharpness, takım 2.2); at 1.2
+# 0.89 and 1.9, as alike to the person (settle_keeping softens less where it is not).
+SHARP_OVER = 1.2
 
 
 def _feature_weight(shape: tuple[int, int], points: Any, features: Any = None) -> Any:
