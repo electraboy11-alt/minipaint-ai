@@ -531,6 +531,7 @@ HAIR_MIN = 0.02  # of the read face: less hair than this is no hair to take (bal
 HAIR_ZOOM = 0.7  # read again this much smaller when the hair runs past the read face's edge
 HAIR_TINT = 0.5  # how far the hair's colour goes to this photo's light (the brightness all the way)
 HAIR_EDGE = 0.12  # of the eye distance: the hair's edge drawn by the model, so it sits in the photo
+HAIR_FILL = 0.15  # of the eye distance: how far round the old head beside the face is looked at to fill it
 HAIR_GAIN = (0.35, 2.5)  # the light of the hair's photo brought at most this far to this one's
 # Short hair reaches no lower than this (face heights, eyes to mouth, below the eyes): in a
 # mirror selfie the parser took a dark strand down the neck for hair.
@@ -694,6 +695,19 @@ def put_hair(picture: Image.Image, photo: Image.Image, hair: tuple[Any, Any, Any
         moved = moved * (light * (gain / light) ** HAIR_TINT)
     alpha = cv2.GaussianBlur(on.astype(np.float32), (0, 0), max(1.0, span * 0.03))[..., None]
     out = np.asarray(picture.convert("RGB"), dtype=np.float32) * (1 - alpha) + np.clip(moved, 0, 255) * alpha
+    if head.points is not None:
+        # Beside the face (temples, ears) where the new hair does not reach, the old head was
+        # left, and the model drew again from it: an old ear and temple ringed by the new hair
+        # came out as a white blotch at the weaker settings (a full-length selfie's short hair).
+        # It is filled from round it (the new hair, the new face, the background) first.
+        eyes, _, right, _ = _face_frame(kps)
+        yy, xx = np.mgrid[:on.shape[0], :on.shape[1]]
+        across = (xx - eyes[0]) * right[0] + (yy - eyes[1]) * right[1]
+        reach = (np.asarray(head.points, dtype=np.float64) - eyes) @ right
+        gap = area & ((across < reach.min()) | (across > reach.max())) & (alpha[..., 0] < 0.5)
+        if gap.any():
+            out = cv2.inpaint(np.clip(out, 0, 255).round().astype(np.uint8), gap.astype(np.uint8),
+                              max(3, round(span * HAIR_FILL)), cv2.INPAINT_TELEA).astype(np.float32)
     edge = max(1, round(span * HAIR_EDGE))
     keep = cv2.erode(on.astype(np.uint8), cv2.getStructuringElement(cv2.MORPH_ELLIPSE, (2 * edge + 1,) * 2))
     grown = area | (cv2.dilate(on.astype(np.uint8), cv2.getStructuringElement(cv2.MORPH_ELLIPSE, (2 * edge + 1,) * 2)) > 0)
