@@ -1204,9 +1204,14 @@ def _tone(out: Any, photo: Any, head: Head, points: Any) -> Any:
     own = np.zeros(out.shape[:2], dtype=np.uint8)
     cv2.fillConvexPoly(own, cv2.convexHull(np.round(points[:27]).astype(np.int32)), 1)
     area = np.maximum(area, cv2.GaussianBlur(own.astype(np.float32), (0, 0), 4))
-    weight = cv2.GaussianBlur(new.astype(np.float32), (0, 0), 3) * area
-    toned = cv2.cvtColor(np.clip(lab_new + shift * weight[..., None], 0, 255).astype(np.uint8), cv2.COLOR_LAB2RGB)
     span = float(np.linalg.norm(points[45] - points[36])) or 10.0
+    # The light the model drew on the cheek too: too white for the skin test, it was left out
+    # and stayed pale in the toned (darker, warmer) face, a patch under the eye. Lighter than
+    # the skin and on it (not the eyes, brows, nose or mouth): hair is darker, not taken.
+    shine = _skin_only(out.shape[:2], points, max(2, round(span * 0.1))) & ~new
+    shine &= lab_new[..., 0] > np.median(lab_new[new][:, 0])
+    weight = cv2.GaussianBlur((new | shine).astype(np.float32), (0, 0), 3) * area
+    toned = cv2.cvtColor(np.clip(lab_new + shift * weight[..., None], 0, 255).astype(np.uint8), cv2.COLOR_LAB2RGB)
     lit = _relight(toned, photo, old.astype(np.uint8) * 255, span * 2)
     done = (toned.astype(np.float32) + lit.astype(np.float32)) / 2
     keep = (area <= 1e-3)[..., None]  # outside the head not a pixel changes

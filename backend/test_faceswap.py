@@ -455,6 +455,29 @@ def test_a_drawn_face_takes_the_old_face_s_warmth_and_its_lit_side():
     assert (out[5, 5] == new[5, 5]).all()  # outside the head nothing changes
 
 
+def test_the_light_drawn_on_a_cheek_is_toned_with_the_skin_round_it():
+    """The model draws a bright, nearly white light on a cheek: too white for the skin test,
+    it was not toned and stayed pale in the darker, warmer face, a patch under the eye."""
+    import cv2
+
+    ring = np.array([(100 + 60 * np.cos(t), 100 + 60 * np.sin(t)) for t in np.linspace(0, 2 * np.pi, 27, endpoint=False)]
+                    + [(100, 100)] * 41)
+    ring[36], ring[45] = (75, 90), (125, 90)
+    old = np.full((200, 200, 3), (170, 110, 80), dtype=np.uint8)  # darker, warm skin in the meme's light
+    new = np.full((200, 200, 3), (215, 190, 180), dtype=np.uint8)
+    new[120:140, 60:80] = (250, 248, 246)  # the light on the cheek
+    new[30:45, 85:115] = (40, 30, 25)  # a dark fringe over the forehead
+    area = Image.new("L", (200, 200), 0)
+    area.paste(255, (20, 20, 180, 180))
+    out = faceswap._tone(new, old, faceswap.Head(None, area, area, ring), ring).astype(np.uint8)
+    lab = lambda rgb: cv2.cvtColor(np.ascontiguousarray(rgb), cv2.COLOR_RGB2LAB).astype(float)
+    skin = lab(new)[100, 130, 0] - lab(out)[100, 130, 0]  # how much darker the skin was made
+    shine = lab(new)[130, 70, 0] - lab(out)[130, 70, 0]
+    assert skin > 10 and shine > skin / 2  # the light darkened with it, not left a pale patch
+    assert lab(out)[130, 70, 1] > lab(new)[130, 70, 1] + 3  # and as warm
+    assert abs(lab(out)[37, 100, 0] - lab(new)[37, 100, 0]) < skin / 2  # the dark fringe: not as skin
+
+
 def test_the_chin_below_the_head_s_area_is_toned_with_the_rest_of_the_face():
     """The head's area stops above the old chin (CHIN_ROOM); the new face's chin under it
     was left in its old colour, a pale band under the toned cheeks."""
