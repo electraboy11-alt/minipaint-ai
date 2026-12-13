@@ -831,6 +831,27 @@ def test_the_persons_own_skin_marks_land_on_the_same_place_of_the_new_face():
     darker = lambda xy: int(out[xy[1], xy[0]].sum()) - int(done[xy[1], xy[0]].sum())
     assert darker(at) > 20 and abs(darker(away)) < darker(at) / 4
 
+    # The face's edge against a dark background in the photo is not a mark: no line comes of
+    # it on the new face (a face turned three quarters drew one down the cheek).
+    edged = np.zeros_like(photo)
+    cv2.fillConvexPoly(edged, cv2.convexHull(np.round(own[:27]).astype(np.int32)), (200, 150, 120))
+    head = faceswap.Head(None, head.area, head.below, new, (edged, own))
+    done = faceswap._own_skin(out, head, new)
+    rim = ((new[2] * 0.8 + new[30] * 0.2)).round().astype(int)  # just inside the jaw line
+    assert abs(darker(rim)) < 8
+
+    # The cheek's light beside the nose's shadow (a turned face) shrunk onto a smaller face is
+    # not drawn as a sharp light and dark line down the cheek.
+    lit = photo.copy()
+    side = int(round(own[31][0]))
+    lit[:, side - 30:side - 12] = (235, 185, 155)
+    lit[:, side - 12:side] = (120, 85, 70)
+    lit = cv2.GaussianBlur(lit, (0, 0), 4)  # soft, as light on skin is
+    head = faceswap.Head(None, head.area, head.below, new, (lit, own))
+    done = faceswap._own_skin(out, head, new)
+    step = np.abs(np.diff(done.astype(int).sum(-1) - out.astype(int).sum(-1), axis=1)).max()
+    assert step < 20
+
 
 def test_the_line_the_model_draws_just_outside_the_head_is_not_kept(monkeypatch):
     import faces

@@ -1260,6 +1260,15 @@ def _body_skin(photo: Any, head: Head, face_px: int) -> float | None:
 # to 0.8): it is for the eye (the shadows under their eyes, their moles), not the score.
 OWN_SKIN = 0.6
 OWN_BAND = (0.03, 0.12)  # the size of those marks, in eye distances: moles, freckles, shadows under the eyes
+# Marks are taken this far (in eye distances) inside the outline of the face in the person's
+# photo, and off its eyes, brows, nose and mouth: there the band is the face's edge against
+# the background or the side of the nose, not a mark. From a face turned three quarters that
+# edge, stretched onto a face looking ahead, drew a light line down the cheek (ceket x IMG_2917).
+OWN_INSIDE = 0.35
+# And this far (in eye distances) from the nose: beside it a turned face has its cheek's light
+# and the nose's shadow side by side, which shrunk onto a smaller face is a sharp light and
+# dark line, not a mark.
+OWN_NOSE = 0.3
 
 
 def _warp_face(src: Any, src_points: Any, points: Any, shape: tuple[int, int]) -> tuple[Any, Any]:
@@ -1341,10 +1350,23 @@ def _own_skin(out: Any, head: Head, points: Any) -> Any:
     trust = None
     for band in marks:
         m, t = _warp_face(band, own, points, (h, w))
-        moved.append(m)
+        # Smoothed again at the new face's size: shrunk onto a smaller face, a mark's soft edge
+        # comes out sharper than any mark there can be.
+        moved.append(cv2.GaussianBlur(m, (0, 0), max(0.5, new_span * OWN_BAND[0])))
         trust = t
+    inner = _skin_only(rgb.shape[:2], own, max(2, round(own_span * 0.1))).astype(np.uint8)
+    edge = max(1, round(own_span * OWN_INSIDE))
+    outline = np.zeros(rgb.shape[:2], np.uint8)
+    cv2.fillConvexPoly(outline, cv2.convexHull(np.round(own[:27]).astype(np.int32)), 1)
+    inner &= cv2.erode(outline, cv2.getStructuringElement(cv2.MORPH_ELLIPSE, (2 * edge + 1,) * 2))
+    nose = np.zeros_like(outline)
+    cv2.fillConvexPoly(nose, cv2.convexHull(np.round(own[27:36]).astype(np.int32)), 1)
+    away = max(1, round(own_span * OWN_NOSE))
+    inner &= 1 - cv2.dilate(nose, cv2.getStructuringElement(cv2.MORPH_ELLIPSE, (2 * away + 1,) * 2))
+    inner = cv2.GaussianBlur(inner.astype(np.float32), (0, 0), max(1.0, own_span * 0.05))
+    inside, _ = _warp_face(inner, own, points, (h, w))
     grow = max(2, round(new_span * 0.1))
-    skin = _skin_only((h, w), points, grow).astype(np.float32) * trust
+    skin = _skin_only((h, w), points, grow).astype(np.float32) * trust * np.clip(inside, 0, 1)
     weight = cv2.GaussianBlur(skin, (0, 0), max(1.0, new_span * 0.08)) * OWN_SKIN
     target = cv2.cvtColor(out, cv2.COLOR_RGB2LAB).astype(np.float32)
     target[..., 0] += np.clip(moved[0] * target[..., 0], -25, 25) * weight
