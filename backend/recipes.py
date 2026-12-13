@@ -9,12 +9,11 @@ backend/recipes.json (a recipe is saved only when the user says so).
 
 from __future__ import annotations
 
-import json
 import os
-import re
 from typing import Any
 
 import brain
+import store
 
 MAX_RECIPES = 50
 MAX_STEPS = brain.MAX_STEPS
@@ -37,17 +36,14 @@ def _path(env_path: str) -> str:
 
 
 def _own(env_path: str) -> list[dict[str, Any]]:
-    try:
-        with open(_path(env_path), encoding="utf-8") as f:
-            saved = json.load(f)
-        return [r for r in saved if isinstance(r, dict) and r.get("id") and r.get("steps")] if isinstance(saved, list) else []
-    except (OSError, ValueError):
-        return []
+    return [r for r in store.load_quietly(_path(env_path)) if isinstance(r, dict) and r.get("id") and r.get("steps")]
 
 
 def all_recipes(env_path: str) -> list[dict[str, Any]]:
-    """The app's recipes, then the user's own (each with "own": True or False)."""
-    return [{**r, "own": False} for r in BUILTIN] + [{**r, "own": True} for r in _own(env_path)]
+    """The app's recipes, then the user's own (each with "own": True or False and what it is,
+    store.about: version, who made it, how far tested)."""
+    return ([{**r, "own": False, **store.about(r, owner="project", source="original_project")} for r in BUILTIN]
+            + [{**r, "own": True, **store.about(r)} for r in _own(env_path)])
 
 
 def checked_steps(steps: Any) -> list[dict[str, Any]]:
@@ -68,36 +64,55 @@ def checked_steps(steps: Any) -> list[dict[str, Any]]:
 
 
 def _slug(name: str) -> str:
-    folded = name.lower().translate(str.maketrans("çğıöşüâî", "cgiosuai"))
-    return re.sub(r"[^a-z0-9]+", "-", folded).strip("-")[:40] or "tarif"
+    return store.slug(name, "tarif")
 
 
-def save(env_path: str, name: str, steps: Any, aliases: list[str] | None = None) -> dict[str, Any]:
-    """Saves the user's recipe `name` (replacing one of the same name) and returns it."""
+def save(env_path: str, name: str, steps: Any, aliases: list[str] | None = None, mode: str | None = None) -> dict[str, Any]:
+    """Saves the user's recipe `name` and returns it. One of the same name is never replaced
+    unasked: store.Exists, and the user chooses mode "update" (that one, its version one up)
+    or "new" (the next free name, "Pazartesi-2")."""
+    if mode not in (None, "new", "update"):
+        raise ValueError("mode yalnızca new ya da update olabilir")
     name = " ".join(str(name).split())[:60]
     if len(name) < 2:
         raise ValueError("tarife bir ad ver")
     good = checked_steps(steps)
-    rid = _slug(name)
-    if any(r["id"] == rid for r in BUILTIN):
+    if any(r["id"] == _slug(name) for r in BUILTIN):
         raise ValueError("bu ad uygulamanın kendi tariflerinden birinin; başka bir ad seç")
-    own = [r for r in _own(env_path) if r["id"] != rid]
-    if len(own) >= MAX_RECIPES:
-        raise ValueError(f"en fazla {MAX_RECIPES} tarif kaydedilebilir; önce birini sil")
     words = [" ".join(str(a).split())[:60] for a in (aliases or []) if str(a).strip()][:5]
-    recipe = {"id": rid, "name": name, "aliases": [name.lower()] + [w.lower() for w in words], "steps": good}
-    own.append(recipe)
-    with open(_path(env_path), "w", encoding="utf-8") as f:
-        json.dump(own, f, ensure_ascii=False, indent=1)
-    return {**recipe, "own": True}
+
+    def how(saved: list[Any]) -> tuple[list[Any], dict[str, Any]]:
+        entries = [r for r in saved if isinstance(r, dict)]
+        same = next((r for r in entries if str(r.get("id")) == _slug(name)), None)
+        if same is not None and mode is None:
+            raise store.Exists(str(same.get("id")), str(same.get("name") or name))
+        if same is not None and mode == "update":
+            try:
+                version = store.about(same)["version"]
+            except ValueError:
+                version = 1
+            kept = {"id": str(same.get("id")), "name": name, "aliases": [name.lower()] + [w.lower() for w in words],
+                    "steps": good, **store.about({"version": min(store.MAX_VERSION, version + 1)})}
+            return [kept if r is same else r for r in saved], kept
+        if len(saved) >= MAX_RECIPES:
+            raise ValueError(f"en fazla {MAX_RECIPES} tarif kaydedilebilir; önce birini sil")
+        ids = {str(r.get("id")) for r in entries} | {r["id"] for r in BUILTIN}
+        title, n = name, 1
+        while _slug(title) in ids:
+            n += 1
+            suffix = f"-{n}"
+            title = name[:60 - len(suffix)] + suffix
+        kept = {"id": _slug(title), "name": title, "aliases": [title.lower()] + [w.lower() for w in words],
+                "steps": good, **store.about({})}
+        return saved + [kept], kept
+
+    return {**store.change(_path(env_path), how), "own": True}
 
 
 def delete(env_path: str, rid: str) -> bool:
     """Deletes the user's recipe `rid`; False when there is none (the app's own can't be)."""
-    own = _own(env_path)
-    kept = [r for r in own if r["id"] != rid]
-    if len(kept) == len(own):
-        return False
-    with open(_path(env_path), "w", encoding="utf-8") as f:
-        json.dump(kept, f, ensure_ascii=False, indent=1)
-    return True
+    def how(saved: list[Any]) -> tuple[list[Any], bool]:
+        left = [r for r in saved if not (isinstance(r, dict) and str(r.get("id")) == rid)]
+        return (left, True) if len(left) != len(saved) else (saved, False)
+
+    return store.change(_path(env_path), how)

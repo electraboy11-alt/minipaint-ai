@@ -45,7 +45,6 @@ Colours: white black red green blue yellow orange pink purple grey brown transpa
 
 from __future__ import annotations
 
-import json
 import math
 import os
 import re
@@ -54,6 +53,7 @@ from typing import Any
 from PIL import Image, ImageDraw, ImageEnhance, ImageFilter, ImageFont, ImageOps
 
 import effects
+import store
 
 MAX_TOOLS = 50
 MAX_OPS = 40
@@ -627,22 +627,18 @@ def _path(env_path: str) -> str:
 
 
 def _slug(name: str) -> str:
-    folded = name.lower().translate(str.maketrans("çğıöşüâî", "cgiosuai"))
-    return re.sub(r"[^a-z0-9]+", "-", folded).strip("-")[:40] or "arac"
+    return store.slug(name, "arac")
 
 
 def all_tools(env_path: str) -> list[dict[str, Any]]:
-    try:
-        with open(_path(env_path), encoding="utf-8") as f:
-            saved = json.load(f)
-    except (OSError, ValueError):
-        return []
+    """The saved tools, each checked again and with what it is (store.about: version, who made
+    it, its code's source and licence, how far tested); a broken entry is skipped, never run."""
     out = []
-    for t in saved if isinstance(saved, list) else []:
+    for t in store.load_quietly(_path(env_path)):
         try:
-            out.append({"id": str(t["id"]), **checked(t)})
-        except (ToolError, KeyError, TypeError):
-            continue  # a broken entry is skipped, never run
+            out.append({"id": str(t["id"]), **checked(t), **store.about(t)})
+        except (ValueError, KeyError, TypeError):
+            continue
     return out
 
 
@@ -651,33 +647,46 @@ def find(env_path: str, name: str) -> dict[str, Any] | None:
     return next((t for t in all_tools(env_path) if t["id"] == key or t["name"].lower() == name.strip().lower()), None)
 
 
-def save(env_path: str, tool: Any) -> dict[str, Any]:
-    """Checks and keeps `tool`; returns it with its id. A tool of the same name is never
-    replaced: the new one gets the next free name ("Balon-2", "Balon-3")."""
+def save(env_path: str, tool: Any, mode: str | None = None) -> dict[str, Any]:
+    """Checks and keeps `tool` (made on this computer, untested: store.about); returns it with
+    its id. A tool of the same name is never replaced unasked: store.Exists, and the user
+    chooses mode "update" (that one, its version one up) or "new" (the next free name,
+    "Balon-2"). The other entries are kept as they are, broken ones too."""
+    if mode not in (None, "new", "update"):
+        raise ToolError("mode yalnızca new ya da update olabilir")
     good = checked(tool)
-    kept = all_tools(env_path)
-    if len(kept) >= MAX_TOOLS:
-        raise ToolError(f"en fazla {MAX_TOOLS} araç kaydedilebilir; önce birini sil")
-    ids = {t["id"] for t in kept}
-    names = {t["name"].casefold() for t in kept}
-    name, n = good["name"], 1
-    while _slug(name) in ids or name.casefold() in names:
-        n += 1
-        suffix = f"-{n}"
-        name = good["name"][:40 - len(suffix)] + suffix
-    good["name"] = name
-    rid = _slug(name)
-    kept.append({"id": rid, **good})
-    with open(_path(env_path), "w", encoding="utf-8") as f:
-        json.dump(kept, f, ensure_ascii=False, indent=1)
-    return {"id": rid, **good}
+
+    def how(saved: list[Any]) -> tuple[list[Any], dict[str, Any]]:
+        entries = [t for t in saved if isinstance(t, dict)]
+        same = next((t for t in entries if str(t.get("name", "")).casefold() == good["name"].casefold()
+                     or str(t.get("id")) == _slug(good["name"])), None)
+        if same is not None and mode is None:
+            raise store.Exists(str(same.get("id")), str(same.get("name") or good["name"]))
+        if same is not None and mode == "update":
+            try:
+                version = store.about(same)["version"]
+            except ValueError:
+                version = 1
+            kept = {"id": str(same.get("id")), **good, **store.about({"version": min(store.MAX_VERSION, version + 1)})}
+            return [kept if t is same else t for t in saved], kept
+        if len(saved) >= MAX_TOOLS:
+            raise ToolError(f"en fazla {MAX_TOOLS} araç kaydedilebilir; önce birini sil")
+        ids = {str(t.get("id")) for t in entries}
+        names = {str(t.get("name", "")).casefold() for t in entries}
+        name, n = good["name"], 1
+        while _slug(name) in ids or name.casefold() in names:
+            n += 1
+            suffix = f"-{n}"
+            name = good["name"][:40 - len(suffix)] + suffix
+        kept = {"id": _slug(name), **good, "name": name, **store.about({})}
+        return saved + [kept], kept
+
+    return store.change(_path(env_path), how)
 
 
 def delete(env_path: str, rid: str) -> bool:
-    kept = all_tools(env_path)
-    left = [t for t in kept if t["id"] != rid]
-    if len(left) == len(kept):
-        return False
-    with open(_path(env_path), "w", encoding="utf-8") as f:
-        json.dump(left, f, ensure_ascii=False, indent=1)
-    return True
+    def how(saved: list[Any]) -> tuple[list[Any], bool]:
+        left = [t for t in saved if not (isinstance(t, dict) and str(t.get("id")) == rid)]
+        return (left, True) if len(left) != len(saved) else (saved, False)
+
+    return store.change(_path(env_path), how)

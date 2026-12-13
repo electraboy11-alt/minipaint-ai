@@ -22,10 +22,11 @@ Endpoints
                       border, ratio), strength? 1-10, other (PNG, for side_by_side/stack), other_first?,
                       labels? (JSON list), colour?, ratio? -> {"image": base64 PNG}; no AI model
 - GET  /api/recipes   the recipes (the app's and the user's own); POST /api/recipes JSON {"name",
-                      "steps", "aliases"?} saves one; DELETE /api/recipes/{id} deletes one of the user's
+                      "steps", "aliases"?, "mode"?} saves one (a name kept already: 409, as for tools); DELETE /api/recipes/{id} deletes one of the user's
 - GET  /api/tools     the tools the brain made (drawops.py: drawing ops, never code); POST /api/tools
-                      JSON {"name", "description"?, "params"?, "ops"} saves one (never over one of the same
-                      name: that one is kept and the new one is "name-2"); DELETE /api/tools/{id}
+                      JSON {"name", "description"?, "params"?, "ops", "mode"?} saves one (a name kept already:
+                      409 {"message", "id", "name"} and nothing saved; again with mode "update" that one is
+                      replaced, its version one up, with "new" the new one is "name-2"); DELETE /api/tools/{id}
 - POST /api/tool      form: image (PNG), name, args? (JSON object of the tool's params), who?, tool? (JSON of a
                       tool the brain made for this request, not saved; checked like a saved one)
                       -> {"image": base64 PNG}: the tool run on the image; no AI model
@@ -99,6 +100,7 @@ import meme_reference
 import photo_facts
 import local_client
 import recipes
+import store
 import tuning
 import updater
 
@@ -646,6 +648,7 @@ class ToolRequest(BaseModel):
     ops: list[Any] = Field(default_factory=list, max_length=drawops.MAX_OPS)
     kind: str = Field("ops", pattern="^(ops|python)$")
     code: str = Field("", max_length=cage.MAX_CODE)
+    mode: str | None = Field(None, pattern="^(new|update)$")  # same name: update that one, or keep both
 
 
 @app.get("/api/tools")
@@ -658,7 +661,9 @@ def tool_save(request: Request, body: ToolRequest) -> dict[str, Any]:
     """Saves a tool (from the app's own page only); checked op by op."""
     check_own_origin(request)
     try:
-        return {"tool": drawops.save(env_file(), body.model_dump())}
+        return {"tool": drawops.save(env_file(), body.model_dump(exclude={"mode"}), body.mode)}
+    except store.Exists as e:
+        raise HTTPException(409, {"message": str(e), "id": e.rid, "name": e.name}) from e
     except drawops.ToolError as e:
         raise HTTPException(422, str(e)) from e
     except OSError as e:
@@ -739,6 +744,7 @@ class RecipeRequest(BaseModel):
     name: str = Field(min_length=1, max_length=60)
     steps: list[dict[str, Any]] = Field(max_length=recipes.MAX_STEPS)
     aliases: list[str] = Field(default_factory=list, max_length=5)
+    mode: str | None = Field(None, pattern="^(new|update)$")  # same name: update that one, or keep both
 
 
 def env_file() -> str:
@@ -755,7 +761,9 @@ def recipe_save(request: Request, body: RecipeRequest) -> dict[str, Any]:
     """Saves the user's recipe (from the app's own page only)."""
     check_own_origin(request)
     try:
-        return {"recipe": recipes.save(env_file(), body.name, body.steps, body.aliases)}
+        return {"recipe": recipes.save(env_file(), body.name, body.steps, body.aliases, body.mode)}
+    except store.Exists as e:
+        raise HTTPException(409, {"message": str(e), "id": e.rid, "name": e.name}) from e
     except ValueError as e:
         raise HTTPException(422, str(e)) from e
     except OSError as e:

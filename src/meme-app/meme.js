@@ -8,6 +8,7 @@ import { LINE_HEIGHT, MAX_BOX_SHARE, MAX_SIZE_SHARE, fit_caption } from '../js/l
 import { route, heard, faceFrom, people, swapSays, wantsBrain, wantsErase, fromBrain, mergeCaption, recipeIn, capitals, EFFECTS, EXPRESSIONS, localPlan, adjusted, keepsIn } from './router.js';
 import { readZip, sortPack } from './pack.js';
 import { CAGE_WAIT_MS, endedByUser, mayStart } from './ended.js';
+import { aboutWords, keep } from './kept.js';
 import { LAYOUT_SIDE, REFERENCE_SIDE, layoutOf, layoutWords, referenceFileProblem, referenceForBrain, referenceLink } from './reference.js';
 
 const BACKEND_KEY = 'ai_backend_url';
@@ -1102,9 +1103,28 @@ async function askBrain(text, fixing = false) {
 	return ok;
 }
 
-/** "Tarif olarak kaydet" under the brain's plan: a name, then the steps are kept (backend). */
+/** A name kept already (409): "Güncelle" (that one, its version one up) or "Yeni adla kaydet"
+ * (both kept, the new one "ad-2"), as buttons in `actions`; resolves to 'update', 'new' or null. */
+function chooseSameName(actions, what) {
+	return (detail) => new Promise((resolve) => {
+		actions.textContent = '';
+		const p = document.createElement('p');
+		p.textContent = '“' + (detail.name || '') + '” adında kayıtlı bir ' + what + ' var. Ne yapayım?';
+		const pick = (label, mode) => {
+			const b = document.createElement('button');
+			b.type = 'button';
+			b.textContent = label;
+			b.addEventListener('click', () => { actions.textContent = ''; resolve(mode); });
+			return b;
+		};
+		const update = pick('Güncelle (eskisinin yerine)', 'update');
+		actions.append(p, update, pick('Yeni adla kaydet (ikisi de kalsın)', 'new'), pick('Vazgeç', null));
+		update.focus();
+	});
+}
+
 /** "Aracı kaydet" under a plan that made a tool: kept in the + menu (Araçlar) only when the
- * user says so. A saved tool of the same name is never replaced: the new one is "ad-2". */
+ * user says so. A saved tool of the same name is never replaced unasked (chooseSameName). */
 function offerTool(el, tool) {
 	const actions = document.createElement('div');
 	actions.className = 'actions';
@@ -1114,19 +1134,17 @@ function offerTool(el, tool) {
 	save.addEventListener('click', async () => {
 		save.disabled = true;
 		try {
-			const r = await fetch(backendUrl() + '/api/tools', {
-				method: 'POST', headers: { 'Content-Type': 'application/json' },
-				body: JSON.stringify({ name: tool.name, description: tool.description || '', params: tool.params || [],
-					ops: tool.ops || [], kind: tool.kind || 'ops', code: tool.code || '' }),
-			});
-			const j = await r.json().catch(() => null);
-			if (!r.ok) throw new Error(j && j.detail ? (typeof j.detail === 'string' ? j.detail : 'geçersiz') : 'HTTP ' + r.status);
+			const j = await keep(backendUrl() + '/api/tools', { name: tool.name, description: tool.description || '',
+				params: tool.params || [], ops: tool.ops || [], kind: tool.kind || 'ops', code: tool.code || '' },
+			chooseSameName(actions, 'araç'));
+			if (!j) { actions.remove(); say('Araç kaydedilmedi; kayıtlı olana dokunmadım.'); return; }
 			const key = tool.name.toLocaleLowerCase('tr');
 			madeTools = madeTools.filter((m) => m.name.toLocaleLowerCase('tr') !== key);
 			await loadTools();
 			actions.remove();
-			say(j.tool.name === tool.name ? '“' + tool.name + '” aracı kaydedildi (+ menüsünde, Araçlar).'
-				: 'Aynı adda bir araç vardı, ona dokunmadım; yenisi “' + j.tool.name + '” adıyla kaydedildi (+ menüsünde, Araçlar).');
+			say(j.tool.version > 1 ? '“' + j.tool.name + '” aracı güncellendi (sürüm ' + j.tool.version + ').'
+				: j.tool.name === tool.name ? '“' + tool.name + '” aracı kaydedildi (+ menüsünde, Araçlar).'
+					: 'Aynı adda bir araç vardı, ona dokunmadım; yenisi “' + j.tool.name + '” adıyla kaydedildi (+ menüsünde, Araçlar).');
 		} catch (e) {
 			save.disabled = false;
 			say('Araç kaydedilemedi: ' + e.message);
@@ -1136,6 +1154,7 @@ function offerTool(el, tool) {
 	el.appendChild(actions);
 }
 
+/** "Tarif olarak kaydet" under the brain's plan: a name, then the steps are kept (backend). */
 function offerRecipe(el, steps) {
 	const actions = document.createElement('div');
 	actions.className = 'actions';
@@ -1160,14 +1179,12 @@ function offerRecipe(el, steps) {
 			if (name.length < 2) { input.focus(); return; }
 			save.disabled = true;
 			try {
-				const r = await fetch(backendUrl() + '/api/recipes', {
-					method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ name, steps }),
-				});
-				const j = await r.json().catch(() => null);
-				if (!r.ok) throw new Error(j && j.detail ? (typeof j.detail === 'string' ? j.detail : 'geçersiz') : 'HTTP ' + r.status);
+				const j = await keep(backendUrl() + '/api/recipes', { name, steps }, chooseSameName(actions, 'tarif'));
+				if (!j) { actions.remove(); say('Tarif kaydedilmedi; kayıtlı olana dokunmadım.'); return; }
 				await loadRecipes();
 				actions.remove();
-				say('“' + j.recipe.name + '” tarifi kaydedildi. Bundan sonra adını yazman ya da + menüsündeki Tariflerden seçmen yeter; beyin ve internet gerekmez.');
+				say('“' + j.recipe.name + '” tarifi ' + (j.recipe.version > 1 ? 'güncellendi (sürüm ' + j.recipe.version + ')' : 'kaydedildi')
+					+ '. Bundan sonra adını yazman ya da + menüsündeki Tariflerden seçmen yeter; beyin ve internet gerekmez.');
 			} catch (e) {
 				save.disabled = false;
 				say('Tarif kaydedilemedi: ' + e.message);
@@ -1278,7 +1295,7 @@ function renderRecipes() {
 		b.type = 'button';
 		b.className = 'chip-btn';
 		b.textContent = recipe.name;
-		if (recipe.description) b.title = recipe.description;
+		b.title = [recipe.description, aboutWords(recipe)].filter(Boolean).join(' — ');
 		b.addEventListener('click', () => {
 			if (busy) return;
 			say('Tarif: ' + recipe.name + ' (' + recipe.steps.length + ' adım)');
@@ -1325,7 +1342,7 @@ function renderTools() {
 		b.type = 'button';
 		b.className = 'chip-btn';
 		b.textContent = t.name;
-		if (t.description) b.title = t.description;
+		b.title = [t.description, aboutWords(t)].filter(Boolean).join(' — ');
 		b.addEventListener('click', () => {
 			if (busy) return;
 			const args = {};

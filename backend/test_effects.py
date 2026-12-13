@@ -136,6 +136,22 @@ def test_recipes_are_checked_kept_and_deleted_and_the_apps_own_stay(env):
     assert recipes.delete(env, saved["id"]) and not [r for r in recipes.all_recipes(env) if r["own"]]
 
 
+def test_a_recipe_of_the_same_name_is_not_replaced_unasked(env):
+    """Before, saving a recipe under a name kept already silently replaced it."""
+    import store
+
+    first = recipes.save(env, "Pazartesi modu", [{"tool": "effect", "look": "noir"}, {"tool": "caption", "top": "A"}])
+    other = [{"tool": "effect", "look": "vhs"}, {"tool": "caption", "top": "B"}]
+    with pytest.raises(store.Exists):
+        recipes.save(env, "pazartesi  MODU", other)
+    assert [r["steps"] for r in recipes.all_recipes(env) if r["own"]] == [first["steps"]]
+    both = recipes.save(env, "Pazartesi modu", other, mode="new")
+    assert both["name"] == "Pazartesi modu-2" and len([r for r in recipes.all_recipes(env) if r["own"]]) == 2
+    updated = recipes.save(env, "Pazartesi modu", other, mode="update")
+    assert updated["id"] == first["id"] and updated["version"] == 2 and updated["steps"] == other
+    assert {r["id"]: r["owner"] for r in recipes.all_recipes(env)}["once-sonra"] == "project"
+
+
 def test_the_apps_own_recipes_are_valid_steps(env):
     for recipe in recipes.BUILTIN:
         assert recipes.checked_steps(recipe["steps"]) == recipe["steps"]

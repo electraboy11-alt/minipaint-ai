@@ -12,6 +12,7 @@ from PIL import Image, ImageDraw
 
 import app as backend
 import drawops
+import store
 
 FACE = {"x": 100, "y": 200, "w": 100, "h": 120}
 BALLOON = {"name": "Konuşma balonu", "params": [{"name": "text", "default": "Selam"}], "ops": [
@@ -75,8 +76,12 @@ def test_huge_numbers_are_held_to_their_limits():
 def test_a_tool_of_the_same_name_is_never_replaced_and_a_broken_entry_is_never_run(tmp_path):
     env = str(tmp_path / ".env")
     drawops.save(env, BALLOON)
-    second = drawops.save(env, {**BALLOON, "description": "yeni"})
-    third = drawops.save(env, {**BALLOON, "name": "KONUŞMA BALONU"})
+    before = (tmp_path / "tools.json").read_bytes()
+    with pytest.raises(store.Exists) as asked:  # not saved unasked: the user chooses
+        drawops.save(env, {**BALLOON, "description": "yeni"})
+    assert asked.value.rid == "konusma-balonu" and (tmp_path / "tools.json").read_bytes() == before
+    second = drawops.save(env, {**BALLOON, "description": "yeni"}, "new")
+    third = drawops.save(env, {**BALLOON, "name": "KONUŞMA BALONU"}, "new")
     assert second["name"] == "Konuşma balonu-2" and third["name"] == "KONUŞMA BALONU-3"
     kept = json.loads((tmp_path / "tools.json").read_text(encoding="utf-8"))
     kept.append({"id": "kotu", "name": "Kötü", "ops": [{"op": "exec"}]})
@@ -86,8 +91,61 @@ def test_a_tool_of_the_same_name_is_never_replaced_and_a_broken_entry_is_never_r
     assert tools[0]["description"] != "yeni" and tools[1]["description"] == "yeni"  # the first one kept as it was
     assert drawops.find(env, "konuşma balonu")["id"] == drawops.find(env, "konusma-balonu")["id"] == "konusma-balonu"
     long = drawops.save(env, {**BALLOON, "name": "x" * 40})
-    assert drawops.save(env, {**BALLOON, "name": "x" * 40})["name"] == "x" * 38 + "-2" and len(long["name"]) == 40
+    assert drawops.save(env, {**BALLOON, "name": "x" * 40}, "new")["name"] == "x" * 38 + "-2" and len(long["name"]) == 40
     assert drawops.delete(env, "konusma-balonu") and len(drawops.all_tools(env)) == 4
+
+
+def test_updating_a_tool_replaces_only_that_one_its_version_one_up_and_says_where_it_came_from(tmp_path):
+    env = str(tmp_path / ".env")
+    first = drawops.save(env, {**BALLOON, "source": "third_party_verified", "test_status": "benchmarked", "version": 9})
+    assert (first["version"], first["owner"], first["source"], first["test_status"]) == (1, "user_saved", "generated_local", "untested")
+    other = drawops.save(env, {**BALLOON, "name": "Başka"})
+    updated = drawops.save(env, {**BALLOON, "description": "yeni"}, "update")
+    tools = {t["id"]: t for t in drawops.all_tools(env)}
+    assert updated["id"] == first["id"] and updated["version"] == first["version"] + 1 and len(tools) == 2
+    assert tools[first["id"]]["description"] == "yeni" and tools[other["id"]]["description"] == other["description"]
+
+
+def test_a_tool_list_that_cannot_be_read_is_never_written_over(tmp_path):
+    """Before, a broken tools.json read as empty and the next save kept only the new tool:
+    every saved one was lost. Now saving fails and the file is left as it was."""
+    env = str(tmp_path / ".env")
+    broken = b'[{"id": "balon", "name": "Balon", "ops": [' + b"x" * 50  # cut short
+    (tmp_path / "tools.json").write_bytes(broken)
+    assert drawops.all_tools(env) == []  # shown as none, not run
+    with pytest.raises(store.Unreadable):
+        drawops.save(env, BALLOON)
+    with pytest.raises(store.Unreadable):
+        drawops.delete(env, "balon")
+    assert (tmp_path / "tools.json").read_bytes() == broken
+
+
+def test_a_save_cut_short_leaves_the_kept_tools_as_they_were(tmp_path, monkeypatch):
+    env = str(tmp_path / ".env")
+    drawops.save(env, BALLOON)
+    before = (tmp_path / "tools.json").read_bytes()
+
+    def cut(*a, **k):
+        raise OSError("disk dolu")
+
+    monkeypatch.setattr(store.os, "replace", cut)
+    with pytest.raises(OSError):
+        drawops.save(env, {**BALLOON, "name": "Başka"})
+    assert (tmp_path / "tools.json").read_bytes() == before
+    assert [p.name for p in tmp_path.iterdir()] == ["tools.json"]  # no half-written file left
+
+
+def test_a_third_party_tool_runs_only_with_its_licence_checked(tmp_path):
+    env = str(tmp_path / ".env")
+    tool = {**BALLOON, "id": "x", "source": "third_party_verified"}
+    entries = [{**tool, "license_status": "unclear"},
+               {**tool, "id": "y", "license_status": "verified"},  # said, not shown: no licence or link
+               {**tool, "id": "z", "license_status": "verified", "license_name": "MIT", "source_url": "https://example.com/LICENSE"},
+               {**BALLOON, "id": "w", "name": "Eski"}]  # saved before this: what it is, by default
+    (tmp_path / "tools.json").write_text(json.dumps(entries), encoding="utf-8")
+    tools = {t["id"]: t for t in drawops.all_tools(env)}
+    assert set(tools) == {"z", "w"}
+    assert tools["z"]["license_name"] == "MIT" and tools["w"]["version"] == 1 and tools["w"]["source"] == "generated_local"
 
 
 def test_the_page_keeps_tools_from_its_own_origin_and_runs_them(tmp_path):
@@ -99,7 +157,10 @@ def test_the_page_keeps_tools_from_its_own_origin_and_runs_them(tmp_path):
         assert own.post("/api/tools", json=frame, headers={"origin": "https://evil.example"}).status_code == 403
         assert own.post("/api/tools", json={"name": "x y", "ops": [{"op": "exec"}]}).status_code == 422
         assert own.post("/api/tools", json=frame).status_code == 200
+        again = own.post("/api/tools", json=frame)
+        assert again.status_code == 409 and again.json()["detail"]["id"] == "kirmizi-cerceve"  # asked, not saved
         assert [t["name"] for t in own.get("/api/tools").json()["tools"]] == ["Kırmızı çerçeve"]
+        assert own.post("/api/tools", json={**frame, "mode": "update"}).json()["tool"]["version"] == 2
         buf = io.BytesIO()
         photo().save(buf, "PNG")
         r = own.post("/api/tool", files={"image": ("i.png", buf.getvalue(), "image/png")}, data={"name": "Kırmızı çerçeve"})
