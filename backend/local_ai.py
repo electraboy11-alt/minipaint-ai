@@ -615,7 +615,8 @@ def _load(kind: str, model: str, loader: Any, download: bool = True) -> Any:
             attention_in_full_precision()
             if _state().get("cudnn_off"):
                 torch.backends.cudnn.enabled = False
-    pipe = _from_pretrained(loader, model, dtype, dev, download)
+    with _spent("model_load"):
+        pipe = _from_pretrained(loader, model, dtype, dev, download)
     if kind == "inpaint":
         # DPM++ 2M Karras: as good in 20 steps as the default sampler in 30 or more.
         from diffusers import DPMSolverMultistepScheduler
@@ -677,7 +678,8 @@ def _with_control(pipe: Any, model: str) -> Any | None:
     if on_stage is not None:
         on_stage("load", model)
     try:
-        net = _from_pretrained(ControlNetModel, model, dtype, dev, download=True)
+        with _spent("controlnet_load"):
+            net = _from_pretrained(ControlNetModel, model, dtype, dev, download=True)
     except Exception as e:  # no internet the first time: fill without it, try again next start
         _controls_missing.add(model)
         _note(f"ControlNet {model} not available, filling without it: {e}")
@@ -1103,8 +1105,12 @@ _stage_dir: str | None = None
 # prompt or an identity. cold: the first request in this worker process.
 timing: dict[str, Any] = {}
 _timed_requests = 0
+# Where a request's time goes apart from its steps (_spent): loading the models told apart
+# from drawing with them, so a slow step can be read as loads or as work.
+SPENT = ("model_load", "controlnet_load", "adapter_load", "diffusion", "swapper")
 TIMING_KEYS = ("op", "n", "cold", "speed", "ok", "total_ms", "stages", "adapter_loads", "swapper_loads",
-               "inpaint_ready", "fallback")
+               "inpaint_ready", "fallback", "oom_retries",
+               *(f"{kind}_{what}" for kind in SPENT for what in ("ms", "calls")))
 
 
 def _lap(stage: str) -> None:
@@ -1137,6 +1143,30 @@ def _timed(op: str) -> Iterator[None]:
         timing["swapper_loads"] = faceswap.loads - loads
         timing["fallback"] = checks.get("redrawn") is False or any("kaba haliyle" in a for a in advice)
         _note("timing " + json.dumps({k: timing[k] for k in TIMING_KEYS if k in timing}))
+
+
+@contextlib.contextmanager
+def _spent(kind: str) -> Iterator[None]:
+    """Adds the time of what runs inside to `kind`'s total in the request's timing (SPENT),
+    and counts it; nothing when no request is timed. What runs inside is unchanged."""
+    if not timing:
+        yield
+        return
+    start = time.perf_counter()
+    try:
+        yield
+    finally:
+        if timing:
+            timing[f"{kind}_ms"] = timing.get(f"{kind}_ms", 0) + round((time.perf_counter() - start) * 1000)
+            timing[f"{kind}_calls"] = timing.get(f"{kind}_calls", 0) + 1
+
+
+def _swapped(*args: Any, **kwargs: Any) -> Any:
+    """faceswap.swap, its time counted (_spent)."""
+    import faceswap
+
+    with _spent("swapper"):
+        return faceswap.swap(*args, **kwargs)
 
 
 def _stage(name: str, img: Image.Image | None) -> None:
@@ -1198,6 +1228,12 @@ def _without_frames(e: BaseException) -> BaseException:
     return e
 
 
+def _count_oom() -> None:
+    """One more drawing again after running out of memory, in the request's timing."""
+    if timing:
+        timing["oom_retries"] = timing.get("oom_retries", 0) + 1
+
+
 def _make(make: Any) -> Any:
     """make(), and after running out of memory: the memory freed (the models unloaded) and
     make() once more with the models sitting tighter on the card (see _tight), the picture
@@ -1214,6 +1250,7 @@ def _make(make: Any) -> Any:
         first = _without_frames(e)
     while device() == "cuda" and _tight < TIGHT_STEPS:
         _tight += 1
+        _count_oom()
         how = "only the running part" if _tight == 1 else "streamed piece by piece"
         _note(f"out of memory ({type(first).__name__}; {memory()}); freeing memory and drawing again "
               f"with the model {how} on the graphics card")
@@ -1227,6 +1264,7 @@ def _make(make: Any) -> Any:
         if side >= work_side():
             continue
         _note(f"out of memory ({type(first).__name__}; {memory()}); freeing memory and drawing again at {side} px")
+        _count_oom()
         unload()
         _side_cap = side
         try:
@@ -1359,14 +1397,15 @@ def generate(prompt: str, api_size: str) -> bytes:
         pipe = _text2img()
         turbo = _is_turbo(gen_model())
         w, h = size_for(api_size if api_size != "auto" else "1024x1024", min(side, SAFE_SIDE) if _safe else side)
-        return pipe(
-            prompt=prompt,
-            width=w,
-            height=h,
-            num_inference_steps=_steps(1, 25),
-            guidance_scale=0.0 if turbo else 7.0,
-            **_progress(pipe),
-        ).images[0]
+        with _spent("diffusion"):
+            return pipe(
+                prompt=prompt,
+                width=w,
+                height=h,
+                num_inference_steps=_steps(1, 25),
+                guidance_scale=0.0 if turbo else 7.0,
+                **_progress(pipe),
+            ).images[0]
 
     with _lock:
         out = _checked(make)
@@ -1398,14 +1437,15 @@ def edit(prompt: str, image: Image.Image, mask: Image.Image | None, strength: fl
         # Read at each try: after running out of memory (_make) it is drawn smaller.
         source = rgb.resize(work_size(*original_size, long_side=edit_side()), Image.LANCZOS)
         pipe = _instruct()
-        result = pipe(
-            prompt=prompt,
-            image=source,
-            num_inference_steps=int(os.environ.get("LOCAL_EDIT_STEPS", "") or 0) or _speed_steps(20),
-            image_guidance_scale=1.5,
-            guidance_scale=7.5,
-            **_progress(pipe),
-        )
+        with _spent("diffusion"):
+            result = pipe(
+                prompt=prompt,
+                image=source,
+                num_inference_steps=int(os.environ.get("LOCAL_EDIT_STEPS", "") or 0) or _speed_steps(20),
+                image_guidance_scale=1.5,
+                guidance_scale=7.5,
+                **_progress(pipe),
+            )
         _refuse_hidden(result)
         return result.images[0]
 
@@ -1734,8 +1774,9 @@ def _face_id_on(pipe: Any) -> bool:
     for local_only in (True, False):
         try:
             # image_encoder_folder=None: the identity is given (ArcFace), no image is read.
-            pipe.load_ip_adapter(repo, subfolder=None, weight_name=weights, image_encoder_folder=None,
-                                 local_files_only=local_only)
+            with _spent("adapter_load"):
+                pipe.load_ip_adapter(repo, subfolder=None, weight_name=weights, image_encoder_folder=None,
+                                     local_files_only=local_only)
             pipe.set_ip_adapter_scale(1.0)
             if timing:
                 timing["adapter_loads"] += 1
@@ -2007,7 +2048,7 @@ def _swap(image: Image.Image, face: Image.Image | None, everyone: bool = False, 
                     _lap("head")
                     filled = got[3] if filled is None else ImageChops.lighter(filled, got[3])
                     return got[0], got[1]
-                got, changed = faceswap.swap(picture, face, enlarge, everyone, to, take, more=more)
+                got, changed = _swapped(picture, face, enlarge, everyone, to, take, more=more)
                 _stage("1_rough_swap", got)
                 if not blend or not redraw_on():
                     return got, changed
@@ -2042,7 +2083,7 @@ def _swap(image: Image.Image, face: Image.Image | None, everyone: bool = False, 
                 # Swapped once more: the drawn face is like the person, the swapper makes it
                 # more so (once is as alike as three times, and cleaner).
                 try:
-                    final, last = faceswap.swap(again, face, enlarge, everyone, to, take, passes=1, more=more)
+                    final, last = _swapped(again, face, enlarge, everyone, to, take, passes=1, more=more)
                 except faceswap.SwapError:  # the drawn face not found: it is kept as drawn
                     final, last = again, Image.new("L", again.size, 0)
                 _stage("4_second_swap", final)
@@ -2211,7 +2252,7 @@ def express(image: Image.Image, expression: str, person: str | None = None, leve
         if alike < EXPRESSION_ALIKE:  # swapped again only when unlike: the swap flattens the expression
             enlarge = (lambda im: upscale.enlarge4(im, device())) if upscale.available() else None
             try:
-                final, last = faceswap.swap(best, rgb, enlarge, False, person, person, passes=1)
+                final, last = _swapped(best, rgb, enlarge, False, person, person, passes=1)
                 out = faceswap.settle_heads(best, final, last, rgb, [head])
             except faceswap.SwapError:  # the drawn face not found again: kept as drawn
                 pass
@@ -2501,19 +2542,20 @@ def _fill_once(pipe: Any, prompt: str, turbo: bool, dedicated: bool, crop: Image
         kwargs["ip_adapter_image_embeds"] = [torch.cat([torch.zeros_like(who), who])]
     if control is not None:
         kwargs.update(control_image=control, controlnet_conditioning_scale=scale, control_guidance_end=end)
-    return pipe(
-        prompt=prompt,
-        image=crop.resize((w, h), Image.LANCZOS),
-        # A little wider than painted, so the new part joins the old without a seam.
-        mask_image=crop_area.filter(ImageFilter.MaxFilter(9)).resize((w, h), Image.NEAREST),
-        width=w,
-        height=h,
-        strength=strength if strength is not None else 1.0 if dedicated else 0.9 if turbo else 0.99,
-        num_inference_steps=int(os.environ.get("LOCAL_INPAINT_STEPS", "") or 0) or (4 if turbo else _speed_steps(20 if dedicated else 25)),
-        guidance_scale=0.0 if turbo else 7.5,
-        **kwargs,
-        **_progress(pipe),
-    )
+    with _spent("diffusion"):
+        return pipe(
+            prompt=prompt,
+            image=crop.resize((w, h), Image.LANCZOS),
+            # A little wider than painted, so the new part joins the old without a seam.
+            mask_image=crop_area.filter(ImageFilter.MaxFilter(9)).resize((w, h), Image.NEAREST),
+            width=w,
+            height=h,
+            strength=strength if strength is not None else 1.0 if dedicated else 0.9 if turbo else 0.99,
+            num_inference_steps=int(os.environ.get("LOCAL_INPAINT_STEPS", "") or 0) or (4 if turbo else _speed_steps(20 if dedicated else 25)),
+            guidance_scale=0.0 if turbo else 7.5,
+            **kwargs,
+            **_progress(pipe),
+        )
 
 
 def _hold_checker(pipe: Any) -> None:

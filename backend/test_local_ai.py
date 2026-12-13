@@ -1680,3 +1680,33 @@ def test_the_identity_adapter_stays_in_for_all_tries_of_a_head(monkeypatch):
     assert local_ai._redraw_heads(photo, [head, head]) is not None
     assert len(drawn_with) == 2 * local_ai.SPEEDS["quality"]["tries"] and set(drawn_with) == {1}
     assert state["loads"] == 1 and state["in"] == 0  # loaded once, and out again at the end
+
+
+def test_a_request_s_loading_is_timed_apart_from_its_drawing_and_out_of_memory_retries_counted(card, monkeypatch):
+    # "3_head_drawn: 25 min" alone did not say whether loads or drawing took it.
+    card("NVIDIA GeForce GTX 1650", 4.0)
+    notes = []
+    monkeypatch.setattr(local_ai, "_note", notes.append)
+    monkeypatch.setattr(local_ai, "_tight", 0)
+    local_ai.timing.clear()
+    with local_ai._spent("diffusion"):  # no request timed: nothing kept
+        pass
+    assert not local_ai.timing
+    tries = iter([RuntimeError("CUDA out of memory"), "picture"])
+
+    def make():
+        got = next(tries)
+        if isinstance(got, Exception):
+            raise got
+        return got
+
+    with local_ai._timed("swap"):
+        with local_ai._spent("model_load"):
+            pass
+        for _ in range(2):
+            with local_ai._spent("diffusion"):
+                pass
+        assert local_ai._make(make) == "picture"
+    line = json.loads([n for n in notes if n.startswith("timing ")][-1].removeprefix("timing "))
+    assert line["model_load_calls"] == 1 and line["diffusion_calls"] == 2 and line["oom_retries"] == 1
+    assert line["diffusion_ms"] >= 0 and "controlnet_load_ms" not in line  # only what happened
