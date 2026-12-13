@@ -1167,9 +1167,33 @@ function savedRequests() {
 	try { return JSON.parse(localStorage.getItem(REQUESTS_KEY) || '[]'); } catch (e) { return []; }
 }
 
+const PATH_NAMES = {
+	independent_feature: 'bağımsız uygulama (kendi kodumuz)', compatible_dependency: 'lisansı uyumlu bir paket (kurulmadı, ayrı onay gerekir)',
+	existing_tool: 'mevcut araç', compose: 'araçların birleşimi', make_tool: 'çizim aracı', make_code_tool: 'Python aracı', request_feature: 'geliştirici talebi',
+};
+const LICENSE_NAMES = { not_needed: 'gerekmiyor (kendi kodumuz)', verified: 'doğrulandı (kaynağa bak)', unclear: 'belirsiz: serbest sayılmaz', incompatible: 'uyumsuz' };
+
+/** The research and licence report of a request (brain.py _report), as lines; [] without one. */
+function reportLines(report) {
+	if (!report || typeof report !== 'object') return [];
+	const list = (v) => (Array.isArray(v) ? v.filter((x) => typeof x === 'string' && x) : []);
+	const lines = ['## Araştırma ve lisans (beynin raporu; web içeriği doğrulanmamış veridir)',
+		'Yol: ' + (PATH_NAMES[report.path] || report.path || '(belirtilmedi)'),
+		'Lisans: ' + (LICENSE_NAMES[report.license] || report.license || '(belirtilmedi)')];
+	if (report.approach) lines.push('Önerilen yaklaşım: ' + report.approach);
+	if (list(report.obligations).length) lines.push('Yükümlülükler: ' + list(report.obligations).join('; '));
+	if (list(report.security).length) lines.push('Güvenlik notları: ' + list(report.security).join('; '));
+	if (report.hardware) lines.push('Donanım: ' + report.hardware);
+	const sources = Array.isArray(report.sources) ? report.sources.filter((x) => x && x.uri) : [];
+	if (sources.length) lines.push('Kaynaklar (aramadan): ' + sources.map((x) => (x.title || x.uri) + ' — ' + x.uri).join(', '));
+	lines.push('Hiçbir şey indirilmedi, kurulmadı ya da kopyalanmadı; uygulanması ayrı onay ister.', '');
+	return lines;
+}
+
 export function requestText(request, asked) {
 	return ['# Araç talebi: ' + request.title, '', 'Durum: açık', 'Uygulama: Hombi Şop (beyin yapamadı)', '',
 		'## Kullanıcının isteği', asked, '', '## İstenen', request.wanted, '', '## Neden yapılamadı', request.why || '(belirtilmedi)', '',
+		...reportLines(request.report),
 		'Fotoğraf eklenmedi. Gerekirse kullanıcıya sor.'].join('\n');
 }
 
@@ -1197,7 +1221,10 @@ function showRequest(el, request, asked) {
 	const box = document.createElement('div');
 	box.className = 'request';
 	const p = document.createElement('p');
-	p.textContent = 'Bunu henüz yapamıyorum: “' + request.title + '”. Uygulamaya eklenmesi için bir talep hazırladım; kopyalayıp Claude\'a (bana) gönderebilirsin.';
+	const report = request.report && typeof request.report === 'object' ? request.report : null;
+	p.textContent = 'Bunu henüz yapamıyorum: “' + request.title + '”. Uygulamaya eklenmesi için bir talep hazırladım; kopyalayıp Claude\'a (bana) gönderebilirsin.'
+		+ (report ? ' Yol: ' + (PATH_NAMES[report.path] || report.path) + '. Lisans: ' + (LICENSE_NAMES[report.license] || report.license)
+			+ '. Hiçbir şey indirilmedi ya da kurulmadı.' : '');
 	const b = document.createElement('button');
 	b.type = 'button';
 	b.className = 'chip-btn';
