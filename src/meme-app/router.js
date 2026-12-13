@@ -509,6 +509,10 @@ export function localPlan(text) {
 // a request not understood, one with several steps, or one wanting ideas or an answer.
 const STEPS = has(['sonra', 'ardindan', 'daha sonra', 'sonrasinda', 'yerine', 'bir de\\b', 'ustune de', 'ayrica', 'hem', 've\\b', 'then', 'after that']);
 const IDEAS = has(['komik', 'espri', 'fikir', 'oner', 'ne yazsam', 'ne yazayim', 'yazi bul', 'bir yazi', 'caption bul', 'ne yapalim', 'trend', 'idea', 'suggest', 'funny']);
+// "Şu memenin benzerini bul", "Reddit'te örnek ara": examples of a meme looked up on the web
+// (the brain's web_search, by the user's words), with or without a photo; not a picture made.
+const FIND_WHAT = has(['benzer', 'ornek', 'referans', 'kaynak', 'similar', 'example', 'reference']);
+const FIND_DO = has(['bul\\b', 'bulur', 'bulsan', 'bulabil', 'ara\\b', 'arar', 'arat', 'getir', 'goster', 'referans al', 'find', 'search', 'look up']);
 const QUESTION = /\?\s*$|^\W*(nasil|neden|niye|ne zaman|hangi|kac|yapabilir mi|ne yap|what|how|why|can you)\b/;
 
 /** Whether `text` goes to the brain: `routed` is route(text) (or null without a photo).
@@ -517,6 +521,7 @@ export function wantsBrain(text, routed) {
 	const command = positiveCommand(text);
 	if (command.noop) return false;
 	const t = heard(command.text);
+	if (FIND_WHAT.test(t) && FIND_DO.test(t)) return true;
 	if (localPlan(command.text)) return false;
 	if (STEPS.test(t) || IDEAS.test(t) || QUESTION.test(t)) return true;
 	if (routed && ['noop', 'undo', 'repeat', 'caption', 'adjust', 'unkeep'].includes(routed.tool)) return false;

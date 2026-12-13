@@ -315,3 +315,15 @@ test('a head asked for in any of its words goes to the head swap, and the plan s
 	assert.equal(route('kafalarını değiştir').mode, 'head');
 	assert.match(route('kafalarını değiştir').label, /^Kafalar/);
 });
+
+test('examples of a meme are looked up by the brain, with or without a photo, not drawn', () => {
+	for (const text of ['şu memenin benzerini bul', 'drake memesine benzer örnekler bul', "reddit'te bu meme ile ilgili örnek ara",
+		"youtube'da bu meme ile ilgili kaynak bul", 'bu örneklerden üçüncüsünü referans al', 'find similar memes']) {
+		assert.equal(wantsBrain(text, null), true, text);
+		assert.equal(wantsBrain(text, route(text)), true, text);
+	}
+	// Not a look-up: "bulanık" is not "bul", "arasına" not "ara", and a plain request stays here.
+	assert.equal(wantsBrain('bulanık yap', null), false);
+	assert.equal(wantsBrain('aralarına çizgi çek', null), false);
+	assert.equal(wantsBrain('başına şapka koy', route('başına şapka koy')), false);
+});

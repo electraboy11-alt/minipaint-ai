@@ -261,6 +261,30 @@ let lastRun = null;
 const preserved = new Set();
 const PART_NAMES = { face: 'yüz', hair: 'saç', background: 'arka plan' };
 
+/** "Referans al" under a search: that source is the reference of the next requests (see
+ * `reference`), until another is picked or it is taken off. */
+function pickReference(source, found) {
+	reference = { title: String(source.title || '').slice(0, 100), uri: String(source.uri || '').slice(0, 500),
+		query: String(found.query || '').slice(0, 200), summary: String(found.summary || '').slice(0, 400) };
+	const picked = reference;
+	addMessage('bot', (el) => {
+		el.textContent = 'Referans seçildi: “' + picked.title + '”. Görseli indirilmedi; beyin yalnızca başlığını, bağlantısını ve arama özetini görür, '
+			+ 'ondan düzeni, yazı yerleşimini ve renk havasını alır (yüzün ve saçın senin kalır). Şimdi ne yapılacağını yaz, ör. “bu düzende yap”.';
+		const actions = document.createElement('div');
+		actions.className = 'actions';
+		const off = document.createElement('button');
+		off.type = 'button';
+		off.textContent = 'Referansı kaldır';
+		off.addEventListener('click', () => {
+			if (reference === picked) reference = null;
+			off.disabled = true;
+			say('Referans kaldırıldı.');
+		});
+		actions.appendChild(off);
+		el.appendChild(actions);
+	});
+}
+
 /** A short answer from the bot. */
 function say(text) {
 	addMessage('bot', (el) => { el.textContent = text; });
@@ -872,6 +896,10 @@ let toolList = [];
 let madeTools = [];
 /** The conversation with the brain so far (text only), for "yazıyı değiştir" and the like. */
 const brainHistory = [];
+/** The web source the user picked under a search ("Referans al"): { title, uri, query, summary },
+ * in this page's memory only (not in history, not saved). Its picture is never downloaded:
+ * the brain gets these words, and takes from it only the layout, caption place, shape and mood. */
+let reference = null;
 /** Set to run a message with the word rules after the brain could not answer it. */
 let skipBrain = false;
 /** When a free limit of the brain is over (ms; the backend says how long it waits). Until
@@ -898,7 +926,7 @@ async function askBrain(text, fixing = false) {
 				message: text.slice(0, 1000),
 				context: {
 					photos: photos.length, current: photos.indexOf(current) + 1 || null, face_photo: !!facePhoto, recipes: recipeList.map((r) => r.name),
-					look, results: outcomes.slice(-3),
+					look, results: outcomes.slice(-3), reference,
 				},
 				history: brainHistory.slice(-10),
 			}),
@@ -1367,7 +1395,8 @@ function showPlan(el, answer, steps, asked = '') {
 	for (const found of answer.searches || []) {
 		const p = document.createElement('p');
 		p.className = 'note searched';
-		p.textContent = 'Web\'de arandı: “' + found.query + '”' + ((found.sources || []).length ? ' · Kaynaklar: ' : '');
+		p.textContent = 'Web\'de arandı: “' + found.query + '”' + ((found.sources || []).length
+			? ' · Kaynaklar (Google\'da indekslenmiş herkese açık bağlantılar): ' : '');
 		(found.sources || []).forEach((source, i) => {
 			const a = document.createElement('a');
 			a.href = source.uri;
@@ -1376,6 +1405,13 @@ function showPlan(el, answer, steps, asked = '') {
 			a.textContent = source.title;
 			if (i) p.append(', ');
 			p.appendChild(a);
+			const pick = document.createElement('button');
+			pick.type = 'button';
+			pick.className = 'ref-pick';
+			pick.textContent = 'Referans al';
+			pick.setAttribute('aria-label', 'Referans al: ' + source.title);
+			pick.addEventListener('click', () => pickReference(source, found));
+			p.append(' ', pick);
 		});
 		el.appendChild(p);
 	}
