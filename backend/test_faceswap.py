@@ -478,6 +478,27 @@ def test_the_light_drawn_on_a_cheek_is_toned_with_the_skin_round_it():
     assert abs(lab(out)[37, 100, 0] - lab(new)[37, 100, 0]) < skin / 2  # the dark fringe: not as skin
 
 
+def test_the_shadow_round_an_eye_takes_less_of_the_skin_s_colour_than_the_lit_skin():
+    """The old face's warm colour moved the same on every pixel: on the dark round the eyes
+    (still skin to the skin test) it became a red-brown rim. A light's colour shows less on a
+    shadow; the lit skin is warmed all the same."""
+    import cv2
+
+    ring = np.array([(100 + 60 * np.cos(t), 100 + 60 * np.sin(t)) for t in np.linspace(0, 2 * np.pi, 27, endpoint=False)]
+                    + [(100, 100)] * 41)
+    ring[36], ring[45] = (75, 90), (125, 90)
+    old = np.full((200, 200, 3), (235, 165, 125), dtype=np.uint8)  # warm skin in the meme's light
+    new = np.full((200, 200, 3), (215, 190, 180), dtype=np.uint8)  # pale
+    new[80:95, 65:90] = (70, 52, 46)  # the shadow round an eye
+    area = Image.new("L", (200, 200), 0)
+    area.paste(255, (20, 20, 180, 180))
+    out = faceswap._tone(new, old, faceswap.Head(None, area, area, ring), ring).astype(np.uint8)
+    lab = lambda rgb: cv2.cvtColor(np.ascontiguousarray(rgb), cv2.COLOR_RGB2LAB).astype(float)
+    warmer = lambda y, x: np.linalg.norm(lab(out)[y, x, 1:] - lab(new)[y, x, 1:])
+    assert warmer(130, 130) > 4  # the lit skin takes the old face's warmth
+    assert warmer(87, 77) < warmer(130, 130) / 2  # the shadow much less: no red-brown rim
+
+
 def test_the_chin_below_the_head_s_area_is_toned_with_the_rest_of_the_face():
     """The head's area stops above the old chin (CHIN_ROOM); the new face's chin under it
     was left in its old colour, a pale band under the toned cheeks."""
