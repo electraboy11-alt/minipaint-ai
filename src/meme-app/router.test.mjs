@@ -300,3 +300,18 @@ test("the brain's face swap keeps its look only where a model draws", () => {
 	assert.equal(fromBrain({ tool: 'swap', both: true, edit_prompt: 'soft light' }).edit_prompt, undefined);
 	assert.equal(fromBrain({ tool: 'swap', edit_prompt: 'x'.repeat(500) }).edit_prompt.length, 200);
 });
+
+test('a head asked for in any of its words goes to the head swap, and the plan says so; a hat on the head does not', () => {
+	for (const text of ['kafamı koy', 'başımı koy', 'başını değiştir', 'kellemi koy', 'kafa takası yap', 'yüzümü saçımla birlikte koy', 'kafamı sağdakine koy']) {
+		const r = route(text);
+		assert.equal(r.tool, 'swap', text);
+		assert.equal(r.mode, 'head', text);
+		assert.match(r.label, /^Kafa/, text);
+	}
+	assert.equal(route('yüzümü koy').mode, 'swap');
+	assert.match(route('yüzümü koy').label, /^Yüz/);
+	assert.notEqual(route('başına şapka koy').tool, 'swap');
+	assert.notEqual(route('kafasına şapka koy').tool, 'swap');
+	assert.equal(route('kafalarını değiştir').mode, 'head');
+	assert.match(route('kafalarını değiştir').label, /^Kafalar/);
+});

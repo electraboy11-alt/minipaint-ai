@@ -121,9 +121,9 @@ export const EXPRESSIONS = [
 const BODY = has(['gogus', 'chest', 'kasl', 'kas\\b', 'fit\\b', 'zayif', 'sisman', 'gobek', 'karin', 'omuz', 'pazu', 'dovme', 'muscular', 'muscle', 'abs\\b', 'biceps', 'shoulder', 'tattoo', 'slim', 'fat\\b']);
 // A muscles change: the chest gets its own step after the arms (see meme.js chestRequest).
 const MUSCLES = has(['gogus', 'chest', 'pec', 'kasl', 'kas\\b', 'fit\\b', 'pazu', 'muscular', 'muscle', 'abs\\b', 'biceps']);
-const SWAP = has(['surat ?degis', 'suratini', 'suratimi', 'suratlari', 'yuz ?degis', 'yuzleri ?degis', 'yuzunu ?degis', 'yuzumu', 'yuzunu koy', 'yuzunu yapistir', 'yuzu uyarla', 'yuzu oldugu gibi', 'kafasini koy', 'kafami koy', 'yuz ?takas', 'kafa ?degis', 'kafami', 'kafasini', 'sacimla birlikte', 'head ?swap', 'face ?swap', 'swap (the )?face']);
+const SWAP = has(['surat ?degis', 'suratini', 'suratimi', 'suratlari', 'yuz ?degis', 'yuzleri ?degis', 'yuzunu ?degis', 'yuzumu', 'yuzunu koy', 'yuzunu yapistir', 'yuzu uyarla', 'yuzu oldugu gibi', 'kafasini koy', 'kafami koy', 'yuz ?takas', 'kafa ?degis', 'kafa ?takas', 'kafami', 'kafasini', 'sacimla birlikte', 'head ?swap', 'face ?swap', 'swap (the )?face']);
 // "X'in yüzünü/suratını ... koy/yapıştır/yerleştir": a face put somewhere.
-const PUT_FACE = /(yuzunu|yuzumu|yuzu|suratini|suratimi|surati|kafasini|kafami|kafayi)[^!?]*(koy|yapistir|yerlestir|gecir|tak|degistir|aktar)|\bput (the |his |her |my )?\S* ?(face|head)/;
+const PUT_FACE = /(yuzunu|yuzumu|yuzu|suratini|suratimi|surati|kafasini|kafami|kafayi|basini|basimi|kellesini|kellemi)[^!?]*(koy|yapistir|yerlestir|gecir|tak|degistir|aktar)|\bput (the |his |her |my )?\S* ?(face|head)/;
 // Which photo is which, by its place in the order they were added (shown left to right).
 const PLACES = [
 	[1, '(soldaki|sol taraf|soldan|ilk|birinci|1\\.|left|first)'],
@@ -133,7 +133,7 @@ const PLACES = [
 	[9, '(dokuzuncu|9\\.|ninth)'], [10, '(onuncu|10\\.|tenth)'],
 	[-1, '(sonuncu|son foto|en son|last)'],
 ];
-const SOURCE = /(yuzu|suratini|suratimi|surati|kafasini|kafami|kafayi|face|head)/;
+const SOURCE = /(yuzu|suratini|suratimi|surati|kafasini|kafami|kafayi|basini|basimi|kellesini|kellemi|face|head)/;
 // Where a face goes, in Turkish: the place, or a word just after it, in the dative ("-a/-e":
 // "sağdakine", "sağdaki adamın suratına", "ikinci fotoğrafa", "yüze"). Not the locative
 // ("fotoğrafta"), the instrumental ("saçıyla") or a little word ("de", "ne").
@@ -201,8 +201,9 @@ export function swapSays(swap, faceN, editN, count) {
 // "herkesin" / "tüm yüzler": every face in the photo, not only the biggest.
 // "olduğu gibi koy": the other face itself, not its identity drawn into this one.
 const PASTE = has(['oldugu gibi', 'komple', 'aynen', 'yapistir', 'as it is', 'paste']);
-// "kafamı koy", "saçımla birlikte": the whole head, hair and face.
-const HEAD = has(['kafa', 'sacimla', 'sac dahil', 'saciyla', 'head ?swap', 'with (my )?hair']);
+// "kafamı koy", "başımı koy", "kellemi koy", "saçımla birlikte": the whole head, hair and face
+// (not "başına şapka": the dative is a hat, see HAIR).
+const HEAD = has(['kafa', 'basimi', 'basini', 'kelle', 'sacimla', 'sac dahil', 'saciyla', 'head ?swap', 'with (my )?hair']);
 const EVERYONE = has(['herkes', 'hepsi', 'tum yuz', 'butun yuz', 'every', 'all faces']);
 const SHARPEN = has(['netlestir', 'keskinlestir', 'net yap', 'daha net', 'netlik', 'hd yap', 'hd\\b', 'kaliteli yap', 'kaliteyi artir', 'cozunurluk', 'upscale', 'sharpen', 'sharper', 'enhance']);
 const FIX = has(['duzelt', 'rotus', 'gercekci', 'dogal yap', 'fix', 'retouch']);
@@ -421,7 +422,8 @@ export function route(text) {
 		const drawn = mode !== 'paste' && !BOTH.test(t);
 		return {
 			tool: 'swap', everyone: EVERYONE.test(t), mode,
-			both: BOTH.test(t), from: who.from, to: who.to, label: BOTH.test(t) ? 'Yüzler yer değiştiriyor' : 'Yüz değiştiriliyor',
+			both: BOTH.test(t), from: who.from, to: who.to, label: BOTH.test(t) ? (mode === 'head' ? 'Kafalar yer değiştiriyor' : 'Yüzler yer değiştiriyor')
+				: mode === 'head' ? 'Kafa değiştiriliyor (saçıyla birlikte)' : 'Yüz değiştiriliyor',
 			...(look ? (drawn ? { edit_prompt: look } : { unused_prompt: look }) : {}),
 		};
 	}

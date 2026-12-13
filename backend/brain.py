@@ -222,7 +222,8 @@ TOOLS = [
     _tool("body", "Make a person's body muscular, fit or slim; face and clothes stay.",
           {"style": {"type": "string", "enum": ["muscular", "fit", "slim"]}, "who": WHO, "level": LEVEL}, ["style"]),
     _tool("swap", "Put another face on a person. mode swap: the person becomes the face photo's person, redrawn to fit; "
-          "paste: the face put on as it is; head: the whole head with its hair. With both, two people in the photo trade faces; "
+          "paste: the face put on as it is; head: the whole head with its hair (only when the head or hair is asked to come "
+          "too: kafamı/başımı/kellemi koy, saçımla birlikte; a face turned the other way fits better with swap). With both, two people in the photo trade faces; "
           "with from_who, that person's face in this photo goes on to_who. edit_prompt: only what the user wants the new "
           "head to look like (skin, light, look), in their words, never the command itself ('yüzümü koy') and never an "
           "expression (that is its own expression step after the swap); not for paste or both, which draw nothing.",
