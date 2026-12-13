@@ -54,6 +54,7 @@ TEMPLATE = ((38.2946, 51.6963), (73.5318, 51.5014), (56.0252, 71.7366), (41.5493
 SIZE = 128  # the swapper's face
 
 _cache: dict[str, Any] = {}
+loads = 0  # how often the swapper's models were loaded in this process (local_ai.timing)
 _extra_missing: set[str] = set()
 
 
@@ -112,6 +113,8 @@ def _models() -> tuple[Any, Any, Any]:
     """The two sessions and the swapper's identity matrix (the last weight in its file, which
     turns an ArcFace identity into the one the swapper reads)."""
     if "swapper" not in _cache:
+        global loads
+        loads += 1
         import onnx
         import onnxruntime as ort
         from onnx import numpy_helper

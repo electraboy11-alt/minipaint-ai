@@ -1022,21 +1022,65 @@ DEBUG_DIR = os.path.join(os.path.dirname(os.path.abspath(__file__)), "debug")
 _stage_dir: str | None = None
 
 
+# How long the last swap's steps took and how often models were loaded (see _timed): one
+# line in the log after each swap, numbers and step names only: never a photo, a path, a
+# prompt or an identity. cold: the first request in this worker process.
+timing: dict[str, Any] = {}
+_timed_requests = 0
+TIMING_KEYS = ("op", "n", "cold", "speed", "ok", "total_ms", "stages", "adapter_loads", "swapper_loads",
+               "inpaint_ready", "fallback")
+
+
+def _lap(stage: str) -> None:
+    """The time since the last lap (or the start) is the step `stage`'s."""
+    if not timing:
+        return
+    now = time.perf_counter()
+    timing["stages"].append({"stage": stage, "ms": round((now - timing["_last"]) * 1000)})
+    timing["_last"] = now
+
+
+@contextlib.contextmanager
+def _timed(op: str) -> Iterator[None]:
+    """Times one request (its steps: _lap, _stage) and says it in the log when it ends, failed
+    or not; what it does and returns are unchanged."""
+    import faceswap
+
+    global _timed_requests
+    _timed_requests += 1
+    start = time.perf_counter()
+    loads = faceswap.loads
+    timing.clear()
+    timing.update(op=op, n=_timed_requests, cold=_timed_requests == 1, speed=speed(), ok=False, stages=[],
+                  adapter_loads=0, inpaint_ready=any(k.startswith("inpaint") for k in _pipes), _last=start)
+    try:
+        yield
+        timing["ok"] = True
+    finally:
+        timing["total_ms"] = round((time.perf_counter() - start) * 1000)
+        timing["swapper_loads"] = faceswap.loads - loads
+        timing["fallback"] = checks.get("redrawn") is False or any("kaba haliyle" in a for a in advice)
+        _note("timing " + json.dumps({k: timing[k] for k in TIMING_KEYS if k in timing}))
+
+
 def _stage(name: str, img: Image.Image | None) -> None:
-    """Saves one step of the swap when LOCAL_DEBUG_STAGES=1; never fails the swap."""
+    """Saves one step of the swap when LOCAL_DEBUG_STAGES=1; never fails the swap. Its time
+    (since the last step) is kept (_lap); saving it is not counted."""
     global _stage_dir
+    _lap(name)
     if img is None or os.environ.get("LOCAL_DEBUG_STAGES", "") != "1":
         return
     try:
         if _stage_dir is None:
-            import time
-
             _stage_dir = os.path.join(DEBUG_DIR, time.strftime("%Y%m%d-%H%M%S"))
             os.makedirs(_stage_dir, exist_ok=True)
             _note(f"swap steps saved in {_stage_dir}")
         img.save(os.path.join(_stage_dir, f"{name}.png"))
     except Exception as e:  # a full disk, no permission: the swap goes on
         _note(f"a swap step could not be saved: {type(e).__name__}: {e}")
+    finally:
+        if timing:
+            timing["_last"] = time.perf_counter()
 
 
 def _png(img: Image.Image) -> bytes:
@@ -1617,6 +1661,8 @@ def _face_id_on(pipe: Any) -> bool:
             pipe.load_ip_adapter(repo, subfolder=None, weight_name=weights, image_encoder_folder=None,
                                  local_files_only=local_only)
             pipe.set_ip_adapter_scale(1.0)
+            if timing:
+                timing["adapter_loads"] += 1
             return True
         except Exception as e:  # not downloaded and no internet
             errors.append(f"{type(e).__name__}: {e}")
@@ -1739,7 +1785,13 @@ def _redraw_missed(why: str) -> None:
                   f"ten ve gözler tutmayabilir. Neden: {why}")
 
 
-def swap(image: Image.Image, face: Image.Image | None, everyone: bool = False, mode: str = "swap",
+def swap(*args: Any, **kwargs: Any) -> bytes:
+    """_swap, timed (see _timed): what it does is told there."""
+    with _timed("swap"):
+        return _swap(*args, **kwargs)
+
+
+def _swap(image: Image.Image, face: Image.Image | None, everyone: bool = False, mode: str = "swap",
          person: str | None = None, source_person: str | None = None, both: bool = False,
          adjust: dict[str, float] | None = None, preview: bool = False,
          more: list[Image.Image] | None = None, hair: str = "",
@@ -1801,6 +1853,7 @@ def swap(image: Image.Image, face: Image.Image | None, everyone: bool = False, m
                 advice.extend(faceswap.advise(rgb, face, person, source_person, bool(more)))
             except faceswap.SwapError:
                 pass  # said by the swap itself, below
+            _lap("advise")
         if mode == "head" and not preview and not both:
             try:
                 gap = faceswap.head_pose_gap(rgb, face, person, source_person)
@@ -1841,15 +1894,19 @@ def swap(image: Image.Image, face: Image.Image | None, everyone: bool = False, m
                                   "önden çekilmiş bir fotoğraf daha iyi sonuç verir.")
             elif hair_photo is not None and mode == "swap" and not both and not own_hair:
                 advice.append("Saç fotoğrafı kullanılmadı: kafayı yeniden çizme adımı kapalı (LOCAL_REDRAW=0).")
+            _lap("glasses_and_hair_photo")
             filled = None  # a side of the face filled from its other side (head): drawn over
             redrawn = None  # the heads drawn again (swap)
 
             def one(picture: Image.Image, to: str | None, take: str | None) -> tuple[Image.Image, Image.Image]:
                 nonlocal filled, redrawn
                 if mode == "paste":
-                    return faceswap.paste(picture, face, everyone, to, take)
+                    pasted = faceswap.paste(picture, face, everyone, to, take)
+                    _lap("paste")
+                    return pasted
                 if mode == "head":
                     got = faceswap.head(picture, face, everyone, _clear_head if blend else None, to, take, adjust)
+                    _lap("head")
                     filled = got[3] if filled is None else ImageChops.lighter(filled, got[3])
                     return got[0], got[1]
                 got, changed = faceswap.swap(picture, face, enlarge, everyone, to, take, more=more)
@@ -1895,6 +1952,7 @@ def swap(image: Image.Image, face: Image.Image | None, everyone: bool = False, m
                 _stage("5_settled", settled)
                 _mouth_check(settled, heads)
                 seen = faceswap.verdict(settled, face, heads, more, take)
+                _lap("verdict")
                 _note(f"alike to the person before settling {clean:.2f}, after {kept:.2f} (ArcFace, raw)"
                       + ("" if seen is None else f"; on the common scale ArcFace {seen.arcface:.0f}, SFace "
                          + ("-" if seen.sface is None else f"{seen.sface:.0f}") + f", detail {seen.detail:.2f}"
@@ -1916,6 +1974,7 @@ def swap(image: Image.Image, face: Image.Image | None, everyone: bool = False, m
         except faceswap.SwapError as e:
             raise Blocked(str(e)) from e
         faceswap.unload()  # the graphics card's memory goes to the inpainting model
+        _lap("unload")
         # "paste" draws nothing: the face is the photo's own pixels, fitted (see faceswap.paste).
         touched = None  # what the edge drawing changed: it draws a little past the face's area
         if mode != "paste" and blend:
@@ -1935,6 +1994,7 @@ def swap(image: Image.Image, face: Image.Image | None, everyone: bool = False, m
         # What was in front of the old face (a hand, a phone, a microphone) is put back over
         # the new one, as it was in the photo.
         front = faceswap.occluders(rgb, area) if not preview else None
+        _lap("occluders")
         if mode == "swap" and blend and redraw_on():
             checks.setdefault("redrawn", False)  # it was meant to be, and was not
         if front is not None:

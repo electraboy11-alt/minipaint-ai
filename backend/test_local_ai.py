@@ -1,6 +1,7 @@
 """local_ai's choices that need no model or graphics card: precision, model, black pictures."""
 
 import io
+import json
 import types
 import pytest
 from PIL import Image
@@ -968,6 +969,10 @@ def test_a_swapped_head_is_drawn_again_as_the_person_then_swapped_once_more(card
         # The head drawn with the person's identity (none for the unconditioned half), then
         # swapped once more, and the edge drawn over without the adapter.
         assert pipe.strengths == [local_ai.REDRAW_STRENGTH] * 2 + [local_ai.SWAP_BLEND]
+        # Counted (local_ai.timing): the adapter is loaded once to see it can be had, then
+        # again for each of the two drawings; the head drawing is one of the steps timed.
+        assert local_ai.timing["adapter_loads"] == 3 and local_ai.timing["ok"]
+        assert "3_head_drawn" in [s["stage"] for s in local_ai.timing["stages"]]
         given = pipe.identities[0]
         assert not given[0].any() and np.allclose(given[1].ravel(), who)
         assert pipe.identities[2] is None and not pipe.loaded
@@ -1515,3 +1520,40 @@ def test_grain_and_jpeg_reach_what_the_edge_drawing_drew_past_the_face(monkeypat
     for step in ("grain", "jpeg"):
         assert seen[step].getpixel((60, 85)) == 255  # drawn past the face: matched too
         assert seen[step].getpixel((60, 60)) == 255 and seen[step].getpixel((5, 5)) == 0
+
+
+def test_a_swap_is_timed_step_by_step_in_the_log_with_numbers_only_and_unchanged(monkeypatch):
+    notes = []
+    monkeypatch.setattr(local_ai, "_note", notes.append)
+    monkeypatch.setattr(local_ai, "_timed_requests", 0)
+    secret = "C:/Users/someone/selfie.jpg soft light prompt"
+
+    def fake(image, face, edit_prompt="", **k):
+        local_ai._lap("advise")
+        local_ai._stage("1_rough_swap", None)
+        if edit_prompt == "fail":
+            raise local_ai.Blocked("no face")
+        return b"png"
+
+    monkeypatch.setattr(local_ai, "_swap", fake)
+    assert local_ai.swap(Image.new("RGB", (8, 8)), Image.new("RGB", (8, 8)), edit_prompt=secret) == b"png"
+    with pytest.raises(local_ai.Blocked):  # failing is not changed by the timing either
+        local_ai.swap(Image.new("RGB", (8, 8)), Image.new("RGB", (8, 8)), edit_prompt="fail")
+    lines = [json.loads(n.removeprefix("timing ")) for n in notes if n.startswith("timing ")]
+    assert [(t["n"], t["cold"], t["ok"]) for t in lines] == [(1, True, True), (2, False, False)]
+    assert [s["stage"] for s in lines[0]["stages"]] == ["advise", "1_rough_swap"]
+    assert all(set(t) <= set(local_ai.TIMING_KEYS) for t in lines)
+    assert not any(word in n for n in notes for word in ("selfie", "soft light", "Users"))  # no path, no prompt
+
+
+def test_the_identity_adapter_loads_are_counted_only_while_a_request_is_timed(monkeypatch):
+    monkeypatch.setattr(local_ai, "_face_id_missing", False)
+    monkeypatch.setattr(local_ai, "_note", lambda *a: None)
+    local_ai.timing.clear()
+    assert local_ai._face_id_on(FaceIdPipe()) and not local_ai.timing  # not timed: nothing kept
+    with local_ai._timed("swap"):
+        local_ai._face_id_on(FaceIdPipe())
+        local_ai._face_id_on(FaceIdPipe())
+        monkeypatch.setattr(local_ai, "_face_id_missing", False)
+        assert not local_ai._face_id_on(FaceIdPipe(missing=True))  # not had: not a load
+    assert local_ai.timing["adapter_loads"] == 2
