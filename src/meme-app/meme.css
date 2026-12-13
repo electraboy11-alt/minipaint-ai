@@ -277,6 +277,10 @@ textarea:focus { outline: none; }
 	padding: 0 8px; min-height: 24px; border-radius: 8px; font-size: 13px; cursor: pointer;
 }
 .msg .note .ref-pick:hover { background: var(--surface-2); }
+.ref-recipe { margin-top: 8px; padding: 8px 12px; border: 1px solid var(--line-strong); border-radius: 8px; }
+.ref-recipe-title { margin: 0 0 4px; font-weight: 600; }
+.ref-recipe ul { margin: 0; padding-left: 18px; }
+.ref-recipe li { margin: 2px 0; overflow-wrap: anywhere; }
 .ref-preview img { display: block; max-width: 240px; max-height: 240px; margin-top: 8px; border-radius: 8px; }
 .msg .ref-link {
 	min-width: 220px; flex: 1; min-height: 32px; padding: 4px 8px; border-radius: 8px;

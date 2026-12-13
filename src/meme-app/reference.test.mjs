@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { MAX_REFERENCE_BYTES, colourName, layoutOf, layoutWords, referenceFileProblem, referenceForBrain, referenceLink } from './reference.js';
+import { MAX_REFERENCE_BYTES, colourName, layoutOf, layoutWords, recipeLines, referenceFileProblem, referenceForBrain, referenceLink, referenceRecipe } from './reference.js';
 import { heard } from './router.js';
 
 test('only a PNG, JPEG or WebP of at most 10 MB can be a reference picture', () => {
@@ -107,4 +107,27 @@ test('the brain gets the reference\'s measured labels, still never its picture',
 	assert.deepEqual(sent.look, look);
 	assert.equal('image' in sent, false);
 	assert.doesNotMatch(JSON.stringify(sent), /data:/);
+});
+
+test('a plan after a reference is shown as a recipe: what it takes from it, and the user\'s face and hair kept', () => {
+	const reference = { title: 'Drake', uri: 'https://example.com/d', layout: { aspect: '1:1', panels: 'side_by_side', caption: 'top', colours: ['kırmızı'] } };
+	const recipe = referenceRecipe(reference, [{ tool: 'ratio', ratio: '1:1' }, { tool: 'caption', top: 'A' }, { tool: 'effect', look: 'vhs' }]);
+	assert.deepEqual(recipe.adapt_from_reference, ['crop', 'caption_layout', 'color_mood']);
+	assert.deepEqual(recipe.preserve, ['face_identity', 'hair_identity', 'hair_color', 'hair_curl_pattern']);
+	assert.deepEqual(recipe.changes, []);
+	assert.equal(recipe.source_url, 'https://example.com/d');
+	const lines = recipeLines(recipe).join('\n');
+	assert.match(lines, /Kaynak: Drake/);
+	assert.match(lines, /Korunan: yüzün .*saç rengin/);
+	assert.match(lines, /yüzü ve saçı sana konmaz/);
+});
+
+test('a hair step in a reference plan is told as the user\'s own change, not kept as if untouched', () => {
+	const recipe = referenceRecipe({ title: 'x', uri: 'https://example.com/x', layout: {} }, [{ tool: 'hair', description: 'short' }]);
+	assert.equal(recipe.preserve.includes('hair_color'), false);
+	assert.deepEqual(recipe.changes, ['hair_identity', 'hair_color', 'hair_curl_pattern']);
+	assert.match(recipeLines(recipe).join('\n'), /Değişen \(senin isteğinle, referanstan değil\): saç modelin/);
+	// Nothing in the plan uses the reference's layout: said so, not claimed.
+	assert.match(recipeLines(recipe).join('\n'), /Referanstan alınan: hiçbir şey/);
+	assert.equal(referenceRecipe({ title: 'x', uri: 'javascript:alert(1)' }, []).source_url, '');
 });

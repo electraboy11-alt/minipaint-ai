@@ -9,7 +9,7 @@ import { route, heard, faceFrom, people, swapSays, wantsBrain, wantsErase, fromB
 import { readZip, sortPack } from './pack.js';
 import { CAGE_WAIT_MS, endedByUser, mayStart } from './ended.js';
 import { aboutWords, keep } from './kept.js';
-import { LAYOUT_SIDE, REFERENCE_SIDE, layoutOf, layoutWords, referenceFileProblem, referenceForBrain, referenceLink } from './reference.js';
+import { LAYOUT_SIDE, REFERENCE_SIDE, layoutOf, layoutWords, recipeLines, referenceFileProblem, referenceForBrain, referenceLink, referenceRecipe } from './reference.js';
 
 const BACKEND_KEY = 'ai_backend_url';
 // Served by the backend itself (the desktop launcher): talk to the same address. Served by
@@ -1089,6 +1089,7 @@ async function askBrain(text, fixing = false) {
 	// Several steps: shown first, run when the user says so (one step runs at once).
 	// Two steps or more, or any plan made after a reference picture (the user sees what is taken from it).
 	const planned = steps.filter(({ tool }) => tool).length;
+	if (planned >= 1 && withReference && !fixing) recipeCard(el, referenceRecipe(sentReference, answer.steps));
 	if ((planned >= 2 || (planned >= 1 && withReference)) && !fixing && !(await approved(el))) return false;
 	const ok = await runPlan(steps);
 	if (!ok && cageFailure && !fixing) {
@@ -1599,6 +1600,26 @@ function showPlan(el, answer, steps, asked = '') {
 	note.textContent = 'Beyin (Gemini) planladı; fotoğraf gönderilmedi.';
 	el.appendChild(note);
 	scrollDown();
+}
+
+/** The reference recipe (referenceRecipe) above "Uygula": where it comes from, what the plan
+ * takes from it and what of the user stays. */
+function recipeCard(el, recipe) {
+	const card = document.createElement('div');
+	card.className = 'ref-recipe';
+	card.setAttribute('role', 'group');
+	card.setAttribute('aria-label', 'Referans tarifi');
+	const h = document.createElement('p');
+	h.className = 'ref-recipe-title';
+	h.textContent = 'Referans tarifi';
+	const list = document.createElement('ul');
+	for (const line of recipeLines(recipe)) {
+		const li = document.createElement('li');
+		li.textContent = line;
+		list.appendChild(li);
+	}
+	card.append(h, list);
+	el.appendChild(card);
 }
 
 /** "Uygula" / "Vazgeç" under a plan of several steps: true when the user runs it. */

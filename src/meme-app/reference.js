@@ -196,3 +196,47 @@ export function layoutWords(layout) {
 	if (mood.length) parts.push(mood.join(', '));
 	return parts.filter(Boolean).join(' · ');
 }
+
+/** What a step of the plan takes from the reference (ReferenceRecipe adapt_from_reference). */
+const ADAPTS = { ratio: 'crop', caption: 'caption_layout', combine: 'composition', border: 'composition', effect: 'color_mood' };
+/** What a step changes of the user's own looks, so it is no longer kept (the user asked for it). */
+const CHANGES = { hair: ['hair_identity', 'hair_color', 'hair_curl_pattern'] };
+const PRESERVE = ['face_identity', 'hair_identity', 'hair_color', 'hair_curl_pattern'];
+const KEPT_WORDS = { face_identity: 'yüzün (kimliğin)', hair_identity: 'saç modelin', hair_color: 'saç rengin', hair_curl_pattern: 'saçının dalgası, buklesi' };
+const ADAPT_WORDS = { crop: 'oran ve kırpma', caption_layout: 'yazının yeri', composition: 'düzen (panel, çerçeve)', color_mood: 'renk havası' };
+
+/**
+ * The plan made after a reference, as a recipe for the user to look at before it runs: the
+ * reference's source and measured layout, what the plan takes from it (by its steps), and what
+ * of the user stays. The reference's own face and hair are never taken: a hair step changes the
+ * user's hair only because the user asked for it, and is said so.
+ */
+export function referenceRecipe(reference, steps) {
+	const tools = (Array.isArray(steps) ? steps : []).map((s) => (s && typeof s.tool === 'string' ? s.tool : '')).filter(Boolean);
+	const changed = new Set(tools.flatMap((t) => CHANGES[t] || []));
+	const layout = reference && reference.layout && typeof reference.layout === 'object' ? reference.layout : {};
+	return {
+		source_title: reference && typeof reference.title === 'string' ? reference.title.slice(0, 100) : '',
+		source_url: reference && typeof reference.uri === 'string' && reference.uri.startsWith('https://') ? reference.uri.slice(0, 500) : '',
+		aspect_ratio: layout.aspect || '',
+		layout: layout.panels || '',
+		caption_position: layout.caption || '',
+		palette: Array.isArray(layout.colours) ? layout.colours.slice(0, 3) : [],
+		preserve: PRESERVE.filter((k) => !changed.has(k)),
+		changes: PRESERVE.filter((k) => changed.has(k)),
+		adapt_from_reference: [...new Set(tools.map((t) => ADAPTS[t]).filter(Boolean))],
+		steps: tools,
+	};
+}
+
+/** The recipe in a few Turkish lines, for the card above "Uygula". */
+export function recipeLines(recipe) {
+	const lines = [];
+	if (recipe.source_title) lines.push('Kaynak: ' + recipe.source_title + (recipe.source_url ? ' (' + recipe.source_url + ')' : ''));
+	lines.push('Referanstan alınan: ' + (recipe.adapt_from_reference.map((a) => ADAPT_WORDS[a]).join(', ')
+		|| 'hiçbir şey (bu plandaki adımlar referansın düzenini kullanmıyor)'));
+	if (recipe.preserve.length) lines.push('Korunan: ' + recipe.preserve.map((k) => KEPT_WORDS[k]).join(', '));
+	if (recipe.changes.length) lines.push('Değişen (senin isteğinle, referanstan değil): ' + recipe.changes.map((k) => KEPT_WORDS[k]).join(', '));
+	lines.push('Referanstaki kişilerin yüzü ve saçı sana konmaz.');
+	return lines;
+}
