@@ -8,7 +8,7 @@ import { LINE_HEIGHT, MAX_BOX_SHARE, MAX_SIZE_SHARE, fit_caption } from '../js/l
 import { route, heard, faceFrom, people, swapSays, wantsBrain, wantsErase, fromBrain, mergeCaption, recipeIn, capitals, EFFECTS, EXPRESSIONS, localPlan, adjusted, keepsIn } from './router.js';
 import { readZip, sortPack } from './pack.js';
 import { CAGE_WAIT_MS, endedByUser, mayStart } from './ended.js';
-import { REFERENCE_SIDE, referenceFileProblem, referenceForBrain, referenceLink } from './reference.js';
+import { LAYOUT_SIDE, REFERENCE_SIDE, layoutOf, layoutWords, referenceFileProblem, referenceForBrain, referenceLink } from './reference.js';
 
 const BACKEND_KEY = 'ai_backend_url';
 // Served by the backend itself (the desktop launcher): talk to the same address. Served by
@@ -296,7 +296,24 @@ function offerReference(picked, link = '') {
 			img.src = canvas.toDataURL('image/png');
 			img.alt = 'Referans görseli: ' + picked.title;
 			preview.appendChild(img);
-			status.textContent = 'Referans görseli eklendi (' + from + '). Yalnızca bu sayfada duruyor.';
+			// Measured here: its layout from its pixels, its faces' places on this computer
+			// (/api/look); only these labels and numbers go to the brain, never the picture.
+			const scale = Math.min(1, LAYOUT_SIDE / Math.max(canvas.width, canvas.height));
+			const tiny = document.createElement('canvas');
+			tiny.width = Math.max(1, Math.round(canvas.width * scale));
+			tiny.height = Math.max(1, Math.round(canvas.height * scale));
+			const ctx = tiny.getContext('2d', { willReadFrequently: true });
+			ctx.drawImage(canvas, 0, 0, tiny.width, tiny.height);
+			picked.layout = layoutOf(ctx.getImageData(0, 0, tiny.width, tiny.height));
+			picked.look = null;
+			status.textContent = 'Referans görseli eklendi (' + from + '); yalnızca bu sayfada duruyor. Bu bilgisayarda ölçülen düzeni: '
+				+ layoutWords(picked.layout) + '.';
+			lookAt(canvas).then((facts) => {
+				if (reference !== picked || picked.image !== canvas || !facts) return;
+				picked.look = facts;
+				const count = Array.isArray(facts.faces) ? facts.faces.length : 0;
+				status.textContent += ' Yüz: ' + (count ? count : 'yok') + '. Bu referansla yapılan her plan önce sana gösterilir.';
+			});
 		};
 		const small = (img) => {
 			const scale = Math.min(1, REFERENCE_SIDE / Math.max(img.width, img.height));
@@ -362,6 +379,8 @@ function offerReference(picked, link = '') {
 		off.textContent = 'Referansı kaldır';
 		off.addEventListener('click', () => {
 			picked.image = null;
+			picked.layout = null;
+			picked.look = null;
 			if (reference === picked) reference = null;
 			preview.textContent = '';
 			for (const b of [add, take, off]) b.disabled = true;
@@ -1020,6 +1039,9 @@ async function askBrain(text, fixing = false) {
 	let answer = null;
 	let why = null;
 	const look = { current: await lookAt(current), face: facePhoto && facePhoto !== current ? await lookAt(facePhoto) : null };
+	// The reference as words and labels only; a plan made with its picture's layout is always shown first.
+	const sentReference = referenceForBrain(reference);
+	const withReference = !!(sentReference && sentReference.layout);
 	try {
 		const r = await fetch(backendUrl() + '/api/brain', {
 			method: 'POST',
@@ -1028,7 +1050,7 @@ async function askBrain(text, fixing = false) {
 				message: text.slice(0, 1000),
 				context: {
 					photos: photos.length, current: photos.indexOf(current) + 1 || null, face_photo: !!facePhoto, recipes: recipeList.map((r) => r.name),
-					look, results: outcomes.slice(-3), reference: referenceForBrain(reference),
+					look, results: outcomes.slice(-3), reference: sentReference,
 				},
 				history: brainHistory.slice(-10),
 			}),
@@ -1064,7 +1086,9 @@ async function askBrain(text, fixing = false) {
 	showPlan(el, answer, steps, text);
 	cageFailure = null;
 	// Several steps: shown first, run when the user says so (one step runs at once).
-	if (steps.filter(({ tool }) => tool).length >= 2 && !fixing && !(await approved(el))) return false;
+	// Two steps or more, or any plan made after a reference picture (the user sees what is taken from it).
+	const planned = steps.filter(({ tool }) => tool).length;
+	if ((planned >= 2 || (planned >= 1 && withReference)) && !fixing && !(await approved(el))) return false;
 	const ok = await runPlan(steps);
 	if (!ok && cageFailure && !fixing) {
 		const failed = cageFailure;
