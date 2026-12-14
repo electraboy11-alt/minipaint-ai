@@ -155,6 +155,31 @@ def test_what_a_fill_must_not_draw_reaches_the_model_within_its_77_tokens():
     assert negative.split(", ")[-1] in local_ai.NEGATIVE  # cut at a whole term
 
 
+def test_a_head_drawn_again_is_told_not_to_get_earrings(monkeypatch):
+    # The redraw put a white stud in the ear that neither the meme nor the face photo had.
+    from types import SimpleNamespace
+
+    import faceswap
+
+    avoided = []
+
+    def fill(prompt, picture, mask, strength, **kw):
+        avoided.append(kw["avoid"])
+        return picture, mask
+
+    monkeypatch.setattr(local_ai, "_inpaint", lambda: (object(), True))
+    monkeypatch.setattr(local_ai, "_face_id_on", lambda pipe: True)
+    monkeypatch.setattr(local_ai, "_face_id_off", lambda pipe: None, raising=False)
+    monkeypatch.setattr(local_ai, "_fill", fill)
+    monkeypatch.setattr(local_ai, "_checked", lambda make, drawn=None: make())
+    monkeypatch.setattr(faceswap, "likeness", lambda *a: 0.5)
+    head = SimpleNamespace(area=Image.new("L", (64, 64), 255), who=None, guide=None, points=None)
+    for glasses in (False, True):
+        avoided.clear()
+        assert local_ai._redraw_heads(Image.new("RGB", (64, 64)), [head], glasses=glasses) is not None
+        assert avoided and all("earrings" in a for a in avoided)
+
+
 def test_a_picture_black_also_in_full_precision_is_an_error(card):
     card("NVIDIA GeForce GTX 1650", 4.0)
     local_ai.remember_full_precision("test")

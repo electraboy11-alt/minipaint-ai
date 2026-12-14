@@ -1742,6 +1742,10 @@ CHILD_FACE = ", child, kid, baby face, chubby cheeks, round childish face"
 # A face drawn smaller than the old one leaves a strip of the head's area under its chin, which
 # the model fills with a white turtleneck round the neck (over the photo's shirt and tie).
 NO_COLLAR = ", turtleneck, high collar, scarf, neck ring"
+# Heads drawn again came out with a white stud in the ear that neither photo had (takım and
+# ceket memes, a face photo with no earring). One term: the words the negative already loses
+# at 77 tokens stay the same (see fit_prompt).
+NO_EARRINGS = ", earrings"
 
 
 REDRAW_STRENGTH = 0.7
@@ -1906,7 +1910,7 @@ def _redraw_heads(picture: Image.Image, heads: list[Any], hair: str = "", glasse
         return _fill(prompt, picture, mask,
                      REDRAW_STRENGTH, side=256, identity=head.who,
                      points=head.guide if head.guide is not None else head.points, refine=False,
-                     avoid=CHILD_FACE + NO_COLLAR + ("" if glasses else NO_GLASSES))
+                     avoid=CHILD_FACE + NO_COLLAR + NO_EARRINGS + ("" if glasses else NO_GLASSES))
 
     # Each drawing is another throw of the dice: on a blurry meme one read 0.56 alike to the
     # person, another 0.69 (ArcFace). With "tries" (see SPEEDS) the most alike is kept.
