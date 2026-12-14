@@ -23,7 +23,12 @@ export const STEPS = [
 	},
 ];
 
-/** The step shown after `step` when moving by `by` (+1 next, -1 back), held to the steps. */
+/**
+ * The step shown after `step` when moving by `by` (+1 next, -1 back), held to the steps.
+ * @param {number} step
+ * @param {number} by
+ * @returns {number}
+ */
 export function stepAfter(step, by) {
 	return Math.min(STEPS.length - 1, Math.max(0, step + by));
 }

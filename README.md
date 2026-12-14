@@ -164,6 +164,10 @@ MIT License
 ## Support
 Please use the GitHub issues for support, feature requests and bug reports, or contact us by sending an email to www.viliusl@gmail.com.
 
+## Geliştirme: tip denetimi
+
+Sohbet arayüzünün JavaScript dosyaları derlenmeden çalışır; tipleri JSDoc yorumlarıyla yazılır ve TypeScript (Apache-2.0, yalnızca geliştirme için, uygulamaya girmez) onları denetler: `npm run typecheck` (`npm test` de önce bunu çalıştırır). Denetlenen dosyalar `tsconfig.json` içinde listelidir; şimdilik `ended.js`, `guide.js`, `kept.js`, `facetips.js`, `pack.js`. Sıradakiler `router.js` ve `reference.js`.
+
 ## Geliştirme: işçi ile iş bölümü
 
 Küçük, tanımlı işler (tek dosyalık test, doküman) ücretsiz modellerle çalışan bir işçiye (Cline) verilebilir. Görevler `docs/workers/queue.md`'de, işçinin kuralları `.clinerules`'da, okuyamayacağı dosyalar (anahtarlar, ayarlar, modeller, fotoğraflar) `.clineignore`'da, proje haritası `docs/repo_map.md`'de. İşçi yalnız kendi `cline/<görev>` dalında çalışır; uygulamanın güncellendiği `claude/python-backend` dalına yalnız inceleme ve testlerden sonra birleştirilir.

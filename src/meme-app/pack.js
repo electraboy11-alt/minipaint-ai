@@ -18,7 +18,16 @@ const PICTURE = /\.(jpe?g|png|webp|bmp|gif|avif)$/i;
 const MOST_FILES = 200;
 const MOST_BYTES = 200 * 1024 * 1024;
 
-/** The files in a zip, as [{ name, bytes }]; stored and deflated entries only. */
+/**
+ * @typedef {{ name: string, bytes: Uint8Array }} PackFile
+ * @typedef {{ images: PackFile[], targets: PackFile[], faces: PackFile[], settings: any, skipped: string[] }} Pack
+ */
+
+/**
+ * The files in a zip, as [{ name, bytes }]; stored and deflated entries only.
+ * @param {ArrayBuffer} buffer
+ * @returns {Promise<PackFile[]>}
+ */
 export async function readZip(buffer) {
 	const data = new DataView(buffer);
 	const bytes = new Uint8Array(buffer);
@@ -63,11 +72,16 @@ export async function readZip(buffer) {
 	return out;
 }
 
-const fold = (s) => s.toLocaleLowerCase('tr').normalize('NFC');
-const byName = (a, b) => a.name.localeCompare(b.name, 'tr', { numeric: true });
+const fold = (/** @type {string} */ s) => s.toLocaleLowerCase('tr').normalize('NFC');
+const byName = (/** @type {PackFile} */ a, /** @type {PackFile} */ b) => a.name.localeCompare(b.name, 'tr', { numeric: true });
 
-/** Sorts a zip's files into the dialog's boxes; folders may sit inside one top folder. */
+/**
+ * Sorts a zip's files into the dialog's boxes; folders may sit inside one top folder.
+ * @param {PackFile[]} files
+ * @returns {Pack}
+ */
 export function sortPack(files) {
+	/** @type {Pack} */
 	const pack = { images: [], targets: [], faces: [], settings: {}, skipped: [] };
 	for (const f of files) {
 		const parts = f.name.split('/').filter(Boolean);
@@ -78,11 +92,11 @@ export function sortPack(files) {
 			continue;
 		}
 		const folder = parts.length > 1 ? fold(parts[parts.length - 2]) : '';
-		const box = Object.keys(FOLDERS).find((k) => FOLDERS[k].includes(folder));
+		const box = /** @type {('images' | 'targets' | 'faces')[]} */ (Object.keys(FOLDERS)).find((k) => FOLDERS[k].includes(folder));
 		if (!box) { pack.skipped.push(f.name); continue; }
 		if (!PICTURE.test(base)) { pack.skipped.push(f.name); continue; }
 		pack[box].push({ name: base, bytes: f.bytes });
 	}
-	for (const k of Object.keys(FOLDERS)) pack[k].sort(byName);
+	for (const k of /** @type {('images' | 'targets' | 'faces')[]} */ (Object.keys(FOLDERS))) pack[k].sort(byName);
 	return pack;
 }
