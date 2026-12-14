@@ -2370,7 +2370,16 @@ def _clear_head(image: Any, mask: Any) -> Any:
     import numpy as np
 
     _note("clearing the old head")
-    return np.asarray(_blend_face(Image.fromarray(image), Image.fromarray(mask), CLEAR_PROMPT, 1.0, ""))
+    try:
+        return np.asarray(_blend_face(Image.fromarray(image), Image.fromarray(mask), CLEAR_PROMPT, 1.0, ""))
+    except Blocked:
+        # With the old head gone there is no face to measure the bare skin by (_flagged), so
+        # any flag hides the drawing (takım: all three tries). What was hidden is never shown;
+        # filled from round it without the model, the neck came out as a striped collar with a
+        # blotch beside the head: not a result. The face swap keeps the old head and is drawn.
+        raise Blocked("kafa değiştirme bu fotoğrafta olmadı: modelin güvenlik filtresi eski kafanın yerini "
+                      "çizdirmedi. “yüzümü koy” ile yüz değiştirmeyi dene; o, bu fotoğraftaki başı korur "
+                      "(the model's safety checker hid the cleared head)") from None
 
 
 def _blend_face(picture: Image.Image, area: Image.Image, prompt: str = SWAP_PROMPT, strength: float | None = None,

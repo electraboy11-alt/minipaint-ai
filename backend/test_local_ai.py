@@ -1785,3 +1785,24 @@ def test_hair_from_a_photo_turned_the_other_way_is_not_put_on_and_the_user_is_to
     local_ai.swap(photo, with_hair)
     assert put and given[-1] == [area] and "hair_turned" not in local_ai.checks
     assert not any("farklı yöne dönük" in a for a in local_ai.advice)
+
+
+def test_an_old_head_whose_clearing_the_safety_checker_hid_stops_the_head_swap_and_points_to_the_face_swap(monkeypatch):
+    np = pytest.importorskip("numpy")
+
+    filled = np.full((40, 40, 3), 90, np.uint8)  # the old head already filled from round it
+    mask = np.zeros((40, 40), np.uint8)
+    mask[10:30, 10:30] = 255
+
+    def hidden(*a, **k):
+        raise local_ai.Blocked("modelin güvenlik filtresi sonucu birkaç denemede de gizledi; ... \"tişörtlü\" ...")
+
+    monkeypatch.setattr(local_ai, "_blend_face", hidden)
+    with pytest.raises(local_ai.Blocked) as told:
+        local_ai._clear_head(filled, mask)
+    # Not the advice for a costume ("tişörtlü"): nothing was asked to be worn; the face swap is.
+    assert "yüzümü koy" in str(told.value) and "tişörtlü" not in str(told.value)
+
+    drawn = np.full((40, 40, 3), 200, np.uint8)
+    monkeypatch.setattr(local_ai, "_blend_face", lambda *a, **k: Image.fromarray(drawn))
+    assert (local_ai._clear_head(filled, mask) == drawn).all()
