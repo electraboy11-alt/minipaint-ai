@@ -35,3 +35,6 @@ Kullanıcıyla Türkçe konuş. Bu dosya her oturumda okunur; işçi ajanların 
 
 ## Commit
 - Mesajlar İngilizce, kısa başlık + neden. Kullanıcıya her değişiklikten sonra Güncelle'ye basmasını söyle.
+
+## Görsel kurallar
+Tüm arayüz işleri @DESIGN.md dosyasına uyar.
