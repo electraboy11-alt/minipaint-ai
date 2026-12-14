@@ -2001,7 +2001,6 @@ const SPEED_NOTES = {
 	fast: 'Hız: Hızlı. Daha az adım (yaklaşık %40 daha kısa), daha küçük çizim; son rötuş ve çizgileri koruma kapalı. Sonuç biraz daha kaba olabilir.',
 	balanced: 'Hız: Dengeli. 20 adım, son rötuş ve çizgileri koruma açık (önerilen).',
 	quality: 'Hız: Kaliteli. %50 daha fazla adım: daha özenli ama daha yavaş. Çizim boyutu ekran kartının kaldırabildiği kadar kalır (4 GB kartta 640 piksel).',
-	draft: 'Hız: Taslaklı (deneme). Kafa önce küçük ve hızlı iki taslak olarak çizilir, sana en çok benzeyeni seçilir ve tam boyutta hafifçe bir kez daha çizilir. Dengeli’den hızlı mı, iyi mi henüz ölçülmedi.',
 };
 
 /** The speed setting, shown when the AI runs on this computer. */

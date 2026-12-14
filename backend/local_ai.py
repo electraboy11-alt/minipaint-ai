@@ -315,32 +315,15 @@ SPEEDS: dict[str, dict[str, Any]] = {
     "fast": {"steps": 0.6, "side": 512, "refine": False, "lines": False, "tries": 1},
     "balanced": {"steps": 1.0, "side": None, "refine": True, "lines": True, "tries": 2},
     "quality": {"steps": 1.5, "side": None, "refine": True, "lines": True, "tries": 3},
-    # Like balanced, but a head is drawn again as `tries` quick drafts at the "draft" speed,
-    # the most alike is kept and drawn over once more at full size, lightly (DRAFT_FINAL), so
-    # it keeps that face and gets the detail (_redraw_heads). Not measured against balanced yet.
-    "draft": {"steps": 1.0, "side": None, "refine": True, "lines": True, "tries": 2, "draft": "superfast"},
 }
-DRAFT_FINAL = 0.35  # the strength of the last drawing over the chosen draft
 
 
 # Set by training (tuning.applied) to try at the fast speed whatever the app's choice.
 speed_override: str | None = None
 
 
-@contextlib.contextmanager
-def _as_speed(name: str) -> Iterator[None]:
-    """Everything drawn inside at the speed `name` (its side and steps), whatever was chosen."""
-    global speed_override
-    before = speed_override
-    speed_override = name
-    try:
-        yield
-    finally:
-        speed_override = before
-
-
 def speed() -> str:
-    """The speed chosen in the app (SPEEDS); "balanced" is the default."""
+    """The speed chosen in the app: "fast", "balanced" (the default) or "quality"."""
     if speed_override in SPEEDS:
         return speed_override
     name = _state().get("speed")
@@ -349,7 +332,7 @@ def speed() -> str:
 
 def set_speed(name: str) -> None:
     if name not in SPEEDS:
-        raise ValueError("speed must be superfast, fast, balanced, quality or draft")
+        raise ValueError("speed must be superfast, fast, balanced or quality")
     data = _state()
     data["speed"] = name
     with open(STATE, "w", encoding="utf-8") as f:
@@ -1921,19 +1904,17 @@ def _redraw_heads(picture: Image.Image, heads: list[Any], hair: str = "", glasse
     identity.pipe = _inpaint()[0]  # it can be had, and stays in for the drawings below
     _note(f"drawing {len(heads)} head(s) again with the new identity")
 
-    def draw(picture: Image.Image, mask: Image.Image, head: Any, prompt: str,
-             strength: float | None = None) -> tuple[Image.Image, Image.Image]:
+    def draw(picture: Image.Image, mask: Image.Image, head: Any, prompt: str) -> tuple[Image.Image, Image.Image]:
         # Checked each time: _checked may load the model again (in full precision).
         identity.on()
         return _fill(prompt, picture, mask,
-                     REDRAW_STRENGTH if strength is None else strength, side=256, identity=head.who,
+                     REDRAW_STRENGTH, side=256, identity=head.who,
                      points=head.guide if head.guide is not None else head.points, refine=False,
                      avoid=CHILD_FACE + NO_COLLAR + NO_EARRINGS + ("" if glasses else NO_GLASSES))
 
     # Each drawing is another throw of the dice: on a blurry meme one read 0.56 alike to the
     # person, another 0.69 (ArcFace). With "tries" (see SPEEDS) the most alike is kept.
     tries = SPEEDS[speed()]["tries"]
-    draft = SPEEDS[speed()].get("draft")
     try:
         for i, head in enumerate(heads):
             mask = Image.new("RGBA", picture.size, (0, 0, 0, 255))
@@ -1945,17 +1926,12 @@ def _redraw_heads(picture: Image.Image, heads: list[Any], hair: str = "", glasse
             prompt = look_prompt(REDRAW_PROMPT, wanted, "" if own_hair else hair, glasses,
                                  faceswap.expression(head.points) if head.points is not None else "")
             best, alike = picture, -2.0
-            with _as_speed(draft) if draft else contextlib.nullcontext():
-                for n in range(tries):
-                    drawn, _ = _checked(lambda: draw(picture, mask, head, prompt), drawn=lambda r: r[1])
-                    score = faceswap.likeness(drawn, head.who, head.area) if tries > 1 else 0.0
-                    _note(f"head drawn again, {'draft' if draft else 'try'} {n + 1}: alike {score:.2f}")
-                    if score > alike:
-                        best, alike = drawn, score
-            if draft:  # the chosen draft drawn over at full size, lightly: its face kept, detail added
-                chosen = best
-                best, _ = _checked(lambda: draw(chosen, mask, head, prompt, DRAFT_FINAL), drawn=lambda r: r[1])
-                _note(f"the most alike draft ({alike:.2f}) drawn over at full size")
+            for n in range(tries):
+                drawn, _ = _checked(lambda: draw(picture, mask, head, prompt), drawn=lambda r: r[1])
+                score = faceswap.likeness(drawn, head.who, head.area) if tries > 1 else 0.0
+                _note(f"head drawn again, try {n + 1}: alike {score:.2f}")
+                if score > alike:
+                    best, alike = drawn, score
             picture = best
             if used is not None and prompt not in used:
                 used.append(prompt)
