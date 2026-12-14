@@ -1822,6 +1822,59 @@ class _Identity:
             _face_id_off(pipe)
 
 
+def _hair_watch(picture: Image.Image, hair: Any, heads: list[Any]) -> list[Any]:
+    """For each head the hair from a hair photo goes on: its face (kps), the old hair there and
+    where the new hair is put; and their numbers written down once (the hair's own photo, where
+    it lands, how the two faces are posed). Numbers only: no picture, place or words. Never
+    fails the swap; nothing with LOCAL_HAIR_METRICS=0."""
+    import faceswap
+
+    if os.environ.get("LOCAL_HAIR_METRICS", "1") == "0":
+        return []
+    out = []
+    try:
+        _, src_hair, src_kps = hair
+        _note(f"hair: source {_numbers(faceswap.hair_metrics(src_hair, src_kps))}")
+        for n, head in enumerate(heads):
+            kps = faceswap.old_face_kps(picture, head)
+            if kps is None:
+                continue
+            placed = faceswap.placed_hair(hair, kps, picture.size)
+            old = faceswap.hair_mask(picture, kps)
+            _note(f"hair {n}: pose {_numbers(faceswap.hair_pose(src_kps, kps))}")
+            if old is not None:
+                _note(f"hair {n}: 0_old {_numbers(faceswap.hair_metrics(old, kps))}")
+            _note(f"hair {n}: 1_placed {_numbers(faceswap.hair_metrics(placed, kps))}")
+            out.append((n, kps, old, placed))
+    except Exception as e:  # a measure only
+        _note(f"hair not measured: {type(e).__name__}")
+    _lap("hair_metrics")
+    return out
+
+
+def _hair_note(watch: list[Any], step: str, photo: Image.Image, now: Image.Image | None) -> None:
+    """The hair of each watched head (_hair_watch) as it is after `step` in `now`: its numbers
+    and how much of the old hair, where the new is not, is left as it was or still hair."""
+    import faceswap
+
+    if not watch or now is None:
+        return
+    try:
+        for n, kps, old, placed in watch:
+            seen = faceswap.hair_mask(now, kps)
+            got = {} if seen is None else faceswap.hair_metrics(seen, kps)
+            if old is not None:
+                got.update(faceswap.old_hair_left(old, placed, photo, now, seen))
+            _note(f"hair {n}: {step} {_numbers(got)}")
+    except Exception as e:
+        _note(f"hair not measured: {type(e).__name__}")
+    _lap("hair_metrics")
+
+
+def _numbers(got: dict[str, Any]) -> str:
+    return ", ".join(f"{k} {'-' if v is None else v}" for k, v in got.items())
+
+
 def _redraw_heads(picture: Image.Image, heads: list[Any], hair: str = "", glasses: bool = False,
                   kept: list[Image.Image | None] | None = None, wanted: str = "",
                   used: list[str] | None = None) -> Image.Image | None:
@@ -2060,8 +2113,10 @@ def _swap(image: Image.Image, face: Image.Image | None, everyone: bool = False, 
                     _stage(f"2_head_area_{n}", one_head.area)
                     _stage(f"2_below_brows_{n}", one_head.below)
                 kept = None
+                watch: list[Any] = []  # the hair measured at each step (_hair_watch)
                 if hair_got is not None:
                     kept = []
+                    watch = _hair_watch(picture, hair_got, heads)
                     for n, one_head in enumerate(heads):
                         put = faceswap.put_hair(got, picture, hair_got, one_head)
                         if put is None:
@@ -2072,8 +2127,10 @@ def _swap(image: Image.Image, face: Image.Image | None, everyone: bool = False, 
                         _stage(f"2_hair_{n}", keep)
                     _note(f"hair from the hair photo put on {sum(k is not None for k in kept)} of {len(heads)} head(s)")
                     _stage("2_hair_on", got)
+                    _hair_note(watch, "2_hair_on", picture, got)
                 again = _redraw_heads(got, heads, hair_words(hair), glasses, kept, wanted=wanted, used=drawn_with)
                 _stage("3_head_drawn", again)
+                _hair_note(watch, "3_head_drawn", picture, again)
                 if again is None:
                     return got, changed
                 checks["redrawn"] = True
@@ -2087,8 +2144,10 @@ def _swap(image: Image.Image, face: Image.Image | None, everyone: bool = False, 
                 except faceswap.SwapError:  # the drawn face not found: it is kept as drawn
                     final, last = again, Image.new("L", again.size, 0)
                 _stage("4_second_swap", final)
+                _hair_note(watch, "4_second_swap", picture, final)
                 settled, clean, kept = faceswap.settle_keeping(again, final, last, picture, heads)
                 _stage("5_settled", settled)
+                _hair_note(watch, "5_settled", picture, settled)
                 _mouth_check(settled, heads)
                 seen = faceswap.verdict(settled, face, heads, more, take)
                 _lap("verdict")

@@ -1710,3 +1710,34 @@ def test_a_request_s_loading_is_timed_apart_from_its_drawing_and_out_of_memory_r
     line = json.loads([n for n in notes if n.startswith("timing ")][-1].removeprefix("timing "))
     assert line["model_load_calls"] == 1 and line["diffusion_calls"] == 2 and line["oom_retries"] == 1
     assert line["diffusion_ms"] >= 0 and "controlnet_load_ms" not in line  # only what happened
+
+
+def test_the_hair_is_measured_at_each_step_in_numbers_only_and_a_failed_measure_never_stops_a_swap(monkeypatch):
+    np = pytest.importorskip("numpy")
+    import faceswap
+
+    photo = Image.new("RGB", (200, 200), (30, 20, 10))
+    kps = np.array([[80.0, 90], [120, 90], [100, 110], [85, 130], [115, 130]])
+    old = np.zeros((200, 200), bool)
+    old[40:80, 60:140] = True
+    lines = []
+    monkeypatch.setattr(local_ai, "_note", lines.append)
+    monkeypatch.setattr(faceswap, "old_face_kps", lambda pic, head: kps)
+    monkeypatch.setattr(faceswap, "placed_hair", lambda hair, k, size: old)
+    monkeypatch.setattr(faceswap, "hair_mask", lambda pic, k: old)
+    head = faceswap.Head(None, Image.new("L", photo.size, 255), photo, None)
+    watch = local_ai._hair_watch(photo, (None, old, kps), [head])
+    for step in ("2_hair_on", "3_head_drawn", "5_settled"):
+        local_ai._hair_note(watch, step, photo, photo)
+    said = [line for line in lines if line.startswith("hair")]
+    assert {s for s in ("source", "pose", "0_old", "1_placed", "2_hair_on", "3_head_drawn", "5_settled")
+            if any(s in line for line in said)} == {"source", "pose", "0_old", "1_placed", "2_hair_on", "3_head_drawn", "5_settled"}
+    for line in said:  # numbers and names only: no place on disk, no picture
+        assert "/" not in line and "\\" not in line and "base64" not in line and len(line) < 300
+
+    lines.clear()
+    monkeypatch.setattr(faceswap, "hair_mask", lambda pic, k: 1 / 0)
+    local_ai._hair_note(watch, "4_second_swap", photo, photo)  # does not raise
+    assert lines == ["hair not measured: ZeroDivisionError"]
+    monkeypatch.setenv("LOCAL_HAIR_METRICS", "0")
+    assert local_ai._hair_watch(photo, (None, old, kps), [head]) == []

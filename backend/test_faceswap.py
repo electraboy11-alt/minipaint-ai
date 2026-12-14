@@ -902,3 +902,69 @@ def test_the_pose_is_drawn_the_same_from_an_array_or_a_list_of_points():
     b = faceswap.pose_image([tuple(p) for p in pts.tolist()], box, size)
     assert a.size == size and a.mode == "RGB"
     assert a.tobytes() == b.tobytes() and a.getbbox() is not None
+
+
+def test_hair_numbers_read_the_same_for_the_same_hair_at_any_size_or_tilt_and_never_guess():
+    import cv2
+
+    face = face_at(100, 100, 112)
+    kps = np.array(face["kps"])
+    hair = np.zeros((400, 400), bool)
+    hair[60:150, 110:200] = True  # over the head
+    got = faceswap.hair_metrics(hair, kps)
+    assert got["top"] > 0 and got["low"] < got["top"]  # above the eyes
+    assert abs(got["across"]) < 0.3 * got["width"]  # over the face's middle
+
+    # Twice as big, and tilted: the same numbers (it is the same hair on the same face).
+    for m in (np.float64([[2, 0, 0], [0, 2, 0]]), cv2.getRotationMatrix2D((200, 200), 25, 1.0)):
+        moved = cv2.warpAffine(hair.astype(np.uint8) * 255, m, (800, 800), flags=cv2.INTER_NEAREST) > 127
+        other = cv2.transform(kps[None], m)[0]
+        again = faceswap.hair_metrics(moved, other)
+        for key in ("width", "height", "top", "across", "area"):
+            assert abs(again[key] - got[key]) < 0.1 * max(1.0, abs(got[key])), key
+
+    none = faceswap.hair_metrics(np.zeros((400, 400), bool), kps)
+    assert none["area"] == 0 and none["top"] is None  # no hair: nothing made up
+    flat = faceswap.hair_metrics(hair, np.zeros((5, 2)))  # a face with no size
+    assert all(v is None or np.isfinite(v) for v in flat.values())
+
+    same = faceswap.hair_pose(kps, kps)
+    assert same["turn_gap"] == 0 and abs(same["roll_gap"]) < 1e-6
+    assert same["pitch_gap"] is None  # not read from five points: not guessed
+    tilted = faceswap.hair_pose(kps, cv2.transform(kps[None], cv2.getRotationMatrix2D((150, 150), 20, 1.0))[0])
+    assert 15 < abs(tilted["roll_gap"]) < 25
+
+
+def test_old_hair_left_where_the_new_hair_is_not_is_told_apart_from_old_hair_drawn_over():
+    photo = Image.new("RGB", (100, 100), (30, 20, 10))
+    old = np.zeros((100, 100), bool)
+    old[10:40, 10:90] = True
+    new = np.zeros((100, 100), bool)
+    new[10:40, 10:50] = True  # the new hair covers the left half of the old
+    assert faceswap.old_hair_left(old, new, photo, photo)["old_unchanged"] == 1.0  # all the rest still there
+    drawn = photo.copy()
+    drawn.paste((200, 200, 200), (50, 10, 90, 40))  # the rest drawn over
+    left = faceswap.old_hair_left(old, new, photo, drawn, still=np.zeros((100, 100), bool))
+    assert left["old_unchanged"] == 0 and left["old_still_hair"] == 0
+    assert faceswap.old_hair_left(old, old, photo, photo) == {"old_unchanged": None, "old_still_hair": None}
+
+
+def test_where_the_hair_is_measured_is_where_put_hair_puts_it(monkeypatch):
+    import faces
+
+    source = Image.new("RGB", (400, 400), (90, 70, 60))
+    src_face = face_at(100, 100, 200)
+    hair = np.zeros((400, 400), bool)
+    hair[60:150, 120:280] = True
+    monkeypatch.setattr(faceswap, "_part_in_photo", lambda rgb, kps, label: hair.copy() if label == faceswap.HAIR_LABEL else None)
+    photo = Image.new("RGB", (600, 500), (60, 50, 40))
+    old_face = face_at(250, 150, 112)
+    monkeypatch.setattr(faces, "find", lambda img: [src_face] if img.size == source.size else [old_face])
+    got = faceswap.hair_in(source)
+    area = Image.new("L", photo.size, 0)
+    area.paste(255, (200, 60, 420, 300))
+    head = faceswap.Head(None, area, area, None)
+    _, _, keep = faceswap.put_hair(photo, photo, got, head)
+    kept = np.asarray(keep) > 127
+    placed = faceswap.placed_hair(got, faceswap.old_face_kps(photo, head), photo.size)
+    assert kept.any() and not (kept & ~placed).any()  # all the hair kept lies in what is measured

@@ -671,6 +671,96 @@ def _hair_matrix(src_hair: Any, src_kps: Any, kps: Any) -> Any:
     return np.hstack([rot, (t_eyes - rot @ anchor)[:, None]])
 
 
+def old_face_kps(photo: Image.Image, head: Head) -> Any | None:
+    """The five points of the face in `photo` that `head` replaces (the one nearest the middle
+    of its area), or None when no face is found or the area is empty."""
+    import numpy as np
+
+    import faces
+
+    found = [f for f in faces.find(photo.convert("RGB")) if f.get("kps") is not None]
+    area = np.asarray(head.area.convert("L")) > 127
+    if not found or not area.any():
+        return None
+    ys, xs = np.nonzero(area)
+    middle = np.array([xs.mean(), ys.mean()])
+    face = min(found, key=lambda f: float(np.linalg.norm(np.mean(np.array(f["kps"])[:2], axis=0) - middle)))
+    return np.array(face["kps"], dtype=np.float64)
+
+
+def placed_hair(hair: tuple[Any, Any, Any], kps: Any, size: tuple[int, int]) -> Any:
+    """Where put_hair puts the hair of `hair` (hair_in) on the face at kps, all of it (bool,
+    `size` = (width, height)): before it is kept off the face."""
+    import cv2
+    import numpy as np
+
+    _, src_hair, src_kps = hair
+    m = _hair_matrix(src_hair, src_kps, kps)
+    return cv2.warpAffine(src_hair.astype(np.uint8) * 255, m, size, flags=cv2.INTER_LINEAR, borderValue=0) > 127
+
+
+def hair_mask(picture: Image.Image, kps: Any) -> Any | None:
+    """The hair round the face at kps in `picture` (bool, as hair_in reads it, all of it), or
+    None without the model."""
+    import numpy as np
+
+    return _part_in_photo(np.asarray(picture.convert("RGB")), kps, HAIR_LABEL)
+
+
+def hair_metrics(hair: Any, kps: Any) -> dict[str, float | None]:
+    """The hair's shape round the face at kps, in numbers only (no picture, no place): all in
+    face heights (eyes to mouth, see _face_frame) along the face's own across and up, so the
+    same hair on the same pose reads the same at any size or tilt. area (face heights
+    squared), width and height of the hair, top (how far above the eyes it reaches), low (its
+    lowest point; below the eyes negative), across and up (its middle, from the eyes' middle).
+    Without hair: area 0 and the rest None."""
+    import numpy as np
+
+    keys = ("width", "height", "top", "low", "across", "up")
+    eyes, up, right, height = _face_frame(kps)
+    ys, xs = np.nonzero(np.asarray(hair, dtype=bool))
+    if not len(xs) or not np.all(np.isfinite([*eyes, *up, height])):
+        return {"area": 0.0, **{k: None for k in keys}}
+    rel = np.stack([xs - eyes[0], ys - eyes[1]], 1)
+    a, u = rel @ right / height, rel @ up / height
+    got = {"area": len(xs) / height ** 2, "width": float(np.ptp(a)), "height": float(np.ptp(u)),
+           "top": float(u.max()), "low": float(u.min()), "across": float(a.mean()), "up": float(u.mean())}
+    return {k: round(float(v), 3) for k, v in got.items()}
+
+
+def hair_pose(src_kps: Any, kps: Any) -> dict[str, float | None]:
+    """How differently the hair's face and the face it goes on are posed: turn (see turn) of
+    each and their gap, and the tilt (roll) between them in degrees. The nod (pitch) is not
+    read from five points: None, not a guess."""
+    import numpy as np
+
+    _, s_up, _, _ = _face_frame(src_kps)
+    _, t_up, _, _ = _face_frame(kps)
+    a, b = turn(src_kps), turn(kps)
+    roll = float(np.degrees(np.arctan2(s_up[0] * t_up[1] - s_up[1] * t_up[0], float(s_up @ t_up))))
+    return {"turn_source": round(a, 3), "turn_target": round(b, 3), "turn_gap": round(abs(a - b), 3),
+            "roll_gap": round(roll, 1), "pitch_gap": None}
+
+
+HAIR_SAME = 8  # mean of R, G, B no further apart than this (0-255): a pixel as it was
+
+
+def old_hair_left(old: Any, new: Any, photo: Image.Image, now: Image.Image, still: Any | None = None) -> dict[str, float | None]:
+    """Of the old hair (`old`, bool) where the new hair (`new`) is not: the share left exactly
+    as it was in `now` (HAIR_SAME), and the share still read as hair there (`still`, the hair in
+    `now`; None when not read). None for both when no old hair lies outside the new."""
+    import numpy as np
+
+    out = np.asarray(old, bool) & ~np.asarray(new, bool)
+    n = int(np.count_nonzero(out))
+    if not n:
+        return {"old_unchanged": None, "old_still_hair": None}
+    diff = np.abs(np.asarray(now.convert("RGB"), np.float32) - np.asarray(photo.convert("RGB"), np.float32)).mean(axis=2)
+    unchanged = float(np.count_nonzero(out & (diff <= HAIR_SAME)) / n)
+    hair = None if still is None else float(np.count_nonzero(out & np.asarray(still, bool)) / n)
+    return {"old_unchanged": round(unchanged, 3), "old_still_hair": None if hair is None else round(hair, 3)}
+
+
 def _skin_light(rgb: Any, kps: Any) -> Any | None:
     """The mean colour (RGB, float) of the face's skin, or None when too little is seen."""
     import numpy as np
@@ -692,18 +782,12 @@ def put_hair(picture: Image.Image, photo: Image.Image, hair: tuple[Any, Any, Any
     import cv2
     import numpy as np
 
-    import faces
-
     src, src_hair, src_kps = hair
     old = np.asarray(photo.convert("RGB"))
-    found = [f for f in faces.find(photo.convert("RGB")) if f.get("kps") is not None]
     area = np.asarray(head.area.convert("L")) > 127
-    if not found or not area.any():
+    kps = old_face_kps(photo, head)
+    if kps is None:
         return None
-    ys, xs = np.nonzero(area)
-    middle = np.array([xs.mean(), ys.mean()])
-    face = min(found, key=lambda f: float(np.linalg.norm(np.mean(np.array(f["kps"])[:2], axis=0) - middle)))
-    kps = np.array(face["kps"], dtype=np.float64)
     span = max(4.0, float(np.linalg.norm(kps[1] - kps[0])))
     m = _hair_matrix(src_hair, src_kps, kps)
     size = (picture.width, picture.height)
