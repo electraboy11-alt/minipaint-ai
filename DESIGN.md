@@ -114,7 +114,9 @@ hiyerarşi kurar.
 
 ## Bileşenler
 
-- **Ana düğme:** sarı dolgu, `--accent-ink` yazı, 500, köşe 10, en az 32 px yükseklik (dokunmatikte 44).
+- **Ana düğme:** sarı dolgu, `--accent-ink` yazı, 500, köşe 10, en az 32 px yükseklik.
+- **Dokunmatik:** telefonda ya da dokunmatik ekranda (`pointer: coarse` veya 600 px altı) her kontrol
+  en az 44 px yüksek; kare düğmeler 44×44.
   Bir ekranda bir tane.
 - **İkincil düğme:** `--surface` zemin, `--line` kenar, `--text` yazı; üzerine gelince `--surface-2`.
 - **Sessiz bağlantı:** yalnız metin, altı çizili ("Nasıl kullanılır?").
@@ -122,7 +124,7 @@ hiyerarşi kurar.
 - **Çip (araç kutusu, ek çubuğu):** `--surface-2`, köşe 10, en az 32 px; seçiliyse sarı dolgu.
 - **Üst çubuk:** solda logo, sağda ayarlar. Bakım araçları (Eğitim, Beyin, Disk, Güncelle) ikincil
   kalır: sessiz düğme, logodan ayrık, dar ekranda tek bir menüde toplanabilir.
-- **Araç kutusu (yan çubuk):** gruplar başlıkla (`h3`, 14 px, 500) ayrılır, altında soluk tek satır
+- **Araç kutusu (yan çubuk):** gruplar başlıkla (`h2`, sayfanın `h1`'inden sonra sıra atlamaz; 14 px, 500) ayrılır, altında soluk tek satır
   ipucu. Bir grupta görünür seçenek 8'i geçerse en çok kullanılanlar önde durur, kalanı "Daha fazla"
   altına girer.
 - **Yazı kutusu:** `--surface`, `--line-strong` kenar, köşe 24; odakta kenar sarı yarı saydam. Solda

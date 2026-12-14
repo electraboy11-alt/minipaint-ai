@@ -580,3 +580,12 @@ textarea:focus { outline: none; }
 .tools-item:hover { background: var(--surface-2); }
 .tools-item .dot { position: static; width: 8px; height: 8px; border-radius: 50%; background: var(--accent); align-self: center; }
 @media (prefers-reduced-motion: reduce) { .tools-toggle svg { transition: none; } }
+
+/* A finger, not a mouse (DESIGN.md: 44 px on touch): on a phone, or any touch screen, every
+   control is at least 44 px tall (and the square ones as wide). */
+@media (pointer: coarse), (max-width: 600px) {
+	.chip-btn, .update-btn, .tools-item, .speed select, .mode select,
+	.msg.bot .actions button, .msg.bot .actions a, .msg .cancel-btn,
+	.painter-tools button, .mode-chip .mode-del, .guide-open, #prompt { min-height: 44px; }
+	.icon-btn, .send, .chip-x, .tray-photo .chip-x { width: 44px; height: 44px; }
+}
