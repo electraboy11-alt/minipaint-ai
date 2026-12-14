@@ -127,6 +127,9 @@ hiyerarşi kurar.
 - **Araç kutusu (yan çubuk):** gruplar başlıkla (`h2`, sayfanın `h1`'inden sonra sıra atlamaz; 14 px, 500) ayrılır, altında soluk tek satır
   ipucu. Bir grupta görünür seçenek 8'i geçerse en çok kullanılanlar önde durur, kalanı "Daha fazla"
   altına girer.
+- **Oturumun sonuçları:** araç kutusunun ilk grubu; 56 px kare küçük resimler (köşe 8, `--line-strong`
+  kenar, üzerine gelince sarı), en yenisi önde. Tıklayınca sohbette o sonuca gider, odak sonuca geçer
+  ve sonuç bir an sarı kenarla işaretlenir. Hiçbir yere kaydedilmez.
 - **Yazı kutusu:** `--surface`, `--line-strong` kenar, köşe 24; odakta kenar sarı yarı saydam. Solda
   + ve Aa, sağda sarı gönder düğmesi.
 - **Katman paneli:** sohbet ekranında yok; katmanlar gelişmiş editörde. Eklenirse araç kutusunun

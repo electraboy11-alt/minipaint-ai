@@ -289,6 +289,59 @@ function showResult(el, canvas, label, adopt = true) {
 	if (current) history.push(current);
 	if (history.length > HISTORY) history.shift();
 	setCurrent(canvas, 'Son sonuç düzenlenecek');
+	addToResults(el, img, canvas, label);
+}
+
+/** The results of this session, the newest first, as small pictures in the toolbox: one click
+ * goes to that result in the chat. Only in this page: nothing is saved or sent. */
+const RESULTS_KEPT = 30;
+const results = [];
+let resultCount = 0;
+
+function addToResults(el, img, canvas, label) {
+	resultCount += 1;
+	const side = 112;
+	const scale = Math.min(1, side / Math.max(canvas.width, canvas.height));
+	const small = document.createElement('canvas');
+	small.width = Math.max(1, Math.round(canvas.width * scale));
+	small.height = Math.max(1, Math.round(canvas.height * scale));
+	const ctx = small.getContext('2d');
+	if (ctx) ctx.drawImage(canvas, 0, 0, small.width, small.height);
+	results.unshift({ el, img, label, n: resultCount, thumb: small.toDataURL('image/png') });
+	if (results.length > RESULTS_KEPT) results.length = RESULTS_KEPT;
+	renderResults();
+}
+
+function renderResults() {
+	const list = $('result-list');
+	list.textContent = '';
+	for (const r of results) {
+		const b = document.createElement('button');
+		b.type = 'button';
+		b.className = 'result-thumb';
+		b.setAttribute('aria-label', r.n + '. sonuç: ' + r.label + ' (sohbette göster)');
+		const pic = document.createElement('img');
+		pic.src = r.thumb;
+		pic.alt = '';
+		b.appendChild(pic);
+		b.addEventListener('click', () => goToResult(r));
+		list.appendChild(b);
+	}
+	$('results').hidden = !results.length;
+	foldGroup(list);
+}
+
+function goToResult(r) {
+	openMenu(false);
+	if (!r.el.isConnected) { say('Bu sonuç artık sohbette yok.'); return; }
+	const still = window.matchMedia('(prefers-reduced-motion: reduce)').matches;
+	r.img.tabIndex = -1;
+	r.img.scrollIntoView({ behavior: still ? 'auto' : 'smooth', block: 'center' });
+	r.img.focus({ preventScroll: true });
+	r.el.classList.remove('found');
+	void r.el.offsetWidth; // the mark shows again on a second click
+	r.el.classList.add('found');
+	setTimeout(() => r.el.classList.remove('found'), 1600);
 }
 
 /** The photos edited before each result, the last one last ("geri al" goes back to it). */

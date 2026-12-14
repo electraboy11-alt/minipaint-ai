@@ -581,6 +581,19 @@ textarea:focus { outline: none; }
 .tools-item .dot { position: static; width: 8px; height: 8px; border-radius: 50%; background: var(--accent); align-self: center; }
 @media (prefers-reduced-motion: reduce) { .tools-toggle svg { transition: none; } }
 
+/* This session's results: small pictures in rows, the newest first. A click marks the result
+   it goes to with the accent edge for a moment. */
+.result-list { display: flex; flex-wrap: wrap; gap: 8px; }
+.result-thumb {
+	width: 56px; height: 56px; padding: 0; border: 1px solid var(--line-strong); border-radius: var(--r-sm);
+	background: var(--surface-2); overflow: hidden; cursor: pointer; transition: border-color .15s ease;
+}
+.result-thumb:hover { border-color: var(--accent); }
+.result-thumb[hidden] { display: none; }
+.result-thumb img { width: 100%; height: 100%; object-fit: cover; display: block; }
+.msg.found img.result { outline: 3px solid var(--accent); outline-offset: 4px; }
+.msg img.result:focus { outline: 3px solid var(--accent); outline-offset: 4px; }
+
 /* A finger, not a mouse (DESIGN.md: 44 px on touch): on a phone, or any touch screen, every
    control is at least 44 px tall (and the square ones as wide). */
 @media (pointer: coarse), (max-width: 600px) {
