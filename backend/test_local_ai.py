@@ -1708,6 +1708,37 @@ def test_the_identity_adapter_stays_in_for_all_tries_of_a_head(monkeypatch):
     assert state["loads"] == 1 and state["in"] == 0  # loaded once, and out again at the end
 
 
+def test_the_draft_speed_draws_small_drafts_keeps_the_most_alike_and_draws_over_it_at_full_size(monkeypatch):
+    np = pytest.importorskip("numpy")
+    import faceswap
+
+    monkeypatch.setattr(local_ai, "_inpaint", lambda: (object(), True))
+    monkeypatch.setattr(local_ai, "_face_id_on", lambda p: True)
+    monkeypatch.setattr(local_ai, "_face_id_off", lambda p: None)
+    monkeypatch.setattr(local_ai, "_checked", lambda make, drawn=None: make())
+    drawings = []  # (speed while drawing, strength, the picture drawn on)
+    made = iter([Image.new("RGB", (64, 64), (n, 0, 0)) for n in (1, 2, 3)])
+
+    def fill(prompt, rgb, mask, strength, **k):
+        drawings.append((local_ai.speed(), strength, rgb.getpixel((0, 0))))
+        out = next(made)
+        return out, out
+
+    monkeypatch.setattr(local_ai, "_fill", fill)
+    monkeypatch.setattr(faceswap, "likeness", lambda img, *a: {1: 0.4, 2: 0.7}[img.getpixel((0, 0))[0]])
+    monkeypatch.setattr(local_ai, "speed_override", "draft")
+    photo = Image.new("RGB", (64, 64))
+    area = Image.new("L", photo.size, 0)
+    area.paste(255, (16, 16, 48, 48))
+    head = faceswap.Head(np.ones(512, np.float32), area, Image.new("L", photo.size, 0), None)
+    out = local_ai._redraw_heads(photo, [head])
+    draft = local_ai.SPEEDS["draft"]["draft"]
+    assert [d[0] for d in drawings] == [draft, draft, "draft"]  # two small drafts, then full size
+    assert drawings[2][1] < drawings[0][1]  # the last drawing is lighter
+    assert drawings[2][2] == (2, 0, 0)  # drawn over the more alike draft
+    assert out.getpixel((0, 0)) == (3, 0, 0) and local_ai.speed() == "draft"  # the speed is back
+
+
 def test_a_request_s_loading_is_timed_apart_from_its_drawing_and_out_of_memory_retries_counted(card, monkeypatch):
     # "3_head_drawn: 25 min" alone did not say whether loads or drawing took it.
     card("NVIDIA GeForce GTX 1650", 4.0)

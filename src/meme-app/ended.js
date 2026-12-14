@@ -26,7 +26,7 @@ export function mayStart(planRunning, fromPlan) {
  * again. { label, speed } or { label, retry: true }. */
 export function fixFor(action, speed) {
 	if (action === 'speed_fast') {
-		if (speed === 'balanced' || speed === 'quality') return { label: 'Hızı “Hızlı” yap', speed: 'fast' };
+		if (speed === 'balanced' || speed === 'quality' || speed === 'draft') return { label: 'Hızı “Hızlı” yap', speed: 'fast' };
 		if (speed === 'fast') return { label: 'Hızı “Süper hızlı” yap', speed: 'superfast' };
 		return null;
 	}

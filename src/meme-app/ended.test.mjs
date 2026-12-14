@@ -23,6 +23,7 @@ test('the page waits longer than the cage itself before giving up on it', async 
 test('a failed request offers one step that fits it, and none it cannot take', () => {
 	assert.equal(fixFor('speed_fast', 'balanced').speed, 'fast');
 	assert.equal(fixFor('speed_fast', 'quality').speed, 'fast');
+	assert.equal(fixFor('speed_fast', 'draft').speed, 'fast');
 	assert.equal(fixFor('speed_fast', 'fast').speed, 'superfast');
 	assert.equal(fixFor('speed_fast', 'superfast'), null);  // already the lightest
 	assert.equal(fixFor('speed_fast', ''), null);  // speed unknown: the AI is not on this computer
