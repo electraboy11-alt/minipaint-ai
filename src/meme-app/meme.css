@@ -119,8 +119,6 @@ button:focus-visible, textarea:focus-visible, a:focus-visible, select:focus-visi
 	text-shadow: 3px 3px 0 #000;
 	transform: rotate(-2deg);
 }
-.top-link { color: var(--text-2); font-size: var(--fs-sm); text-decoration: none; padding: 4px 8px; border-radius: var(--r-sm); }
-.top-link:hover { color: var(--text); background: var(--surface-2); }
 .top-tools {
 	flex-basis: 100%;
 	display: flex; flex-wrap: wrap; align-items: center; gap: 8px;
@@ -183,8 +181,7 @@ main > .msg { margin-left: max(0px, calc((100% - var(--column)) / 2)); margin-ri
 	.top { padding: 12px 24px; flex-wrap: nowrap; }
 	.top h1 { flex: none; order: 0; }
 	.top-tools { order: 1; flex: 1 1 auto; flex-basis: auto; margin-left: 16px; }
-	.top-link { order: 2; margin-left: auto; }
-	#settings { order: 3; }
+	#settings { order: 3; margin-left: auto; }
 	main { padding: 24px 24px; gap: 20px; }
 	.composer { padding: 8px 24px calc(24px + env(safe-area-inset-bottom)); }
 	.msg { max-width: 72%; }
@@ -560,3 +557,26 @@ textarea:focus { outline: none; }
 		content: ""; position: absolute; left: -9px; top: 4px; bottom: 4px; width: 1px; background: var(--line-strong);
 	}
 }
+
+/* Araçlar: upkeep (update, brain, training, disk, the classic editor) in one quiet menu that
+   opens under its button; the update dot shows on the button too. */
+.tools-menu-wrap { position: relative; }
+.tools-toggle { align-items: center; }
+.tools-toggle svg { width: 16px; height: 16px; transition: transform 0.15s var(--ease); }
+.tools-toggle[aria-expanded="true"] svg { transform: rotate(180deg); }
+.tools-menu {
+	position: absolute; z-index: 20; top: calc(100% + 8px); left: 0; min-width: 220px;
+	display: flex; flex-direction: column; gap: 2px; padding: 4px;
+	background: var(--surface); border: 1px solid var(--line-strong); border-radius: var(--r-lg);
+	box-shadow: var(--shadow-dialog);
+}
+.tools-menu[hidden] { display: none; }
+.tools-item {
+	position: relative; display: flex; align-items: baseline; gap: 8px; min-height: 36px; padding: 8px 12px;
+	border: 0; border-radius: var(--r-md); background: transparent; color: var(--text);
+	font-size: var(--fs-sm); text-align: left; text-decoration: none;
+}
+.tools-item[hidden] { display: none; }
+.tools-item:hover { background: var(--surface-2); }
+.tools-item .dot { position: static; width: 8px; height: 8px; border-radius: 50%; background: var(--accent); align-self: center; }
+@media (prefers-reduced-motion: reduce) { .tools-toggle svg { transition: none; } }

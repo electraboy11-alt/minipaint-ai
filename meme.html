@@ -11,7 +11,6 @@
 <body>
 	<header class="top">
 		<h1>Hombi Şop</h1>
-		<a class="top-link" href="index.html">Gelişmiş editör</a>
 		<button type="button" class="icon-btn" id="settings" aria-label="Ayarlar (backend adresi)">
 			<svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="12" r="3"/><path d="M19.4 15a1.7 1.7 0 0 0 .3 1.8l.1.1a2 2 0 1 1-2.8 2.8l-.1-.1a1.7 1.7 0 0 0-1.8-.3 1.7 1.7 0 0 0-1 1.5V21a2 2 0 1 1-4 0v-.1a1.7 1.7 0 0 0-1.1-1.5 1.7 1.7 0 0 0-1.8.3l-.1.1a2 2 0 1 1-2.8-2.8l.1-.1a1.7 1.7 0 0 0 .3-1.8 1.7 1.7 0 0 0-1.5-1H3a2 2 0 1 1 0-4h.1a1.7 1.7 0 0 0 1.5-1.1 1.7 1.7 0 0 0-.3-1.8l-.1-.1a2 2 0 1 1 2.8-2.8l.1.1a1.7 1.7 0 0 0 1.8.3H9a1.7 1.7 0 0 0 1-1.5V3a2 2 0 1 1 4 0v.1a1.7 1.7 0 0 0 1 1.5 1.7 1.7 0 0 0 1.8-.3l.1-.1a2 2 0 1 1 2.8 2.8l-.1.1a1.7 1.7 0 0 0-.3 1.8V9a1.7 1.7 0 0 0 1.5 1H21a2 2 0 1 1 0 4h-.1a1.7 1.7 0 0 0-1.5 1z"/></svg>
 		</button>
@@ -24,10 +23,18 @@
 					<option value="quality">Kaliteli</option>
 				</select>
 			</label>
-			<button type="button" class="update-btn" id="tune" hidden aria-describedby="tune-state">Eğitim <span class="brain-state" id="tune-state"></span></button>
-			<button type="button" class="update-btn" id="brain" hidden aria-describedby="brain-state">Beyin <span class="brain-state" id="brain-state">kapalı</span></button>
-			<button type="button" class="update-btn" id="disk" hidden>Disk</button>
-			<button type="button" class="update-btn" id="update" hidden>Güncelle<span class="dot" id="update-dot" hidden aria-hidden="true"></span></button>
+			<!-- Upkeep, used now and then: one quiet menu, so the name and the work lead (DESIGN.md). -->
+			<div class="tools-menu-wrap">
+				<button type="button" class="update-btn tools-toggle" id="tools-toggle" aria-expanded="false" aria-controls="tools-menu">Araçlar<span class="dot" id="tools-dot" hidden aria-hidden="true"></span>
+					<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M6 9l6 6 6-6"/></svg></button>
+				<div class="tools-menu" id="tools-menu" role="group" aria-label="Araçlar" hidden>
+					<button type="button" class="tools-item" id="update" hidden>Güncelle<span class="dot" id="update-dot" hidden aria-hidden="true"></span></button>
+					<button type="button" class="tools-item" id="brain" hidden aria-describedby="brain-state">Beyin <span class="brain-state" id="brain-state">kapalı</span></button>
+					<button type="button" class="tools-item" id="tune" hidden aria-describedby="tune-state">Eğitim <span class="brain-state" id="tune-state"></span></button>
+					<button type="button" class="tools-item" id="disk" hidden>Disk ve modeller</button>
+					<a class="tools-item" href="index.html">Gelişmiş editör</a>
+				</div>
+			</div>
 		</div>
 	</header>
 

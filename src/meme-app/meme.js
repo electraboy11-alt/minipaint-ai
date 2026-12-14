@@ -3874,3 +3874,34 @@ function showPairs() {
 		}
 	});
 }
+
+/* Araçlar: the upkeep buttons in one menu under the header. Each button keeps its own code (and
+ * shows itself when its backend answers); this only opens and closes the menu and repeats the
+ * update dot on the menu's button, in words for a screen reader too. */
+{
+	const toggle = $('tools-toggle');
+	const menu = $('tools-menu');
+	const open = (yes, focusBack = false) => {
+		menu.hidden = !yes;
+		toggle.setAttribute('aria-expanded', String(yes));
+		if (yes) /** @type {HTMLElement | null} */ (menu.querySelector(':scope > :not([hidden])'))?.focus();
+		else if (focusBack) toggle.focus();
+	};
+	toggle.addEventListener('click', () => open(menu.hidden));
+	// Escape closes it (not while one of its windows is open: Escape closes that window first).
+	document.addEventListener('keydown', (e) => {
+		if (e.key === 'Escape' && !menu.hidden && !document.querySelector('dialog[open]')) open(false, true);
+	});
+	// A click elsewhere closes it; its windows sit over it, so their clicks do not.
+	document.addEventListener('pointerdown', (e) => {
+		const t = /** @type {Node} */ (e.target);
+		if (!menu.hidden && !toggle.contains(t) && !menu.contains(t) && !document.querySelector('dialog[open]')) open(false);
+	});
+	const sync = () => {
+		const fresh = !$('update-dot').hidden && !$('update').hidden;
+		$('tools-dot').hidden = !fresh;
+		toggle.setAttribute('aria-label', fresh ? 'Araçlar, yeni sürüm var' : 'Araçlar');
+	};
+	new MutationObserver(sync).observe(menu, { attributes: true, subtree: true, attributeFilter: ['hidden'] });
+	sync();
+}
