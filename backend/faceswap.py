@@ -1910,10 +1910,7 @@ def _fill_far_side(placed: Any, image: Any, points: Any, landing: Any, target_kp
     if points is None or landing is None or target_kps is None:
         return placed, none
     t_src = turn(points)
-    try:
-        most = float(os.environ.get("LOCAL_FAR_SIDE", "") or (FAR_SIDE if most is None else most))
-    except ValueError:
-        most = FAR_SIDE if most is None else most
+    most = far_side_amount("LOCAL_FAR_SIDE", FAR_SIDE) if most is None else min(1.0, max(0.0, float(most)))
     amount = float(np.clip((abs(t_src) - abs(turn(target_kps))) / 0.3, 0, 1)) * most
     if amount < 0.05:
         return placed, none
@@ -1946,13 +1943,27 @@ def _fill_far_side(placed: Any, image: Any, points: Any, landing: Any, target_kp
     return (placed * (1 - weight[..., None]) + mirrored * weight[..., None]).round().astype(np.uint8), weight
 
 
-# How much of a hidden side is taken from the other side, at most (see _fill_far_side);
-# LOCAL_FAR_SIDE=0 turns it off. It mends the look (no room where a cheek should be) more than
+def far_side_amount(name: str, default: float) -> float:
+    """How much of a hidden side is filled (0..1), as the setting `name` asks; `default` when
+    it is not set or not a number. Held to 0..1: above 1 the mirrored side was blended past
+    itself (its colours pushed beyond both sides'), below 0 the other way."""
+    import math
+
+    raw = os.environ.get(name, "").strip()
+    try:
+        value = float(raw) if raw else default
+    except ValueError:
+        value = default
+    return min(1.0, max(0.0, value)) if math.isfinite(value) else default
+
+
+# How much of a hidden side is taken from the other side, at most (see _fill_far_side), in
+# "paste"; LOCAL_FAR_SIDE=0 turns it off there (the head swap has its own, HEAD_FAR_SIDE). It mends the look (no room where a cheek should be) more than
 # the likeness: faces are not quite symmetric, and on a meme looking to the front, ArcFace read
 # the head 0.63 alike to another photo of the person with it, 0.68 without.
 FAR_SIDE = 1.0
 # The head swap keeps the head as its photo shows it (the user's choice): nothing filled
-# unless LOCAL_FAR_SIDE asks for it.
+# unless LOCAL_HEAD_FAR_SIDE (0..1) or the caller (head's far_side) asks for it.
 HEAD_FAR_SIDE = 0.0
 
 
@@ -2166,8 +2177,8 @@ def _adjusted(adjust: dict[str, float] | None) -> Any:
 
 def head(target: Image.Image, source: Image.Image, everyone: bool = False,
          clear: Callable[[Any, Any], Any] | None = None, person: str | None = None,
-         source_person: str | None = None, adjust: dict[str, float] | None = None
-         ) -> tuple[Image.Image, Image.Image, Image.Image, Image.Image]:
+         source_person: str | None = None, adjust: dict[str, float] | None = None,
+         far_side: float | None = None) -> tuple[Image.Image, Image.Image, Image.Image, Image.Image]:
     """`target` with the head of the person in `source` (hair and face, its own pixels) on its
     biggest head (or the one at `person`), or every head with `everyone`. First the old head is taken away: the head,
     down to under the chin (a beard), is cleared: filled from the room around it, and under
@@ -2178,12 +2189,14 @@ def head(target: Image.Image, source: Image.Image, everyone: bool = False,
     not show is filled from its other side (_fill_far_side). Returns the picture, where the
     new head is, what was cleared and where a side was filled (white).
     adjust: the user's own fit (see ADJUST): x, y moved by that share of the face's size
-    (right, down), scale, angle in degrees (clockwise)."""
+    (right, down), scale, angle in degrees (clockwise). far_side: how much of a side the photo
+    does not show is filled (0..1); None: LOCAL_HEAD_FAR_SIDE, else HEAD_FAR_SIDE (off)."""
     import cv2
     import numpy as np
 
     import faces
 
+    fill = far_side_amount("LOCAL_HEAD_FAR_SIDE", HEAD_FAR_SIDE) if far_side is None else far_side
     src_face, targets = _faces(target, source, person, source_person)
     kps = src_face.get("kps")
     if kps is None:
@@ -2210,7 +2223,7 @@ def head(target: Image.Image, source: Image.Image, everyone: bool = False,
         whole = from_frame @ to_frame  # source -> target
         placed = cv2.warpAffine(image, whole[:2], (w, h), flags=cv2.INTER_LANCZOS4, borderMode=cv2.BORDER_REFLECT)
         landing = np.asarray(points, np.float64) @ whole[:2, :2].T + whole[:2, 2]
-        placed, filled = _fill_far_side(placed, image, points, landing, face["kps"], HEAD_FAR_SIDE)
+        placed, filled = _fill_far_side(placed, image, points, landing, face["kps"], fill)
         new = cv2.warpAffine(_head_area(cv2.warpAffine(mask_src, to_frame[:2], frame, flags=cv2.INTER_NEAREST)),
                              from_frame[:2], (w, h), flags=cv2.INTER_LINEAR)
         new = cv2.erode((new > 127).astype(np.uint8) * 255, np.ones((3, 3), np.uint8))  # no halo of the old background

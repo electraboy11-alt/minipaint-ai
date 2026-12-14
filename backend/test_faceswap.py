@@ -1013,3 +1013,47 @@ def test_the_hair_is_sized_by_the_faces_widths_too_but_only_a_little():
     mp.setattr(faceswap, "_part_in_photo", lambda *a: None)
     assert faceswap.face_width(rgb, kps) is None  # no model: not guessed
     mp.undo()
+
+
+def test_the_far_side_settings_are_held_to_0_to_1_and_paste_and_head_each_read_their_own(monkeypatch):
+    import cv2
+
+    import faces
+
+    for raw, want in (("5", 1.0), ("-1", 0.0), ("0.3", 0.3), ("abc", 0.6), ("", 0.6), ("nan", 0.6)):
+        monkeypatch.setenv("LOCAL_X", raw)
+        assert faceswap.far_side_amount("LOCAL_X", 0.6) == want, raw
+
+    # Paste (most not given) reads LOCAL_FAR_SIDE only: off there, nothing filled, whatever
+    # the head swap's setting; and asked for more than all, no more than all.
+    image = np.full((300, 300, 3), 20, np.uint8)
+    cv2.ellipse(image, (140, 160), (60, 80), 0, 0, 360, (200, 150, 120), -1)
+    image[:, 190:] = 20
+    points = [[110, 130], [165, 130], [170, 165], [118, 200], [160, 200]]
+    front = [[110, 130], [170, 130], [140, 165], [115, 200], [165, 200]]
+    monkeypatch.setenv("LOCAL_FAR_SIDE", "0")
+    monkeypatch.setenv("LOCAL_HEAD_FAR_SIDE", "1")
+    out, filled = faceswap._fill_far_side(image.copy(), image, points, points, front)
+    assert (out == image).all() and not filled.any()
+    full, _ = faceswap._fill_far_side(image.copy(), image, points, points, front, 1.0)
+    over, _ = faceswap._fill_far_side(image.copy(), image, points, points, front, 5.0)
+    assert (over == full).all()
+
+    # The head swap reads LOCAL_HEAD_FAR_SIDE only (off by default), or what it is given.
+    turned = face_at(100, 100, 112)
+    turned["kps"][2][0] += 25
+    source, target = Image.new("RGB", (400, 400), (200, 150, 120)), Image.new("RGB", (600, 400), (200, 150, 120))
+    monkeypatch.setattr(faces, "find", lambda img: [turned] if img.size == source.size else [face_at(250, 100, 112)])
+    monkeypatch.setattr(faces, "person_mask", lambda img, grow=0: Image.new("L", img.size, 255))
+    asked = []
+    monkeypatch.setattr(faceswap, "_fill_far_side", lambda placed, image, points, landing, kps, most=None: (
+        asked.append(most) or placed, np.zeros(placed.shape[:2], np.float32)))
+    monkeypatch.setenv("LOCAL_FAR_SIDE", "1")
+    monkeypatch.delenv("LOCAL_HEAD_FAR_SIDE")
+    faceswap.head(target, source)
+    monkeypatch.setenv("LOCAL_HEAD_FAR_SIDE", "0.5")
+    faceswap.head(target, source)
+    faceswap.head(target, source, far_side=0.7)
+    monkeypatch.setenv("LOCAL_HEAD_FAR_SIDE", "3")
+    faceswap.head(target, source)
+    assert asked == [0.0, 0.5, 0.7, 1.0]  # paste's setting does not turn it on in the head swap
