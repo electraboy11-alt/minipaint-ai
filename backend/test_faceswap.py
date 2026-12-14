@@ -7,6 +7,7 @@ import pytest
 from PIL import Image, ImageDraw
 
 import faceswap
+import fetch
 
 np = pytest.importorskip("numpy")
 pytest.importorskip("cv2")
@@ -114,10 +115,64 @@ def test_a_download_with_the_wrong_checksum_is_not_kept(tmp_path, monkeypatch):
         def __exit__(self, *a):
             return False
 
-    monkeypatch.setattr(faceswap.urllib.request, "urlopen", lambda req, timeout: Answer(b"bad"))
+    monkeypatch.setattr(fetch.urllib.request, "urlopen", lambda req, timeout: Answer(b"bad"))
     with pytest.raises(faceswap.SwapError, match="bozuk"):
         faceswap.download()
     assert list(tmp_path.iterdir()) == [] and faceswap.missing() == ["swapper"]
+
+
+def test_a_broken_download_is_tried_again_carried_on_and_told_in_percent(tmp_path, monkeypatch):
+    import hashlib
+
+    data = bytes(range(256)) * 40  # 10240 bytes
+    monkeypatch.setattr(faceswap, "DIR", str(tmp_path))
+    monkeypatch.setattr(faceswap, "MODELS", {"swapper": ("s.onnx", hashlib.sha256(data).hexdigest(), len(data))})
+    monkeypatch.setattr(fetch, "CHUNK", 1024)
+    waits = []
+    monkeypatch.setattr(fetch.time, "sleep", waits.append)
+    asked = []
+
+    class Answer(io.BytesIO):
+        def __init__(self, body, status, cut=None):
+            super().__init__(body)
+            self.status, self.cut = status, cut
+
+        def read(self, n=-1):
+            if self.cut is not None and self.tell() >= self.cut:
+                raise ConnectionResetError("cut")
+            return super().read(n)
+
+        def __enter__(self):
+            return self
+
+        def __exit__(self, *a):
+            return False
+
+    def urlopen(req, timeout):
+        start = int((req.get_header("Range") or "bytes=0-")[6:-1])
+        asked.append(start)
+        if len(asked) == 1:
+            return Answer(data, 200, cut=4096)  # the connection breaks after 4 KB
+        if len(asked) == 2:
+            raise TimeoutError("no answer")
+        return Answer(data[start:], 206)
+
+    monkeypatch.setattr(fetch.urllib.request, "urlopen", urlopen)
+    notes = []
+    faceswap.download(notes.append)
+    assert (tmp_path / "s.onnx").read_bytes() == data and not (tmp_path / "s.onnx.part").exists()
+    assert asked == [0, 4096, 4096]  # carried on from what was already here
+    assert waits and waits[1] > waits[0]  # waited longer before each next try
+    percents = [int(n.rsplit("%", 1)[1]) for n in notes if "%" in n]
+    assert percents == sorted(percents) and percents[-1] == 100
+
+    # Every try broken: said plainly, and the part kept for the next time.
+    (tmp_path / "s.onnx").unlink()
+    asked.clear()
+    monkeypatch.setattr(fetch.urllib.request, "urlopen", lambda req, timeout: Answer(data, 200, cut=2048))
+    with pytest.raises(faceswap.SwapError, match="indirilemedi"):
+        faceswap.download()
+    assert (tmp_path / "s.onnx.part").exists() and not (tmp_path / "s.onnx").exists()
 
 
 def test_a_face_put_on_as_it_is_changes_only_the_face(monkeypatch):

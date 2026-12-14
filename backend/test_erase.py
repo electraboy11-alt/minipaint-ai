@@ -62,3 +62,35 @@ def test_only_the_erased_part_changes(monkeypatch):
     assert (out[far] == before[far]).all()  # untouched, pixel for pixel
     with pytest.raises(erase.EraseError):
         erase.erase(img, Image.new("L", img.size))
+
+
+def test_the_erase_model_is_fetched_the_same_careful_way(tmp_path, monkeypatch):
+    # A broken connection tried again; a file with the wrong checksum not kept, said plainly.
+    import io
+
+    import fetch
+
+    monkeypatch.setattr(erase, "DIR", str(tmp_path))
+    monkeypatch.setattr(erase, "MODEL", ("l.onnx", "0" * 64, 3, "https://example.invalid/"))
+    monkeypatch.setattr(fetch.time, "sleep", lambda s: None)
+    tries = []
+
+    class Answer(io.BytesIO):
+        status = 200
+
+        def __enter__(self):
+            return self
+
+        def __exit__(self, *a):
+            return False
+
+    def urlopen(req, timeout):
+        tries.append(1)
+        if len(tries) == 1:
+            raise TimeoutError("no answer")
+        return Answer(b"bad")
+
+    monkeypatch.setattr(fetch.urllib.request, "urlopen", urlopen)
+    with pytest.raises(erase.EraseError, match="bozuk"):
+        erase.download()
+    assert len(tries) == 2 and list(tmp_path.iterdir()) == []

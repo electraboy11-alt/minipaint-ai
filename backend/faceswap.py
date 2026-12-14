@@ -24,13 +24,13 @@ face is turned upright and scaled to the size the models were trained on, by tho
 
 from __future__ import annotations
 
-import hashlib
 import importlib.util
 import os
-import urllib.request
 from typing import Any, Callable, NamedTuple
 
 from PIL import Image
+
+import fetch
 
 DIR = os.path.join(os.path.dirname(os.path.abspath(__file__)), "models")
 ASSETS = "https://github.com/facefusion/facefusion-assets/releases/download/models-3.0.0/"
@@ -81,28 +81,13 @@ def download(note: Callable[[str], None] | None = None, kinds: list[str] | None 
         name, sha, size, *where = {**MODELS, **EXTRA}[kind]
         if note:
             note(f"{name} ({size // 1_000_000} MB, bir kez indirilir)")
-        part = path(kind) + ".part"
-        digest = hashlib.sha256()
         try:
-            req = urllib.request.Request((where[0] if where else ASSETS) + name, headers={"User-Agent": "meme-atolyesi"})
-            with urllib.request.urlopen(req, timeout=60) as r, open(part, "wb") as out:
-                while chunk := r.read(1 << 20):
-                    digest.update(chunk)
-                    out.write(chunk)
-        except OSError as e:
-            _remove(part)
+            fetch.fetch((where[0] if where else ASSETS) + name, path(kind), sha, size, note)
+        except fetch.FetchError as e:
+            if e.broken:
+                raise SwapError("indirilen yüz değiştirme modeli bozuk çıktı; yeniden dene") from e
             raise SwapError(f"yüz değiştirme modeli indirilemedi; internet bağlantını kontrol et ({e})") from e
-        if digest.hexdigest() != sha:
-            _remove(part)
-            raise SwapError("indirilen yüz değiştirme modeli bozuk çıktı; yeniden dene")
-        os.replace(part, path(kind))
 
-
-def _remove(file: str) -> None:
-    try:
-        os.remove(file)
-    except OSError:
-        pass
 
 
 def _cores() -> int:
