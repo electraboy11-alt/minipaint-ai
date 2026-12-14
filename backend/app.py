@@ -966,6 +966,13 @@ def disk_report() -> dict[str, Any]:
     return disk.report()
 
 
+@app.get("/api/models/status")
+def models_status() -> dict[str, Any]:
+    """Which models are on this computer, which are missing or half downloaded (see disk.py);
+    names and sizes only."""
+    return disk.models_status()
+
+
 @app.post("/api/disk/clean")
 def disk_clean(request: Request) -> dict[str, Any]:
     """Takes away download leftovers, old model revisions and full-size copies (see disk.py)."""

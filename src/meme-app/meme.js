@@ -3270,6 +3270,45 @@ loadTools();
 		}
 	}
 
+	/** Which models are here (backend /api/models/status): ready, missing, half downloaded. */
+	function renderStatus(st) {
+		const list = $('model-status');
+		list.replaceChildren();
+		$('model-status-title').hidden = !st;
+		if (!st) return;
+		const tag = (words) => {
+			const t = document.createElement('span');
+			t.className = 'disk-tag';
+			t.textContent = words;
+			return t;
+		};
+		for (const f of st.files || []) {
+			const words = f.state === 'ready' ? 'hazır'
+				: f.state === 'partial' ? 'yarım kaldı' + (f.percent != null ? ' (%' + f.percent + ')' : '') + ', kaldığı yerden iner'
+				: f.state === 'wrong_size' ? 'boyutu tutmuyor, kullanınca yeniden iner'
+				: f.bundled ? 'eksik: uygulamayla gelir, Güncelle ile düzelir' : 'ilk kullanımda iner';
+			const li = document.createElement('li');
+			const name = document.createElement('span');
+			name.textContent = f.label;
+			const size = document.createElement('span');
+			size.className = 'disk-size';
+			// A small file is not "0 MB"; one not here yet shows what it will take.
+			size.textContent = f.bytes != null ? (f.bytes < 1024 ** 2 ? '1 MB altı' : mb(f.bytes)) : f.expected ? '≈ ' + mb(f.expected) : '';
+			li.append(name, tag(words), size);
+			list.append(li);
+		}
+		for (const m of st.hf || []) {
+			const li = document.createElement('li');
+			const name = document.createElement('span');
+			name.textContent = m.label + ' · ' + m.id;
+			const size = document.createElement('span');
+			size.className = 'disk-size';
+			size.textContent = m.bytes != null ? mb(m.bytes) : '';
+			li.append(name, tag(m.present ? 'hazır' : 'indirilmemiş'), size);
+			list.append(li);
+		}
+	}
+
 	async function remove(id, b) {
 		if (!confirm(id + ' silinsin mi? Uygulama bu modeli kullanmıyor; gerekirse yeniden indirilebilir.')) return;
 		b.disabled = true;
@@ -3287,9 +3326,14 @@ loadTools();
 		text.textContent = 'Bakılıyor… (büyük klasörlerde biraz sürebilir)';
 		items.replaceChildren();
 		models.replaceChildren();
+		renderStatus(null);
 		clean.hidden = true;
 		dialog.showModal();
 		render(await call('/api/disk'));
+		// An older backend has no status: the list stays hidden, the cleaning still works.
+		let st = null;
+		try { const r = await fetch(backendUrl() + '/api/models/status'); st = r.ok ? await r.json() : null; } catch (e) { st = null; }
+		renderStatus(st);
 	});
 	$('disk-cancel').addEventListener('click', () => { dialog.close(); button.focus(); });
 	$('disk-form').addEventListener('submit', (e) => e.preventDefault());

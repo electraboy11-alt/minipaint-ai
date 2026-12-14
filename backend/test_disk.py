@@ -80,3 +80,45 @@ def test_the_app_leftovers_go_but_the_current_icon_stays(cache, tmp_path):
     (tmp_path / ".app-icon-2.ico").write_bytes(b"new")
     disk.clean()
     assert sorted(p.name for p in tmp_path.iterdir() if p.is_file()) == [".app-icon-2.ico"]
+
+
+def test_the_models_status_tells_ready_missing_half_downloaded_and_wrong_size(cache, tmp_path, monkeypatch):
+    here = tmp_path / "models"
+    here.mkdir()
+    (here / "ok.onnx").write_bytes(b"x" * 10)
+    (here / "half.onnx.part").write_bytes(b"x" * 25)
+    (here / "short.onnx").write_bytes(b"x" * 3)
+    monkeypatch.setattr(disk, "model_files", lambda: [
+        ("ok", "Hazır olan", str(here / "ok.onnx"), 10, False),
+        ("half", "Yarım kalan", str(here / "half.onnx"), 100, False),
+        ("short", "Eksik inen", str(here / "short.onnx"), 10, False),
+        ("gone", "Hiç inmemiş", str(here / "gone.onnx"), 10, False),
+        ("shipped", "Uygulamayla gelen", str(here / "shipped.onnx"), None, True),
+    ])
+    import local_ai
+
+    put(cache, local_ai.POSE_MODEL, "c1", {"model.safetensors": 40})
+    state = disk.models_status()
+    files = {f["key"]: f for f in state["files"]}
+    assert files["ok"]["state"] == "ready" and files["ok"]["bytes"] == 10
+    assert files["half"]["state"] == "partial" and 0 < files["half"]["percent"] < 100
+    assert files["short"]["state"] == "wrong_size"
+    assert files["gone"]["state"] == "missing" and files["gone"]["bytes"] is None
+    assert files["shipped"]["state"] == "missing" and files["shipped"]["bundled"]
+    hf = {m["id"]: m for m in state["hf"]}
+    assert hf[local_ai.POSE_MODEL]["present"] and hf[local_ai.POSE_MODEL]["bytes"] >= 40
+    assert not hf[local_ai.CONTROLNET_MODEL]["present"]
+    # No fill-in model here: only the best one is asked for, one is enough.
+    fills = [m for m in hf if m in local_ai.inpaint_models()]
+    assert fills == [local_ai.inpaint_models()[0]]
+    # Never more than names, sizes and states: no path leaves the computer's own folders.
+    assert all("/" not in f["file"] for f in state["files"])
+
+
+def test_the_real_model_list_names_every_file_the_app_fetches():
+    import erase
+    import faceswap
+
+    paths = {p for _, _, p, _, _ in disk.model_files()}
+    assert erase.path() in paths
+    assert {faceswap.path(k) for k in {**faceswap.MODELS, **faceswap.EXTRA}} <= paths

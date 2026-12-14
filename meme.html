@@ -265,12 +265,14 @@
 
 	<dialog class="painter" id="disk-dialog" aria-labelledby="disk-title">
 		<form method="dialog" id="disk-form">
-			<h2 id="disk-title">Disk temizliği</h2>
+			<h2 id="disk-title">Disk ve modeller</h2>
 			<p class="painter-help">Yapay zekâ indirmelerinin bilgisayarda bıraktıkları. <b>Temizle</b> yalnızca yeniden indirilebilen ya da hiç okunmayan dosyaları siler: indirme artıkları, modellerin eski sürümleri, fp16 kopyası olan büyük dosyalar ve uygulamanın kendi artıkları. Uygulamanın kullandığı modeller silinmez; fotoğrafların ve ayarların silinmez.</p>
 			<p class="painter-help" id="disk-text" role="status">Bakılıyor…</p>
 			<ul class="disk-list" id="disk-items"></ul>
 			<h3 class="disk-sub" id="disk-models-title" hidden>İndirilmiş modeller</h3>
 			<ul class="disk-list" id="disk-models" aria-labelledby="disk-models-title"></ul>
+			<h3 class="disk-sub" id="model-status-title" hidden>Uygulamanın modelleri</h3>
+			<ul class="disk-list" id="model-status" aria-labelledby="model-status-title"></ul>
 			<div class="painter-tools">
 				<span class="spacer"></span>
 				<button type="button" id="disk-cancel">Kapat</button>

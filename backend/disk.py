@@ -58,21 +58,32 @@ def card_name() -> str:
         return ""
 
 
-def used_models(cached: set[str]) -> set[str]:
-    """The Hugging Face repositories the app reads on this computer."""
+def model_uses(cached: set[str]) -> dict[str, str]:
+    """The Hugging Face repositories the app reads on this computer, each with what it is for.
+    The fill-in model: the best one here (the app takes the first it has), else all of them."""
     import local_ai
     import meaning
 
-    used = {local_ai.CONTROLNET_MODEL, local_ai.POSE_MODEL, local_ai.FACE_ID[0], local_ai.edit_model(),
-            local_ai.translate_model(),
-            meaning.MODEL}
+    uses = {
+        local_ai.CONTROLNET_MODEL: "Çizgileri koruma (ControlNet Canny)",
+        local_ai.POSE_MODEL: "Duruşu koruma (ControlNet OpenPose)",
+        local_ai.FACE_ID[0]: "Kişiye benzetme (IP-Adapter FaceID)",
+        local_ai.edit_model(): "Bütün resmi değiştirme",
+        local_ai.translate_model(): "Türkçeden çeviri",
+        meaning.MODEL: "Mesajın anlamı",
+    }
     gen = os.environ.get("LOCAL_GEN_MODEL", "").strip()
     mem = card_memory_gb()
-    used.add(gen or ("stabilityai/sdxl-turbo" if mem >= 6 else "stabilityai/sd-turbo"))
-    # The fill-in model: the best one here (the app takes the first it has), else all of them.
+    uses.setdefault(gen or ("stabilityai/sdxl-turbo" if mem >= 6 else "stabilityai/sd-turbo"), "Yeni resim çizme")
     here = [m for m in local_ai.inpaint_models() if m in cached]
-    used.update(here[:1] or local_ai.inpaint_models())
-    return used
+    for m in here[:1] or local_ai.inpaint_models():
+        uses.setdefault(m, "Yeniden çizme (doldurma)")
+    return uses
+
+
+def used_models(cached: set[str]) -> set[str]:
+    """The Hugging Face repositories the app reads on this computer."""
+    return set(model_uses(cached))
 
 
 def _size(path: str) -> int:
@@ -264,3 +275,65 @@ def delete_model(repo_id: str) -> int:
     size = repo.size_on_disk
     shutil.rmtree(repo.repo_path, ignore_errors=True)
     return size
+
+
+def model_files() -> list[tuple[str, str, str, int | None, bool]]:
+    """The model files the app keeps in backend/models: (key, what it is for, path, expected
+    size or None, comes with the app). The others are fetched on first use (fetch.py)."""
+    import erase
+    import faces
+    import faceswap
+    import upscale
+
+    def swap(key: str, label: str) -> tuple[str, str, str, int | None, bool]:
+        return (key, label, faceswap.path(key), {**faceswap.MODELS, **faceswap.EXTRA}[key][2], False)
+
+    return [
+        ("faces", "Yüz bulma (YuNet)", faces.MODEL, None, True),
+        ("people", "Kişi bulma (PP-HumanSeg)", faces.PERSON_MODEL, None, True),
+        ("upscale", "Netleştirme (Real-ESRGAN)", upscale.MODEL, None, True),
+        swap("swapper", "Yüz değiştirme (inswapper)"),
+        swap("identity", "Yüz kimliği (ArcFace)"),
+        swap("points", "Yüz noktaları (2DFAN4)"),
+        swap("parsing", "Yüz bölgeleri (BiSeNet)"),
+        swap("occlusion", "Yüzün önündekiler (XSeg)"),
+        swap("judge", "İkinci benzerlik ölçümü (SFace)"),
+        ("erase", "Yazı ve nesne silme (LaMa)", erase.path(), erase.MODEL[2], False),
+    ]
+
+
+def models_status() -> dict[str, Any]:
+    """Which of the models the app reads are on this computer, nothing loaded and nothing read
+    but file sizes (no checksum: that is done when a file is fetched).
+    files: {key, label, file, state, bytes, expected, percent, bundled}; state "ready", "missing",
+    "partial" (a download stopped half way, `percent` of it there; fetch.py carries on from it) or
+    "wrong_size" (not the size it should be: fetched again on use). hf: {id, label, present, bytes}
+    for the Hugging Face models (only the best fill-in model when none is here: one is enough)."""
+    files = []
+    for key, label, path, expected, bundled in model_files():
+        part = path + ".part"
+        size: int | None = None
+        percent = None
+        if os.path.isfile(path):
+            size = os.path.getsize(path)
+            state = "ready" if expected is None or size == expected else "wrong_size"
+        elif os.path.isfile(part):
+            state = "partial"
+            size = os.path.getsize(part)
+            percent = min(99, int(size * 100 / expected)) if expected else None
+        else:
+            state = "missing"
+        files.append({"key": key, "label": label, "file": os.path.basename(path), "state": state,
+                      "bytes": size, "expected": expected, "percent": percent, "bundled": bundled})
+    scan = _scan()
+    repos = {r.repo_id: r for r in (scan.repos if scan else ())}
+    uses = model_uses(set(repos))
+    import local_ai
+
+    fills = [m for m in local_ai.inpaint_models() if m in uses]
+    if not any(m in repos for m in fills):
+        for m in fills[1:]:
+            uses.pop(m, None)
+    hf = [{"id": rid, "label": label, "present": rid in repos, "bytes": repos[rid].size_on_disk if rid in repos else None}
+          for rid, label in uses.items()]
+    return {"files": files, "hf": hf}
