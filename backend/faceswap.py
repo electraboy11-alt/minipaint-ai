@@ -650,11 +650,50 @@ def hair_in(photo: Image.Image, long: bool = False) -> tuple[Any, Any, Any] | No
     return rgb, hair, np.array(face["kps"], dtype=np.float64)
 
 
-def _hair_matrix(src_hair: Any, src_kps: Any, kps: Any) -> Any:
+# The hair's size from the faces' heights (eyes to mouth), moved at most this share towards
+# what their widths say (cheek to cheek, face_width): a head nodding (pitch) shortens its face
+# and shrank or grew the hair with it; a narrower or wider face than the hair's own took a
+# head-sized hair the wrong size. Narrow: widths also shrink as a head turns.
+HAIR_WIDE = 0.15
+
+
+def face_width(rgb: Any, kps: Any) -> float | None:
+    """How wide the face at kps is (pixels), cheek to cheek between the eyes and the mouth,
+    across the face (its skin, BiSeNet); None without the model or too little skin."""
+    import numpy as np
+
+    skin = _part_in_photo(rgb, kps, SKIN_LABEL)
+    if skin is None:
+        return None
+    eyes, up, right, height = _face_frame(kps)
+    ys, xs = np.nonzero(skin)
+    rel = np.stack([xs - eyes[0], ys - eyes[1]], 1)
+    u = rel @ up
+    band = (u < 0) & (u > -height)  # between the eyes and the mouth: the cheeks, not the neck
+    if np.count_nonzero(band) < 50:
+        return None
+    a = rel[band] @ right
+    width = float(np.percentile(a, 97) - np.percentile(a, 3))
+    return width if width > height * 0.5 else None
+
+
+def _hair_scale(s_height: float, t_height: float, widths: tuple[float | None, float | None] | None) -> float:
+    """The hair's scale: by the faces' heights, moved towards their widths' ratio by no more
+    than HAIR_WIDE either way."""
+    import numpy as np
+
+    scale = t_height / s_height
+    if widths is None or widths[0] is None or widths[1] is None or widths[0] <= 0:
+        return scale
+    by_width = widths[1] / widths[0]
+    return float(np.clip(np.sqrt(scale * by_width), scale * (1 - HAIR_WIDE), scale * (1 + HAIR_WIDE)))
+
+
+def _hair_matrix(src_hair: Any, src_kps: Any, kps: Any, widths: tuple[float | None, float | None] | None = None) -> Any:
     """2x3: the hair's photo -> this one. Sized and turned by the faces' height (eyes to
-    mouth), and the hair's middle (above the eyes) put over this face's middle: lined up by
-    the eyes alone, a head turned in a selfie (to the phone) took its hair a face's width
-    to the side."""
+    mouth; with their widths, see _hair_scale), and the hair's middle (above the eyes) put over
+    this face's middle: lined up by the eyes alone, a head turned in a selfie (to the phone)
+    took its hair a face's width to the side."""
     import numpy as np
 
     s_eyes, s_up, s_right, s_height = _face_frame(src_kps)
@@ -664,7 +703,7 @@ def _hair_matrix(src_hair: Any, src_kps: Any, kps: Any) -> Any:
     top = rel[rel @ s_up > 0]
     middle = float(np.median((top if len(top) else rel) @ s_right))
     anchor = s_eyes + s_right * middle
-    scale = t_height / s_height
+    scale = _hair_scale(s_height, t_height, widths)
     # Rotation taking the hair photo's up to this face's up.
     cos, sin = float(s_up @ t_up), float(s_up[0] * t_up[1] - s_up[1] * t_up[0])
     rot = scale * np.array([[cos, -sin], [sin, cos]])
@@ -688,14 +727,16 @@ def old_face_kps(photo: Image.Image, head: Head) -> Any | None:
     return np.array(face["kps"], dtype=np.float64)
 
 
-def placed_hair(hair: tuple[Any, Any, Any], kps: Any, size: tuple[int, int]) -> Any:
+def placed_hair(hair: tuple[Any, Any, Any], kps: Any, size: tuple[int, int], photo: Image.Image | None = None) -> Any:
     """Where put_hair puts the hair of `hair` (hair_in) on the face at kps, all of it (bool,
-    `size` = (width, height)): before it is kept off the face."""
+    `size` = (width, height)): before it is kept off the face. photo: the picture the face is
+    in (its width read as put_hair reads it); without it, by the faces' heights alone."""
     import cv2
     import numpy as np
 
-    _, src_hair, src_kps = hair
-    m = _hair_matrix(src_hair, src_kps, kps)
+    src, src_hair, src_kps = hair
+    widths = None if photo is None else (face_width(src, src_kps), face_width(np.asarray(photo.convert("RGB")), kps))
+    m = _hair_matrix(src_hair, src_kps, kps, widths)
     return cv2.warpAffine(src_hair.astype(np.uint8) * 255, m, size, flags=cv2.INTER_LINEAR, borderValue=0) > 127
 
 
@@ -807,7 +848,7 @@ def put_hair(picture: Image.Image, photo: Image.Image, hair: tuple[Any, Any, Any
     if kps is None:
         return None
     span = max(4.0, float(np.linalg.norm(kps[1] - kps[0])))
-    m = _hair_matrix(src_hair, src_kps, kps)
+    m = _hair_matrix(src_hair, src_kps, kps, (face_width(src, src_kps), face_width(old, kps)))
     size = (picture.width, picture.height)
     moved = cv2.warpAffine(src, m, size, flags=cv2.INTER_LINEAR, borderMode=cv2.BORDER_REFLECT).astype(np.float32)
     on = cv2.warpAffine(src_hair.astype(np.uint8) * 255, m, size, flags=cv2.INTER_LINEAR, borderValue=0) > 127

@@ -985,3 +985,31 @@ def test_hair_goes_only_on_a_face_looking_the_same_way_as_its_own():
     assert faceswap.hair_turned_away(turned(0.6), front)  # far apart
     big = front * 3  # the same faces at another size: the same answer
     assert faceswap.hair_turned_away(turned(0.36) * 3, turned(-0.23) * 3) and not faceswap.hair_turned_away(big, big)
+
+
+def test_the_hair_is_sized_by_the_faces_widths_too_but_only_a_little():
+    assert faceswap._hair_scale(50, 100, None) == 2  # by the heights alone
+    assert faceswap._hair_scale(50, 100, (40, None)) == 2  # a width not read: as before
+    assert faceswap._hair_scale(50, 100, (40, 80)) == pytest.approx(2)  # widths agree
+    wider = faceswap._hair_scale(50, 100, (40, 100))  # this face wider than the heights say
+    assert 2 < wider <= 2 * (1 + faceswap.HAIR_WIDE) + 1e-9
+    assert faceswap._hair_scale(50, 100, (40, 10)) >= 2 * (1 - faceswap.HAIR_WIDE) - 1e-9  # never far
+
+    face = face_at(100, 100, 112)
+    kps = np.array(face["kps"])
+    rgb = np.zeros((400, 400, 3), np.uint8)
+    skin = np.zeros((400, 400), bool)
+    skin[90:240, 110:200] = True
+
+    def parts(rgb, k, label):
+        return skin.copy() if label == faceswap.SKIN_LABEL else None
+
+    import pytest as _pytest
+    mp = _pytest.MonkeyPatch()
+    mp.setattr(faceswap, "_part_in_photo", parts)
+    narrow = faceswap.face_width(rgb, kps)
+    skin[90:240, 90:220] = True
+    assert narrow is not None and faceswap.face_width(rgb, kps) > narrow  # wider cheeks read wider
+    mp.setattr(faceswap, "_part_in_photo", lambda *a: None)
+    assert faceswap.face_width(rgb, kps) is None  # no model: not guessed
+    mp.undo()

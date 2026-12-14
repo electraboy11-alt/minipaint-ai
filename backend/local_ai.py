@@ -1839,7 +1839,7 @@ def _hair_watch(picture: Image.Image, hair: Any, heads: list[Any]) -> list[Any]:
             kps = faceswap.old_face_kps(picture, head)
             if kps is None:
                 continue
-            placed = faceswap.placed_hair(hair, kps, picture.size)
+            placed = faceswap.placed_hair(hair, kps, picture.size, picture)
             old = faceswap.hair_mask(picture, kps)
             _note(f"hair {n}: pose {_numbers(faceswap.hair_pose(src_kps, kps))}")
             if old is not None:

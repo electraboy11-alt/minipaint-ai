@@ -1724,7 +1724,7 @@ def test_the_hair_is_measured_at_each_step_in_numbers_only_and_a_failed_measure_
     lines = []
     monkeypatch.setattr(local_ai, "_note", lines.append)
     monkeypatch.setattr(faceswap, "old_face_kps", lambda pic, head: kps)
-    monkeypatch.setattr(faceswap, "placed_hair", lambda hair, k, size: old)
+    monkeypatch.setattr(faceswap, "placed_hair", lambda hair, k, size, photo=None: old)
     monkeypatch.setattr(faceswap, "hair_mask", lambda pic, k: old)
     head = faceswap.Head(None, Image.new("L", photo.size, 255), photo, None)
     watch = local_ai._hair_watch(photo, (None, old, kps), [head])
