@@ -8,7 +8,7 @@ import { LINE_HEIGHT, MAX_BOX_SHARE, MAX_SIZE_SHARE, fit_caption } from '../js/l
 import { route, heard, faceFrom, people, swapSays, wantsBrain, wantsErase, fromBrain, mergeCaption, recipeIn, capitals, EFFECTS, EXPRESSIONS, localPlan, adjusted, keepsIn } from './router.js';
 import { readZip, sortPack } from './pack.js';
 import { CAGE_WAIT_MS, endedByUser, fixFor, mayStart } from './ended.js';
-import { faceTips } from './facetips.js';
+import { faceTips, poseTips } from './facetips.js';
 import { GUIDE_KEY, STEPS, stepAfter } from './guide.js';
 import { aboutWords, keep } from './kept.js';
 import { LAYOUT_SIDE, REFERENCE_SIDE, layoutOf, layoutWords, recipeLines, referenceFileProblem, referenceForBrain, referenceLink, referenceRecipe } from './reference.js';
@@ -2649,12 +2649,16 @@ faceFile.addEventListener('change', async () => {
 	setMoreFaces(more);
 	// Measured here first (/api/look): a face too small or none found is said before the swap
 	// takes its minutes, and the user picks another photo or goes on.
-	const tips = faceTips(await lookAt(facePhoto));
-	if (tips && tips.lines.length) {
-		if (faceOnly) { for (const line of tips.lines) say(line); return; }
-		if (!(await goOnWithFace(tips.lines))) { faceOnly = false; faceFile.click(); return; }
-	}
+	const faceLook = await lookAt(facePhoto);
+	const tips = faceTips(faceLook);
+	if (tips && tips.lines.length && faceOnly) { for (const line of tips.lines) say(line); return; }
 	if (faceOnly) return;
+	// The pose too (both photos' face points, no model): a face looking the other way is said
+	// before the swap, with which way a better photo would look.
+	const pose = current && !(tips && tips.none)
+		? poseTips(faceLook, await lookAt(current), { mode: faceMode, person: faceTarget, everyone: faceForEveryone }) || [] : [];
+	const warn = [...(tips ? tips.lines : []), ...pose];
+	if (warn.length && !(await goOnWithFace(warn))) { faceFile.click(); return; }
 	const look = LOOKS.find((l) => l.area === 'swap' && l.mode === faceMode);
 	submit({ ...look, face: facePhoto, everyone: faceForEveryone, person: faceTarget, ...faceWords });
 	faceTarget = null;
