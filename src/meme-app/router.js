@@ -22,11 +22,20 @@
  * (Büyücü, Mogger King, ...) are matched by name before this.
  */
 
-/** Lower case by Turkish rules, Turkish letters folded to plain ones: "Kaslı" -> "kasli". */
+/**
+ * A tool picked for a request: { tool, label, ...its arguments } (area, strength, prompt, who, ...).
+ * @typedef {{ tool: string, label?: string, [key: string]: any }} Tool
+ */
+
+/**
+ * Lower case by Turkish rules, Turkish letters folded to plain ones: "Kaslı" -> "kasli".
+ * @param {string} text
+ * @returns {string}
+ */
 export function fold(text) {
 	let t;
 	try { t = text.toLocaleLowerCase('tr'); } catch (e) { t = text.toLowerCase(); }
-	return t.replace(/[çğıöşü]/g, (c) => ({ ç: 'c', ğ: 'g', ı: 'i', ö: 'o', ş: 's', ü: 'u' })[c]).replace(/i̇/g, 'i');
+	return t.replace(/[çğıöşü]/g, (c) => (/** @type {Record<string, string>} */ ({ ç: 'c', ğ: 'g', ı: 'i', ö: 'o', ş: 's', ü: 'u' }))[c]).replace(/i̇/g, 'i');
 }
 
 // Words the rules hang on, mistyped ("yüznü", "sağdakne"): a word that is one letter off
@@ -37,6 +46,11 @@ const STEMS = ['yuzunu', 'yuzune', 'yuzumu', 'suratini', 'suratina', 'suratimi',
 	'soldaki', 'sagdaki', 'ortadaki', 'degistir', 'yerlestir', 'yapistir', 'netlestir', 'yakisikli'];
 const KEEP = /^(yuzunde|yuzunden|yuzume|yuzde|kafes|kafam|degisti|degisik)/;
 
+/**
+ * @param {string} a
+ * @param {string} b
+ * @returns {number}
+ */
 function distance(a, b) {
 	let row = Array.from({ length: b.length + 1 }, (_, j) => j);
 	for (let i = 1; i <= a.length; i++) {
@@ -47,6 +61,10 @@ function distance(a, b) {
 	return row[b.length];
 }
 
+/**
+ * @param {string} word
+ * @returns {string}
+ */
 function mended(word) {
 	if (word.length < 5 || KEEP.test(word) || STEMS.some((s) => word.startsWith(s))) return word;
 	for (const stem of STEMS) {
@@ -58,7 +76,11 @@ function mended(word) {
 	return word;
 }
 
-/** fold(text) with the mistyped words the rules hang on put right (see STEMS). */
+/**
+ * fold(text) with the mistyped words the rules hang on put right (see STEMS).
+ * @param {string} text
+ * @returns {string}
+ */
 export function heard(text) {
 	let t = fold(text)
 		.replace(/\bsagdan\s+birinci\b/g, 'sagdaki')
@@ -73,12 +95,20 @@ export function heard(text) {
 const NEGATIVE_SPLIT = /\s+(?:sonra|ardından|sonrasında|ayrıca|ve|hem|ama|fakat|ancak)\s+|[,;]/iu;
 const NEGATIVE_END = /(?:yapma|yapmayin|etme|etmeyin|ekleme|eklemeyin|silme|silmeyin|kaldirma|kaldirmayin|degistirme|degistirmeyin|koyma|koymayin|giydirme|giydirmeyin|netlestirme|netlestirmeyin|boyama|boyamayin|uzatma|uzatmayin|kisaltma|kisaltmayin|yazma|yazmayin|cizme|cizmeyin)(?:\s+(?:lutfen|tamam|abi|kanka))*\s*[.!?]*\s*$/;
 
+/**
+ * @param {string} clause
+ * @returns {boolean}
+ */
 function negativeClause(clause) {
 	const t = fold(clause).trim();
 	return /(?:istemiyorum|istemiyoruz|istemezsen)/.test(t) || NEGATIVE_END.test(t);
 }
 
-/** The positive part of a command; noop when every clause asks us not to do something. */
+/**
+ * The positive part of a command; noop when every clause asks us not to do something.
+ * @param {unknown} text
+ * @returns {{ text: string, noop: boolean, negated: boolean }}
+ */
 function positiveCommand(text) {
 	const original = String(text || '').trim();
 	if (!original) return { text: '', noop: false, negated: false };
@@ -88,12 +118,16 @@ function positiveCommand(text) {
 	return { text: kept.join(' sonra '), noop: kept.length === 0, negated: true };
 }
 
-/** fold/typo repair after removing negated clauses. */
+/**
+ * fold/typo repair after removing negated clauses.
+ * @param {unknown} text
+ * @returns {string}
+ */
 function commandText(text) {
 	return heard(positiveCommand(text).text);
 }
 
-const has = (words) => new RegExp('(^|[^a-z])(' + words.join('|') + ')', 'i');
+const has = (/** @type {string[]} */ words) => new RegExp('(^|[^a-z])(' + words.join('|') + ')', 'i');
 
 const BACKGROUND = has(['arka ?plan', 'arkada', 'arkasi', 'arkasina', 'arkaya', 'background', 'backdrop', 'mekan', 'ortam']);
 const CLOTHES = has(['tisort', 't-shirt', 'tshirt', 'gomlek', 'ceket', 'kazak', 'elbise', 'takim', 'kiyafet', 'giydir', 'giysi', 'hoodie', 'forma', 'mont', 'palto', 'kostum', 'shirt', 'suit', 'jacket', 'dress', 'outfit', 'wearing']);
@@ -102,6 +136,7 @@ const FACE_THING = has(['gozlu', 'sakal', 'biyi', 'makyaj', 'kupe', 'glasses', '
 const FACE_LOOK = has(['yakisikli', 'guzel', 'cekici', 'genc', 'yasli', 'handsome', 'beautiful', 'younger', 'older', 'jawline', 'cene']);
 // A new expression of the same face (backend local_ai.EXPRESSIONS), the first match wins:
 // "kahkaha" before "gülen", "şok" before "şaşkın", "ağlayan" before "üzgün".
+/** @type {[string, string, RegExp][]} */
 export const EXPRESSIONS = [
 	['laughing', 'kahkaha atan', has(['kahkaha', 'gulmekten', 'katila katila', 'laugh'])],
 	['happy', 'gülen', has(['gulen', 'gulumse', 'guldur', 'gulsun', 'mutlu', 'sevincli', 'smil', 'happy'])],
@@ -125,6 +160,7 @@ const SWAP = has(['surat ?degis', 'suratini', 'suratimi', 'suratlari', 'yuz ?deg
 // "X'in yüzünü/suratını ... koy/yapıştır/yerleştir": a face put somewhere.
 const PUT_FACE = /(yuzunu|yuzumu|yuzu|suratini|suratimi|surati|kafasini|kafami|kafayi|basini|basimi|kellesini|kellemi)[^!?]*(koy|yapistir|yerlestir|gecir|tak|degistir|aktar)|\bput (the |his |her |my )?\S* ?(face|head)/;
 // Which photo is which, by its place in the order they were added (shown left to right).
+/** @type {[number, string][]} */
 const PLACES = [
 	[1, '(soldaki|sol taraf|soldan|ilk|birinci|1\\.|left|first)'],
 	[2, '(sagdaki|sag taraf|sagdan|ikinci|sonraki|2\\.|right|second)'],
@@ -140,10 +176,15 @@ const SOURCE = /(yuzu|suratini|suratimi|surati|kafasini|kafami|kafayi|basini|bas
 const DATIVE = /(a|e)$/;
 const NOT_DATIVE = /(da|de|ta|te|la|le|ca|ce|ga|ge)$/;
 const LITTLE = new Set(['de', 'da', 'ne', 'ile', 've', 'bu', 'su', 'o', 'bir', 'ya', 'ama', 'iste', 'hele', 'gibi', 'sana', 'bana', 'ona']);
-const isDative = (word) => DATIVE.test(word) && !NOT_DATIVE.test(word) && !LITTLE.has(word) && word.length > 2;
+const isDative = (/** @type {string} */ word) => DATIVE.test(word) && !NOT_DATIVE.test(word) && !LITTLE.has(word) && word.length > 2;
 
 /** The named place (of `named`, sorted by .at) that a face goes on, by the dative: the place
- * word itself or one of the 3 words after it, before the next place; null when none. */
+ * word itself or one of the 3 words after it, before the next place; null when none.
+ * @template {{ at: number }} T
+ * @param {string} t
+ * @param {T[]} named
+ * @returns {T | null}
+ */
 function dativeTarget(t, named) {
 	for (let i = 0; i < named.length; i++) {
 		const end = i + 1 < named.length ? named[i + 1].at : t.length;
@@ -156,14 +197,19 @@ function dativeTarget(t, named) {
 /** { from, to }: the photo (1 = the first added) whose face is wanted, by "soldaki adamın
  * suratını ..." (the place named last before the face word), and the other place named, the
  * photo to put it on; null where the text does not say. `count`: how many photos there are
- * ("sonuncu" is the last). Null when no face word. */
+ * ("sonuncu" is the last). Null when no face word.
+ * @param {string} text
+ * @param {number} [count]
+ * @returns {{ from: number | null, to: number | null } | null}
+ */
 export function faceFrom(text, count = 2) {
 	const t = commandText(text);
 	const at = t.search(SOURCE);
 	if (at < 0) return null;
+	/** @type {{ n: number, at: number }[]} */
 	const named = [];
 	for (const [n, words] of PLACES) {
-		for (const m of t.matchAll(new RegExp('(^|[^a-z0-9])' + words, 'g'))) named.push({ n: n < 0 ? count : n, at: m.index });
+		for (const m of t.matchAll(new RegExp('(^|[^a-z0-9])' + words, 'g'))) named.push({ n: n < 0 ? count : n, at: m.index ?? 0 });
 	}
 	named.sort((a, b) => a.at - b.at);
 	// "soldaki adamı sağdaki adamın suratına koy": the place in the dative is where it goes.
@@ -178,21 +224,29 @@ export function faceFrom(text, count = 2) {
 	return { from, to: other ? other.n : null };
 }
 
+/** @type {Record<string, string>} */
 const PERSON_OF = { left: 'soldakinin', middle: 'ortadakinin', right: 'sağdakinin' };
+/** @type {Record<string, string>} */
 const PERSON_TO = { left: 'soldakine', middle: 'ortadakine', right: 'sağdakine' };
-const personOf = (p) => PERSON_OF[p] || (p ? p + '. kişinin' : '');
-const personTo = (p) => PERSON_TO[p] || (p ? p + '. kişiye' : '');
+const personOf = (/** @type {string | null | undefined} */ p) => PERSON_OF[p || ''] || (p ? p + '. kişinin' : '');
+const personTo = (/** @type {string | null | undefined} */ p) => PERSON_TO[p || ''] || (p ? p + '. kişiye' : '');
 
 /** What a face swap is about to do, in words, so a wrong direction shows before it runs.
  * swap: { mode, samePhoto, both, everyone, sourcePerson, person }; faceN and editN: the
- * numbers (1 = the first added) of the face's photo and of the photo edited; count: photos. */
+ * numbers (1 = the first added) of the face's photo and of the photo edited; count: photos.
+ * @param {{ mode?: string, samePhoto?: boolean, both?: boolean, everyone?: boolean, sourcePerson?: string | null, person?: string | null }} swap
+ * @param {number} faceN
+ * @param {number} editN
+ * @param {number} count
+ * @returns {string}
+ */
 export function swapSays(swap, faceN, editN, count) {
 	const what = swap.mode === 'head' ? 'kafası' : 'yüzü';
 	if (swap.samePhoto) {
 		if (swap.both) return 'bu fotoğraftaki iki kişinin ' + (swap.mode === 'head' ? 'kafaları' : 'yüzleri') + ' yer değiştiriyor';
 		return 'bu fotoğrafta ' + (personOf(swap.sourcePerson) || 'bir kişinin') + ' ' + what + ' ' + (personTo(swap.person) || 'diğer kişiye') + ' konuyor';
 	}
-	const side = (n) => (count === 2 ? (n === 1 ? ' (soldaki)' : ' (sağdaki)') : '');
+	const side = (/** @type {number} */ n) => (count === 2 ? (n === 1 ? ' (soldaki)' : ' (sağdaki)') : '');
 	const where = swap.everyone || swap.person ? 'fotoğrafta' : 'fotoğraftaki';
 	const whom = swap.everyone ? 'herkese' : personTo(swap.person) || 'kişiye';
 	return faceN + '. fotoğraftaki' + side(faceN) + ' kişinin ' + what + ' ' + editN + '. ' + where + side(editN) + ' ' + whom + ' konuyor';
@@ -208,6 +262,7 @@ const EVERYONE = has(['herkes', 'hepsi', 'tum yuz', 'butun yuz', 'every', 'all f
 const SHARPEN = has(['netlestir', 'keskinlestir', 'net yap', 'daha net', 'netlik', 'hd yap', 'hd\\b', 'kaliteli yap', 'kaliteyi artir', 'cozunurluk', 'upscale', 'sharpen', 'sharper', 'enhance']);
 const FIX = has(['duzelt', 'rotus', 'gercekci', 'dogal yap', 'fix', 'retouch']);
 // Fixed looks for the whole photo (backend effects.LOOKS): [key, Turkish name, words].
+/** @type {[string, string, RegExp][]} */
 export const EFFECTS = [
 	['deep_fried', 'kızarmış meme', has(['deep ?fried', 'kizart', 'kizarmis', 'yanmis meme'])],
 	['vhs', 'VHS kaset', has(['vhs', 'video ?kaset', 'eski video', 'kaset gibi'])],
@@ -220,6 +275,7 @@ export const EFFECTS = [
 	['mirror', 'ayna', has(['aynala', 'yansit', 'ters cevir', 'mirror', 'flip'])],
 ];
 const BORDER = has(['cerceve', 'border', 'frame']);
+/** @type {[string, RegExp][]} */
 const RATIO_WORDS = [
 	['9:16', has(['9:16', 'hikaye', 'story', 'reels', 'dikey'])],
 	['4:5', has(['4:5', 'gonderi', 'instagram post', 'post boyut'])],
@@ -229,7 +285,7 @@ const RATIO_WORDS = [
 const SHAPE = has(['boyut', 'oran', 'kare yap', 'kare olsun', '9:16', '4:5', '16:9', '1:1', 'format', 'size', 'ratio', 'square']);
 const TOGETHER = has(['yan yana', 'alt alta', 'onceki hali', 'eski hali', 'side by side']);
 /** strength 1-10 of a fixed look, by "biraz" (3) and "çok" (9). */
-const effectStrength = (level) => ({ less: 3, more: 9 })[level] || 6;
+const effectStrength = (/** @type {string | undefined} */ level) => (/** @type {Record<string, number>} */ ({ less: 3, more: 9 }))[level || ''] || 6;
 
 const QUOTED = /["“”«»]([^"“”«»]+)["“”«»]/;
 const WRITE = has(['yaz', 'ekle', 'write', 'caption']);
@@ -243,9 +299,14 @@ const ERASE = has(['sil\\b', 'silin', 'silse', 'siler', 'silebilir', 'silip', 'y
 const ERASE_ALONE = has(['sil\\b', 'silin', 'silse', 'siler', 'silebilir', 'silip', 'yok et', 'remove', 'erase', 'delete', 'get rid']);
 const TEXT = has(['yazi', 'text', 'caption', 'harfler']);
 const TOP = has(['ust', 'yukari', 'top']);
-const erased = (where) => ({ tool: 'erase', where, label: { top: 'Üstteki yazı siliniyor', bottom: 'Alttaki yazı siliniyor' }[where] || 'Yazılar siliniyor' });
+/** @returns {Tool} */
+const erased = (/** @type {string} */ where) => ({ tool: 'erase', where, label: (/** @type {Record<string, string>} */ ({ top: 'Üstteki yazı siliniyor', bottom: 'Alttaki yazı siliniyor' }))[where] || 'Yazılar siliniyor' });
 
-/** Whether `text` asks for a painted part to be taken away ("bunu sil", "kaldır şunu" does not). */
+/**
+ * Whether `text` asks for a painted part to be taken away ("bunu sil", "kaldır şunu" does not).
+ * @param {string} text
+ * @returns {boolean}
+ */
 export function wantsErase(text) {
 	const command = positiveCommand(text);
 	return !command.noop && ERASE_ALONE.test(commandText(command.text));
@@ -253,6 +314,7 @@ export function wantsErase(text) {
 
 const PHOTO = ', photorealistic, natural lighting, sharp focus';
 // People in one photo, by where they stand: "soldaki", "ortadaki", "sağdaki", "2. kişi".
+/** @type {[string, string][]} */
 const PEOPLE = [
 	['left', '(soldaki|solda|sol taraf|soldan|left)'],
 	['middle', '(ortadaki|ortada|orta|middle|center)'],
@@ -262,10 +324,15 @@ const PEOPLE = [
 	['8', '(sekizinci|8\\.)'], ['9', '(dokuzuncu|9\\.)'], ['10', '(onuncu|10\\.)'],
 ];
 
+/**
+ * @param {string} t
+ * @returns {{ p: string, at: number }[]}
+ */
 function placesIn(t) {
+	/** @type {{ p: string, at: number }[]} */
 	const named = [];
 	for (const [p, words] of PEOPLE) {
-		for (const m of t.matchAll(new RegExp('(^|[^a-z0-9])' + words, 'g'))) named.push({ p, at: m.index });
+		for (const m of t.matchAll(new RegExp('(^|[^a-z0-9])' + words, 'g'))) named.push({ p, at: m.index ?? 0 });
 	}
 	return named.sort((a, b) => a.at - b.at);
 }
@@ -273,7 +340,10 @@ function placesIn(t) {
 /** { from, to, who } for the people in one photo: from, the person whose face is taken (the
  * place named last before the face word); to, the other place named, the face it goes on;
  * who, the first place named (whose body or face is changed). Each 'left', 'middle', 'right'
- * or '1'..'10' (counted from the left), null where the text does not say. */
+ * or '1'..'10' (counted from the left), null where the text does not say.
+ * @param {string} text
+ * @returns {{ from: string | null, to: string | null, who: string | null }}
+ */
 export function people(text) {
 	const t = commandText(text);
 	const named = placesIn(t);
@@ -306,7 +376,12 @@ const LIGHTER_WORDS = ['hafif', 'hafifce', 'az', 'yumusak', 'sade', 'dogal'];
 // "Korumayı bırak": what was kept (keepsIn) may change again.
 const UNKEEP = /^\W*(?:(?:korumayi|korumalari|korunanlari)\s+(?:birak|kaldir|kapat|sil|iptal)|artik\s+koruma\b|her sey degisebilir)/;
 
-/** strength made smaller by "biraz" and bigger by "çok" in t (never past 0.95). */
+/**
+ * strength made smaller by "biraz" and bigger by "çok" in t (never past 0.95).
+ * @param {string} t
+ * @param {number} strength
+ * @returns {number}
+ */
 function strengthFor(t, strength) {
 	if (LESS.test(t) && !/cok az/.test(t) && MORE.test(t)) return strength;
 	if (LESS.test(t)) return Math.round(strength * 0.7 * 100) / 100;
@@ -314,6 +389,10 @@ function strengthFor(t, strength) {
 	return strength;
 }
 
+/**
+ * @param {string} t
+ * @returns {'less' | 'more' | ''}
+ */
 function levelFor(t) {
 	if (/cok az/.test(t) || (LESS.test(t) && !MORE.test(t))) return 'less';
 	if (MORE.test(t) && !LESS.test(t)) return 'more';
@@ -321,6 +400,7 @@ function levelFor(t) {
 }
 
 // What the model is told, in English words it knows (the user's own words follow).
+/** @type {[RegExp, string][]} */
 const STYLE = [
 	[has(['kasl', 'kas\\b', 'iri\\b', 'bodybuilder', 'pazu', 'muscular', 'muscle', 'biceps']), 'muscular man, bodybuilder physique, broad shoulders, big arms, '],
 	[has(['fit\\b', 'sportif', 'atletik', 'athletic']), 'fit athletic man, toned body, lean muscles, '],
@@ -328,12 +408,21 @@ const STYLE = [
 	[has(['yakisikli', 'havali', 'model gibi', 'handsome']), 'handsome man, sharp jawline, clear skin, well groomed, '],
 ];
 
+/**
+ * @param {string} t
+ * @param {string} text
+ * @returns {string}
+ */
 function styled(t, text) {
 	const hit = STYLE.find(([words]) => words.test(t));
 	return (hit ? hit[1] : '') + text;
 }
 
-/** A caption with or without quotes: "üstüne Merhaba yaz", "alta yaz: GÜÇ". */
+/**
+ * A caption with or without quotes: "üstüne Merhaba yaz", "alta yaz: GÜÇ".
+ * @param {string} text
+ * @returns {Tool | null}
+ */
 function captionRequest(text) {
 	const t = heard(text);
 	const quoted = text.match(QUOTED);
@@ -373,7 +462,10 @@ const VISUAL_MAX = 200;
 
 /** What `text`, a face swap command, wants the result to look like, in the user's own words
  * ("yüzümü koy, doğal cilt dokusu olsun" -> "doğal cilt dokusu"): the command's own words
- * (whose face, where, with the hair) taken out; '' when nothing else is said. */
+ * (whose face, where, with the hair) taken out; '' when nothing else is said.
+ * @param {string} text
+ * @returns {string}
+ */
 export function visualIn(text) {
 	const words = positiveCommand(text).text.split(/\s+/).filter(Boolean);
 	const kept = words.filter((w) => {
@@ -391,6 +483,8 @@ export function visualIn(text) {
 /**
  * The tool for `text` about a photo: { tool, area, strength, label, prompt } or, for a caption,
  * { tool: 'caption', caption: 'top | bottom', label }. `edit` means the whole picture.
+ * @param {string} text
+ * @returns {Tool}
  */
 export function route(text) {
 	const command = positiveCommand(text);
@@ -432,13 +526,13 @@ export function route(text) {
 	}
 	const level = levelFor(t);
 	if (TOGETHER.test(t)) {
-		return planned({ tool: 'combine', kind: /alt alta/.test(t) ? 'stack' : 'side_by_side', with: 'previous', first: 'with' });
+		return /** @type {Tool} */ (planned({ tool: 'combine', kind: /alt alta/.test(t) ? 'stack' : 'side_by_side', with: 'previous', first: 'with' }));
 	}
 	if (BORDER.test(t)) {
-		return planned({ tool: 'border', size: String(effectStrength(level) - 1), colour: /siyah|black/.test(t) ? 'black' : 'white' });
+		return /** @type {Tool} */ (planned({ tool: 'border', size: String(effectStrength(level) - 1), colour: /siyah|black/.test(t) ? 'black' : 'white' }));
 	}
 	const shape = SHAPE.test(t) && RATIO_WORDS.find(([, words]) => words.test(t));
-	if (shape) return planned({ tool: 'ratio', ratio: shape[0] });
+	if (shape) return /** @type {Tool} */ (planned({ tool: 'ratio', ratio: shape[0] }));
 	if (BACKGROUND.test(t)) {
 		return { tool: 'background', area: 'background', strength: 1.0, prompt: text + ', background scenery' + PHOTO, label: 'Arka plan değişiyor, kişi aynı kalır' };
 	}
@@ -449,7 +543,7 @@ export function route(text) {
 		return { tool: 'hair', area: 'hair', who: people(text).who, strength: strengthFor(t, 0.85), prompt: text + PHOTO, label: 'Saç değişiyor, yüz aynı kalır' };
 	}
 	const look = EFFECTS.find(([, , words]) => words.test(t));
-	if (look) return planned({ tool: 'effect', look: look[0], level });
+	if (look) return /** @type {Tool} */ (planned({ tool: 'effect', look: look[0], level }));
 	const who = people(text).who;
 	const feeling = EXPRESSIONS.find(([, , words]) => words.test(t));
 	if (feeling) {
@@ -482,7 +576,10 @@ const COMMAND_SPLIT = /\s+(?:sonra|ardından|sonrasında|ayrıca|ve|hem)\s+/iu;
 const AFTER_SWAP = ['expression', 'effect', 'sharpen', 'border', 'ratio'];
 
 /** A face swap and a tool said after it without a comma or "ve" ("yüzümü koy hafif
- * gülümsesin"): both as steps, so the second is not silently dropped; null otherwise. */
+ * gülümsesin"): both as steps, so the second is not silently dropped; null otherwise.
+ * @param {string} text
+ * @returns {Tool[] | null}
+ */
 function swapThen(text) {
 	const first = route(text);
 	if (first.tool !== 'swap' || first.both || first.edit_prompt) return null;
@@ -492,6 +589,10 @@ function swapThen(text) {
 	return AFTER_SWAP.includes(then.tool) ? [first, then] : null;
 }
 
+/**
+ * @param {string} text
+ * @returns {Tool[] | null}
+ */
 export function localPlan(text) {
 	const command = positiveCommand(text);
 	if (command.noop) return null;
@@ -516,7 +617,11 @@ const FIND_DO = has(['bul\\b', 'bulur', 'bulsan', 'bulabil', 'ara\\b', 'arar', '
 const QUESTION = /\?\s*$|^\W*(nasil|neden|niye|ne zaman|hangi|kac|yapabilir mi|ne yap|what|how|why|can you)\b/;
 
 /** Whether `text` goes to the brain: `routed` is route(text) (or null without a photo).
- * Undo, "bir daha" and a quoted caption stay here; so does a plain request the rules know. */
+ * Undo, "bir daha" and a quoted caption stay here; so does a plain request the rules know.
+ * @param {string} text
+ * @param {Tool | null} routed
+ * @returns {boolean}
+ */
 export function wantsBrain(text, routed) {
 	const command = positiveCommand(text);
 	if (command.noop) return false;
@@ -530,10 +635,14 @@ export function wantsBrain(text, routed) {
 
 /** `tool` (as route or fromBrain made it, or a look) made lighter (way 'less') or stronger
  * ('more'): its strength (and the chest's) or its level; null when it has no such knob or is
- * already as light or as strong as it goes. */
+ * already as light or as strong as it goes.
+ * @param {Tool | null | undefined} tool
+ * @param {'less' | 'more'} way
+ * @returns {Tool | null}
+ */
 export function adjusted(tool, way) {
 	if (!tool) return null;
-	const step = (s) => (way === 'less'
+	const step = (/** @type {number} */ s) => (way === 'less'
 		? Math.max(0.15, Math.round(s * 0.75 * 100) / 100)
 		: Math.min(0.95, Math.round((s + (1 - s) * 0.5) * 100) / 100));
 	if (typeof tool.strength === 'number') {
@@ -552,6 +661,7 @@ export function adjusted(tool, way) {
 
 // What is to stay as it is in this and the next changes ("yüzü koru", "arka plan aynı
 // kalsın", "saçımı değiştirme"): its part of the photo before is put back after each change.
+/** @type {[string, RegExp][]} */
 const KEEP_PARTS = [
 	['face', has(['yuz', 'surat', 'face'])],
 	['hair', has(['sac\\b', 'saci', 'sacim', 'saclar', 'hair'])],
@@ -561,9 +671,14 @@ const KEEP_VERB = /(?:\bkoru|ayni kal|aynen kal|ayni olsun|oldugu gibi kal|degis
 const KEEP_SPLIT = /\s+(?:ama|fakat|ancak|ve|sonra)\s+|[,;]/iu;
 
 /** The parts of the photo `text` asks to keep ('face', 'hair', 'background') and the rest of
- * the request without those clauses: { keep: [], rest: text } when it asks to keep nothing. */
+ * the request without those clauses: { keep: [], rest: text } when it asks to keep nothing.
+ * @param {string} text
+ * @returns {{ keep: string[], rest: string }}
+ */
 export function keepsIn(text) {
+	/** @type {string[]} */
 	const keep = [];
+	/** @type {string[]} */
 	const rest = [];
 	for (const clause of String(text || '').split(KEEP_SPLIT).map((c) => c.trim()).filter(Boolean)) {
 		const t = heard(clause);
@@ -574,12 +689,18 @@ export function keepsIn(text) {
 	return keep.length ? { keep, rest: rest.join(', ') } : { keep: [], rest: String(text || '') };
 }
 
+/**
+ * @param {number} strength
+ * @param {string | undefined} level
+ * @returns {number}
+ */
 function levelled(strength, level) {
 	if (level === 'less') return Math.round(strength * 0.7 * 100) / 100;
 	if (level === 'more') return Math.min(0.95, Math.round(strength * 1.2 * 100) / 100);
 	return strength;
 }
 
+/** @type {Record<string, string>} */
 const BODY_STYLE = {
 	muscular: 'muscular man, bodybuilder physique, broad shoulders, big arms, ',
 	fit: 'fit athletic man, toned body, lean muscles, ',
@@ -587,11 +708,18 @@ const BODY_STYLE = {
 };
 
 /** A step the brain planned ({ tool, ...its arguments }, see brain.py TOOLS) as the tool
- * object route() makes, so it runs the same way; null for a step it doesn't know. */
+ * object route() makes, so it runs the same way; null for a step it doesn't know.
+ * @param {any} step
+ * @returns {Tool | null}
+ */
 export function fromBrain(step) {
 	return planned(step) || null;
 }
 
+/**
+ * @param {any} step a step the brain or the rules planned, not trusted to have any shape
+ * @returns {Tool | null | undefined | false | ''}
+ */
 function planned(step) {
 	const who = step.who || null;
 	const d = (step.description || '').trim();
@@ -673,9 +801,13 @@ function planned(step) {
 }
 
 /** A new caption ("top | bottom", " | bottom" or "top") over the last one, the line it does
- * not give kept: "üstüne X yaz" then "altına Y yaz" keeps X; a new top replaces the old top. */
+ * not give kept: "üstüne X yaz" then "altına Y yaz" keeps X; a new top replaces the old top.
+ * @param {string | null | undefined} last
+ * @param {string} next
+ * @returns {string}
+ */
 export function mergeCaption(last, next) {
-	const parts = (c) => { const [top = '', ...rest] = c.split('|'); return [top.trim(), rest.join('|').trim()]; };
+	const parts = (/** @type {string} */ c) => { const [top = '', ...rest] = c.split('|'); return [top.trim(), rest.join('|').trim()]; };
 	const [oldTop, oldBottom] = parts(last || '');
 	const [top, bottom] = parts(next);
 	const t = top || oldTop;
@@ -684,9 +816,15 @@ export function mergeCaption(last, next) {
 }
 
 /** The recipe (backend recipes.py: { name, aliases, steps }) whose name or one of whose
- * other names `text` says ("önce sonra yap"), the longest first; null when none. */
+ * other names `text` says ("önce sonra yap"), the longest first; null when none.
+ * @template {{ name: string, aliases?: string[] }} R
+ * @param {string} text
+ * @param {R[] | null | undefined} recipes
+ * @returns {R | null}
+ */
 export function recipeIn(text, recipes) {
 	const t = fold(text);
+	/** @type {[string, R][]} */
 	const names = [];
 	for (const r of recipes || []) for (const n of [r.name, ...(r.aliases || [])]) if (n && fold(n).length >= 3) names.push([fold(n), r]);
 	names.sort((a, b) => b[0].length - a[0].length);
@@ -704,7 +842,10 @@ const ENGLISH = new Set(('the you your youre you\'re when me my mine is are was 
 /** Capitals for a caption: by Turkish rules (i -> İ, ı -> I), the app's language, unless the
  * text is plainly English (no Turkish letters and mostly English words: "this is fine" stays
  * THIS IS FINE). Not by the browser's language, which is often English on a Turkish user's
- * computer. */
+ * computer.
+ * @param {string} text
+ * @returns {string}
+ */
 export function capitals(text) {
 	const words = text.toLowerCase().match(/[\p{L}']+:?/gu) || [];
 	const english = !/[çğıöşüÇĞİÖŞÜ]/.test(text) && words.length > 0

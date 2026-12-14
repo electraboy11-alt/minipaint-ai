@@ -1,5 +1,5 @@
 {
-  "//": "Type checking only (npm run typecheck, also part of npm test): the app runs the .js files as they are, nothing is built. Files are added here as their types are written (next: router.js, reference.js).",
+  "//": "Type checking only (npm run typecheck, also part of npm test): the app runs the .js files as they are, nothing is built. Files are added here as their types are written (meme.js is not yet).",
   "compilerOptions": {
     "allowJs": true,
     "checkJs": true,
@@ -16,6 +16,8 @@
     "src/meme-app/guide.js",
     "src/meme-app/kept.js",
     "src/meme-app/facetips.js",
-    "src/meme-app/pack.js"
+    "src/meme-app/pack.js",
+    "src/meme-app/reference.js",
+    "src/meme-app/router.js"
   ]
 }

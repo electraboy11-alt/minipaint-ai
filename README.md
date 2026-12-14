@@ -166,7 +166,7 @@ Please use the GitHub issues for support, feature requests and bug reports, or c
 
 ## Geliştirme: tip denetimi
 
-Sohbet arayüzünün JavaScript dosyaları derlenmeden çalışır; tipleri JSDoc yorumlarıyla yazılır ve TypeScript (Apache-2.0, yalnızca geliştirme için, uygulamaya girmez) onları denetler: `npm run typecheck` (`npm test` de önce bunu çalıştırır). Denetlenen dosyalar `tsconfig.json` içinde listelidir; şimdilik `ended.js`, `guide.js`, `kept.js`, `facetips.js`, `pack.js`. Sıradakiler `router.js` ve `reference.js`.
+Sohbet arayüzünün JavaScript dosyaları derlenmeden çalışır; tipleri JSDoc yorumlarıyla yazılır ve TypeScript (Apache-2.0, yalnızca geliştirme için, uygulamaya girmez) onları denetler: `npm run typecheck` (`npm test` de önce bunu çalıştırır). Denetlenen dosyalar `tsconfig.json` içinde listelidir; `ended.js`, `guide.js`, `kept.js`, `facetips.js`, `pack.js`, `reference.js`, `router.js` (sohbet sayfasının ana dosyası `meme.js` henüz değil).
 
 ## Geliştirme: işçi ile iş bölümü
 
