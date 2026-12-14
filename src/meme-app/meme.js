@@ -9,6 +9,7 @@ import { route, heard, faceFrom, people, swapSays, wantsBrain, wantsErase, fromB
 import { readZip, sortPack } from './pack.js';
 import { CAGE_WAIT_MS, endedByUser, fixFor, mayStart } from './ended.js';
 import { faceTips, poseTips } from './facetips.js';
+import { shownWhenFolded, foldLabel } from './more.js';
 import { GUIDE_KEY, STEPS, stepAfter } from './guide.js';
 import { aboutWords, keep } from './kept.js';
 import { LAYOUT_SIDE, REFERENCE_SIDE, layoutOf, layoutWords, recipeLines, referenceFileProblem, referenceForBrain, referenceLink, referenceRecipe } from './reference.js';
@@ -1542,6 +1543,34 @@ async function cageToolRequest(saved, tool) {
 	return out;
 }
 
+/** Which long toolbox groups the user opened (this page only): a re-render keeps them open. */
+const openGroups = new Set();
+
+/** A long group (DESIGN.md): its first choices show, the rest behind "Daha fazla (n)", a
+ * disclosure button that keeps its place and says whether it is open. */
+function foldGroup(list) {
+	const items = [...list.children];
+	const shown = shownWhenFolded(items.length);
+	if (shown === items.length) return;
+	const toggle = document.createElement('button');
+	toggle.type = 'button';
+	toggle.className = 'chip-btn more-btn';
+	const set = (open) => {
+		items.slice(shown).forEach((item) => { item.hidden = !open; });
+		toggle.textContent = foldLabel(items.length - shown, open);
+		toggle.setAttribute('aria-expanded', String(open));
+		if (open) openGroups.add(list.id); else openGroups.delete(list.id);
+	};
+	toggle.addEventListener('click', () => {
+		const open = toggle.getAttribute('aria-expanded') !== 'true';
+		set(open);
+		// Opened: the first new choice takes the focus; closed: the button keeps it.
+		if (open) /** @type {HTMLElement} */ (items[shown].querySelector('button') || items[shown]).focus();
+	});
+	list.appendChild(toggle);
+	set(openGroups.has(list.id));
+}
+
 function renderEffects() {
 	const list = $('effect-list');
 	list.textContent = '';
@@ -1559,6 +1588,7 @@ function renderEffects() {
 		});
 		list.appendChild(b);
 	}
+	foldGroup(list);
 }
 
 /** The brain's answer: what it says, the steps it planned, its question with choices. */
@@ -1924,7 +1954,7 @@ $('menu-add').addEventListener('click', () => { openMenu(false); file.click(); }
 // A choice closes the menu (not deleting one, nor adding a mode: its dialog returns here).
 plusMenu.addEventListener('click', (e) => {
 	const b = e.target.closest('button');
-	if (b && b.classList.contains('chip-btn') && b.id !== 'mode-new' && b.id !== 'menu-add') { openMenu(false); prompt.focus(); }
+	if (b && b.classList.contains('chip-btn') && b.id !== 'mode-new' && b.id !== 'menu-add' && !b.classList.contains('more-btn')) { openMenu(false); prompt.focus(); }
 });
 plusMenu.addEventListener('keydown', (e) => {
 	if (e.key === 'Escape') { e.preventDefault(); openMenu(false); $('add').focus(); }
@@ -2999,7 +3029,7 @@ function renderLooks() {
 		b.textContent = look.name;
 		b.addEventListener('click', () => (look.area === 'swap' ? (facePhoto ? submit({ ...look, face: facePhoto }) : pickFace(false, look.mode)) : submit(look)));
 		list.appendChild(b);
-	}
+	}	foldGroup(list);
 }
 
 let pageFileShown = false;
@@ -3058,7 +3088,7 @@ function renderModes() {
 			wrap.appendChild(del);
 		}
 		list.appendChild(wrap);
-	}
+	}	foldGroup(list);
 }
 
 const modeDialog = $('mode-dialog');

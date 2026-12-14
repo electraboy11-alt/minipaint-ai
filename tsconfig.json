@@ -14,6 +14,7 @@
   "files": [
     "src/meme-app/ended.js",
     "src/meme-app/guide.js",
+    "src/meme-app/more.js",
     "src/meme-app/kept.js",
     "src/meme-app/facetips.js",
     "src/meme-app/pack.js",

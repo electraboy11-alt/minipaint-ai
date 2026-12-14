@@ -15,7 +15,7 @@
     "dev": "webpack --mode development",
     "build": "webpack --mode production",
     "typecheck": "tsc -p tsconfig.json",
-    "test": "tsc -p tsconfig.json && node --test src/meme-app/router.test.mjs src/meme-app/pack.test.mjs src/meme-app/ended.test.mjs src/meme-app/reference.test.mjs src/meme-app/kept.test.mjs src/js/libs/notify.test.mjs src/meme-app/facetips.test.mjs src/meme-app/guide.test.mjs"
+    "test": "tsc -p tsconfig.json && node --test src/meme-app/router.test.mjs src/meme-app/pack.test.mjs src/meme-app/ended.test.mjs src/meme-app/reference.test.mjs src/meme-app/kept.test.mjs src/js/libs/notify.test.mjs src/meme-app/facetips.test.mjs src/meme-app/guide.test.mjs src/meme-app/more.test.mjs"
   },
   "repository": {
     "type": "git",

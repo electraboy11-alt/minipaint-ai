@@ -379,7 +379,10 @@ textarea:focus { outline: none; }
 .painter-size input { accent-color: var(--accent); }
 
 .modes { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; }
-.modes[hidden], .modes .chip-btn[hidden] { display: none; }
+.modes[hidden], .modes .chip-btn[hidden], .modes .mode-chip[hidden] { display: none; }
+/* "Daha fazla (n)": quieter than a choice, so it does not read as one. */
+.modes .more-btn { background: transparent; border-color: var(--line-strong); color: var(--text-2); }
+.modes .more-btn:hover { background: var(--surface-2); color: var(--text); }
 .modes-title { flex-basis: 100%; margin: 0; font-size: var(--fs-sm); font-weight: 500; color: var(--muted); }
 #mode-list, #look-list, #test-list, #tool-list { display: contents; }
 .modes-hint { flex-basis: 100%; margin-top: -8px; font-size: var(--fs-sm); color: var(--muted); }
