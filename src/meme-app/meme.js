@@ -7,7 +7,7 @@
 import { LINE_HEIGHT, MAX_BOX_SHARE, MAX_SIZE_SHARE, fit_caption } from '../js/libs/meme-fit.js';
 import { route, heard, faceFrom, people, swapSays, wantsBrain, wantsErase, fromBrain, mergeCaption, recipeIn, capitals, EFFECTS, EXPRESSIONS, localPlan, adjusted, keepsIn } from './router.js';
 import { readZip, sortPack } from './pack.js';
-import { CAGE_WAIT_MS, endedByUser, mayStart } from './ended.js';
+import { CAGE_WAIT_MS, endedByUser, fixFor, mayStart } from './ended.js';
 import { faceTips } from './facetips.js';
 import { aboutWords, keep } from './kept.js';
 import { LAYOUT_SIDE, REFERENCE_SIDE, layoutOf, layoutWords, recipeLines, referenceFileProblem, referenceForBrain, referenceLink, referenceRecipe } from './reference.js';
@@ -180,6 +180,28 @@ function showFailure(el, e) {
 		return;
 	}
 	showError(el, (e && e.message) || String(e));
+	const fix = fixFor(e && e.action, $('speed-box').hidden ? '' : $('speed').value);
+	if (!fix) return;
+	// The one step the error suggests, as a button (a lighter speed, or the same request again).
+	const actions = document.createElement('div');
+	actions.className = 'actions';
+	const button = document.createElement('button');
+	button.type = 'button';
+	button.textContent = fix.label;
+	button.addEventListener('click', () => {
+		if (busy) return;
+		button.disabled = true;
+		if (fix.speed) {
+			$('speed').value = fix.speed;
+			$('speed').dispatchEvent(new Event('change'));  // saved and told as when picked by hand
+		} else {
+			prompt.value = 'bir daha';
+			submit();
+		}
+	});
+	actions.append(button);
+	el.appendChild(actions);
+	scrollDown();
 }
 
 function showNote(el) {
@@ -496,7 +518,9 @@ async function callBackend(path, options) {
 			stopped.cancelled = true;
 			throw stopped;
 		}
-		throw new Error('İstek başarısız: ' + detail);
+		const failed = new Error('İstek başarısız: ' + detail);
+		failed.action = j && typeof j.action === 'string' ? j.action : null;  // app.py error_code
+		throw failed;
 	}
 	if (!j || !j.image) throw new Error('Sunucu görsel döndürmedi.');
 	lastPromptUsed = j.prompt_used || null;

@@ -120,6 +120,38 @@ CANCELLED = "işlem iptal edildi"
 app = FastAPI(title="miniPaint AI backend")
 
 
+class CodedError(HTTPException):
+    """An HTTPException whose answer also says what went wrong as a code and what the page can
+    offer the user to do about it (error_code); "detail" stays the words shown."""
+
+    def __init__(self, status: int, detail: str, code: str, action: str) -> None:
+        super().__init__(status, detail)
+        self.code, self.action = code, action
+
+
+@app.exception_handler(CodedError)
+async def coded(request: Request, e: CodedError) -> Any:
+    from fastapi.responses import JSONResponse
+
+    return JSONResponse({"detail": e.detail, "code": e.code, "action": e.action}, status_code=e.status_code)
+
+
+def error_code(text: str, blocked: bool = False, cancelled: bool = False) -> tuple[str, str]:
+    """(code, action) for a local model's failure: the action is the one step the page offers
+    under the error (src/meme-app/ended.js fixFor): "speed_fast" (a lighter speed), "retry"
+    (the same request again) or "none"."""
+    low = text.lower()
+    if cancelled:
+        return "CANCELLED", "none"
+    if blocked:
+        return "SAFETY_BLOCKED", "retry"  # the safety checker hid one drawing; another may pass
+    if "out of memory" in low or "belleği yetmedi" in low:
+        return "CUDA_OOM", "speed_fast"
+    if "indirilemedi" in low:
+        return "MODEL_DOWNLOAD_FAILED", "retry"
+    return "LOCAL_ERROR", "none"
+
+
 @app.exception_handler(Exception)
 async def unexpected(request: Request, e: Exception) -> Any:
     """A failure nothing else caught: its kind and words go to the page (shown to the user,
@@ -220,12 +252,13 @@ def local_call(fn: Callable[[], Any]) -> dict[str, Any]:
         text = f"{type(e).__name__}: {e}"
         # Refused for a reason the user can act on (from the worker: "Blocked: ..."): just that.
         if type(e).__name__ == "Cancelled":  # the user stopped it (local_client.cancel): not a model error
-            raise HTTPException(409, CANCELLED) from e
+            raise CodedError(409, CANCELLED, *error_code(text, cancelled=True)) from e
         if isinstance(e, local_ai.Blocked) or str(e).startswith("Blocked: "):
-            raise HTTPException(422, str(e).removeprefix("Blocked: ")) from e
+            raise CodedError(422, str(e).removeprefix("Blocked: "), *error_code(text, blocked=True)) from e
+        code = error_code(text)
         if "out of memory" in text.lower():
             text = "ekran kartının belleği yetmedi; daha küçük bir resim dene ya da diğer programları kapat (" + text + ")"
-        raise HTTPException(502, f"local model error: {text}") from e
+        raise CodedError(502, f"local model error: {text}", *code) from e
     answer = {"image": base64.b64encode(data).decode("ascii")}
     if used:
         answer["prompt_used"] = used

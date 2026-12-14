@@ -19,3 +19,17 @@ export const CAGE_WAIT_MS = 90000 + 20000 + 15000;
 export function mayStart(planRunning, fromPlan) {
 	return !planRunning || fromPlan;
 }
+
+/** The one step offered under a failed request, from the backend's `action` (app.py
+ * error_code), or null: "speed_fast" offers the next lighter speed (none when already the
+ * lightest, or the speed is not known: the AI not on this computer); "retry" the same request
+ * again. { label, speed } or { label, retry: true }. */
+export function fixFor(action, speed) {
+	if (action === 'speed_fast') {
+		if (speed === 'balanced' || speed === 'quality') return { label: 'Hızı “Hızlı” yap', speed: 'fast' };
+		if (speed === 'fast') return { label: 'Hızı “Süper hızlı” yap', speed: 'superfast' };
+		return null;
+	}
+	if (action === 'retry') return { label: 'Bir daha dene', retry: true };
+	return null;
+}

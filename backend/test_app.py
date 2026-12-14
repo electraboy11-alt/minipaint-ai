@@ -155,6 +155,30 @@ def test_local_model_failure_becomes_502(local):
     assert r.status_code == 502 and "belleği" in r.json()["detail"]
 
 
+def test_a_local_failure_says_what_went_wrong_and_the_one_step_to_offer(local):
+    # The page puts a button under the error from "action" (src/meme-app/ended.js fixFor).
+    def failing(error):
+        def fail(*_):
+            raise error
+        return fail
+
+    cases = [
+        (RuntimeError("CUDA out of memory. Tried to allocate 20.00 MiB"), 502, "CUDA_OOM", "speed_fast"),
+        (RuntimeError("Blocked: modelin güvenlik filtresi sonucu gizledi"), 422, "SAFETY_BLOCKED", "retry"),
+        (RuntimeError("SwapError: yüz değiştirme modeli indirilemedi; internet bağlantını kontrol et"), 502,
+         "MODEL_DOWNLOAD_FAILED", "retry"),
+        (RuntimeError("worker died"), 502, "LOCAL_ERROR", "none"),
+    ]
+    for error, status, code, action in cases:
+        local.generate = failing(error)
+        j = client.post("/api/generate", json={"prompt": "a cat"}).json()
+        assert (j["code"], j["action"]) == (code, action), error
+        assert client.post("/api/generate", json={"prompt": "a cat"}).status_code == status
+    # The words shown stay as they were.
+    local.generate = failing(RuntimeError("Blocked: modelin güvenlik filtresi sonucu gizledi"))
+    assert client.post("/api/generate", json={"prompt": "a cat"}).json()["detail"] == "modelin güvenlik filtresi sonucu gizledi"
+
+
 def test_setup_starts_only_from_the_apps_own_page():
     started = []
 
