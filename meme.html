@@ -7,6 +7,7 @@
 	<title>Hombi Şop</title>
 	<link rel="icon" href="src/meme-app/icon.svg" type="image/svg+xml">
 	<link rel="stylesheet" href="src/meme-app/meme.css">
+	<script src="src/meme-app/theme.js"></script>
 </head>
 <body>
 	<header class="top">
@@ -33,6 +34,12 @@
 					<button type="button" class="tools-item" id="tune" hidden aria-describedby="tune-state">Eğitim <span class="brain-state" id="tune-state"></span></button>
 					<button type="button" class="tools-item" id="disk" hidden>Disk ve modeller</button>
 					<a class="tools-item" href="index.html">Gelişmiş editör</a>
+					<div class="tools-theme" role="group" aria-labelledby="theme-title">
+						<span class="tools-theme-title" id="theme-title">Tema</span>
+						<button type="button" class="theme-btn" data-theme-choice="system" aria-pressed="true">Sistem</button>
+						<button type="button" class="theme-btn" data-theme-choice="dark" aria-pressed="false">Koyu</button>
+						<button type="button" class="theme-btn" data-theme-choice="light" aria-pressed="false">Açık</button>
+					</div>
 				</div>
 			</div>
 		</div>

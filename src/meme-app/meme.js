@@ -3958,3 +3958,30 @@ function showPairs() {
 	new MutationObserver(sync).observe(menu, { attributes: true, subtree: true, attributeFilter: ['hidden'] });
 	sync();
 }
+
+/* Tema: Sistem follows the computer's light or dark setting; Koyu and Açık stay. Saved in this
+ * browser; theme.js (in the head) sets the colours. */
+{
+	const KEY = 'meme_theme';
+	const buttons = /** @type {HTMLButtonElement[]} */ ([...document.querySelectorAll('.theme-btn')]);
+	const show = () => {
+		let saved = null;
+		try { saved = localStorage.getItem(KEY); } catch (e) { /* not saved: the system's */ }
+		const choice = saved === 'light' || saved === 'dark' ? saved : 'system';
+		for (const b of buttons) b.setAttribute('aria-pressed', String(b.dataset.themeChoice === choice));
+	};
+	for (const b of buttons) {
+		b.addEventListener('click', () => {
+			try {
+				if (b.dataset.themeChoice === 'system') localStorage.removeItem(KEY);
+				else localStorage.setItem(KEY, b.dataset.themeChoice || '');
+			} catch (e) {
+				say('Tema bu tarayıcıda kaydedilemedi.');
+				return;
+			}
+			document.dispatchEvent(new Event('themechange'));
+			show();
+		});
+	}
+	show();
+}

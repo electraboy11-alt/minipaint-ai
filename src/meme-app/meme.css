@@ -45,6 +45,7 @@
 	--bg-deep: #0f0f10;
 	--paper: #efece6;
 	--accent-soft: rgba(245, 184, 51, 0.5);
+	--accent-line: #f5b833;
 	--scrim: rgba(0, 0, 0, 0.7);
 	/* The empty screen's sample print: a stand-in photo, warm and dark (content, not chrome). */
 	--sample-top: #3b352c;
@@ -68,6 +69,31 @@
 	--shadow-print: 0 12px 32px rgba(0, 0, 0, 0.45);
 	--ease: cubic-bezier(0.2, 0, 0, 1);
 	color-scheme: dark;
+}
+
+/* The light theme: the same tokens over a warm paper grey (DESIGN.md, light table). The yellow
+   stays a fill only; as a line or text it is the dark ochre --accent-line (5.4:1). */
+:root[data-theme="light"] {
+	--bg-deep: #eeece8;
+	--bg: #f6f5f2;
+	--surface: #ffffff;
+	--surface-2: #eeece8;
+	--surface-3: #e3e0da;
+	--line: rgba(24, 24, 26, 0.1);
+	--line-strong: rgba(24, 24, 26, 0.18);
+	--text: #18181a;
+	--text-2: #4a4a50;
+	--muted: #5f5f66;
+	--accent-hover: #e8a91f;
+	--accent-line: #8a5a00;
+	--accent-soft: rgba(138, 90, 0, 0.5);
+	--danger: #b3261e;
+	--success: #1e7a44;
+	--paper: #ffffff;
+	--scrim: rgba(24, 24, 26, 0.45);
+	--shadow-dialog: 0 16px 48px rgba(24, 24, 26, 0.18);
+	--shadow-print: 0 0 0 1px rgba(24, 24, 26, 0.18), 0 8px 24px rgba(24, 24, 26, 0.12);
+	color-scheme: light;
 }
 
 * { box-sizing: border-box; }
@@ -98,7 +124,7 @@ button { font: inherit; color: inherit; cursor: pointer; }
 button, a, select { transition: background-color 0.15s var(--ease), color 0.15s var(--ease), border-color 0.15s var(--ease); }
 button:active:not(:disabled) { transform: scale(0.97); }
 button:focus-visible, textarea:focus-visible, a:focus-visible, select:focus-visible, input:focus-visible {
-	outline: 2px solid var(--accent);
+	outline: 2px solid var(--accent-line);
 	outline-offset: 2px;
 }
 
@@ -164,7 +190,7 @@ main {
 	padding: 16px; border-radius: var(--r-lg);
 	font-size: var(--fs-md); color: var(--text);
 }
-.suggestion svg { width: 24px; height: 24px; color: var(--accent); }
+.suggestion svg { width: 24px; height: 24px; color: var(--accent-line); }
 .suggestion:hover { background: var(--surface-2); border-color: var(--line-strong); }
 @media (max-width: 420px) {
 	.suggestions { grid-template-columns: 1fr; }
@@ -343,6 +369,9 @@ textarea:focus { outline: none; }
 .chip-btn svg { width: 16px; height: 16px; }
 .chip-btn:hover { background: var(--surface-3); }
 .chip-btn[data-painted="true"] { background: var(--accent); color: var(--accent-ink); }
+/* Light: the side panel is the same grey as a chip, so its chips are white with a hairline. */
+:root[data-theme="light"] .side .chip-btn:not(.more-btn):not([data-painted="true"]) { background: var(--surface); border-color: var(--line); }
+:root[data-theme="light"] .side .chip-btn:not(.more-btn):not([data-painted="true"]):hover { background: var(--surface-3); }
 
 .painter {
 	width: min(760px, 96vw); max-height: 96vh;
@@ -528,7 +557,7 @@ textarea:focus { outline: none; }
 		align-self: stretch; justify-content: center; min-height: 56px;
 		background: transparent; border: 1px dashed var(--line-strong); border-radius: var(--r-md); color: var(--text-2);
 	}
-	.side .plus-menu .add-photo:hover { border-color: var(--accent); color: var(--text); background: var(--surface); }
+	.side .plus-menu .add-photo:hover { border-color: var(--accent-line); color: var(--text); background: var(--surface); }
 	.side .modes { gap: 8px; }
 	.side .modes-title { font-size: var(--fs-sm); font-weight: 500; color: var(--text); margin-bottom: 0; }
 	.side .plus-menu:not(:has(.modes:not([hidden])))::after {
@@ -580,6 +609,18 @@ textarea:focus { outline: none; }
 .tools-item:hover { background: var(--surface-2); }
 .tools-item .dot { position: static; width: 8px; height: 8px; border-radius: 50%; background: var(--accent); align-self: center; }
 @media (prefers-reduced-motion: reduce) { .tools-toggle svg { transition: none; } }
+/* Theme: three pressed-or-not buttons in one row at the menu's foot. */
+.tools-theme {
+	display: flex; flex-wrap: wrap; align-items: center; gap: 4px; margin-top: 4px; padding: 8px 8px 4px 12px;
+	border-top: 1px solid var(--line);
+}
+.tools-theme-title { flex: 1 0 100%; margin-bottom: 4px; font-size: var(--fs-sm); color: var(--text-2); }
+.theme-btn {
+	min-height: 32px; padding: 4px 10px; border: 1px solid var(--line-strong); border-radius: var(--r-sm);
+	background: transparent; color: var(--text-2); font-size: var(--fs-sm);
+}
+.theme-btn:hover { background: var(--surface-2); color: var(--text); }
+.theme-btn[aria-pressed="true"] { background: var(--surface-3); border-color: var(--accent-line); color: var(--text); font-weight: 500; }
 
 /* This session's results: small pictures in rows, the newest first. A click marks the result
    it goes to with the accent edge for a moment. */
@@ -588,16 +629,16 @@ textarea:focus { outline: none; }
 	width: 56px; height: 56px; padding: 0; border: 1px solid var(--line-strong); border-radius: var(--r-sm);
 	background: var(--surface-2); overflow: hidden; cursor: pointer; transition: border-color .15s ease;
 }
-.result-thumb:hover { border-color: var(--accent); }
+.result-thumb:hover { border-color: var(--accent-line); }
 .result-thumb[hidden] { display: none; }
 .result-thumb img { width: 100%; height: 100%; object-fit: cover; display: block; }
-.msg.found img.result { outline: 3px solid var(--accent); outline-offset: 4px; }
-.msg img.result:focus { outline: 3px solid var(--accent); outline-offset: 4px; }
+.msg.found img.result { outline: 3px solid var(--accent-line); outline-offset: 4px; }
+.msg img.result:focus { outline: 3px solid var(--accent-line); outline-offset: 4px; }
 
 /* A finger, not a mouse (DESIGN.md: 44 px on touch): on a phone, or any touch screen, every
    control is at least 44 px tall (and the square ones as wide). */
 @media (pointer: coarse), (max-width: 600px) {
-	.chip-btn, .update-btn, .tools-item, .speed select, .mode select,
+	.chip-btn, .update-btn, .tools-item, .theme-btn, .speed select, .mode select,
 	.msg.bot .actions button, .msg.bot .actions a, .msg .cancel-btn,
 	.painter-tools button, .mode-chip .mode-del, .guide-open, #prompt { min-height: 44px; }
 	.icon-btn, .send, .chip-x, .tray-photo .chip-x { width: 44px; height: 44px; }

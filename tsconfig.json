@@ -19,6 +19,7 @@
     "src/meme-app/facetips.js",
     "src/meme-app/pack.js",
     "src/meme-app/reference.js",
-    "src/meme-app/router.js"
+    "src/meme-app/router.js",
+    "src/meme-app/theme.js"
   ]
 }

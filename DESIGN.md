@@ -44,10 +44,12 @@ Hepsi `meme.css` içinde `:root` değişkeni olarak tanımlanır; kodda doğruda
 | `--success` | `#6fcf8e` | Bitti / kaydedildi (8,9:1) |
 | `--paper` | `#efece6` | Baskı kenarı (imza) |
 
-### Açık tema (tanımlı, henüz uygulanmadı)
+### Açık tema
 
-Uygulanınca `@media (prefers-color-scheme: light)` ya da bir ayarla aynı değişkenlerin üstüne yazılır;
-bileşenler değişmez.
+`<html data-theme="light">` aynı değişkenlerin üstüne yazar; bileşenler değişmez. Seçim **Araçlar →
+Tema** (Sistem / Koyu / Açık; tarayıcıda `meme_theme`). Sistem bilgisayarın açık/koyu ayarını izler.
+`theme.js` sayfa çizilmeden önce, `<head>` içinde çalışır; açık sayfa bir an koyu yanıp sönmez. Tek
+istisna: açık temada yan çubuk bir çiple aynı gri olduğu için oradaki çipler beyaz ve ince çizgili.
 
 | Değişken | Değer | Not |
 |---|---|---|
@@ -61,7 +63,10 @@ bileşenler değişmez.
 | `--text-2` | `#4a4a50` | 8,8:1 |
 | `--muted` | `#5f5f66` | en kötü zeminde 5,4:1 |
 | `--accent` | `#f5b833` | yalnız dolgu (düğme, seçili); üstünde `--accent-ink` |
-| `--accent-text` | `#8a5a00` | sarının yazı/çizgi olarak kullanıldığı yer (5,4:1); açık zeminde `#f5b833` yazı olarak kullanılmaz (2,7:1) |
+| `--accent-line` | `#8a5a00` | sarının çizgi/yazı olarak kullanıldığı yer: odak halkası, seçili kenar, öneri simgesi (5,4:1); açık zeminde `#f5b833` çizgi ya da yazı olarak kullanılmaz (2,7:1). Koyu temada `#f5b833` |
+| `--accent-hover` | `#e8a91f` | |
+| `--scrim` | `rgba(24,24,26,.45)` | |
+| `--shadow-dialog` / `--shadow-print` | yumuşak, nötr; baskı kenarında 1 px `--line-strong` halka | |
 | `--danger` | `#b3261e` | 6,5:1 |
 | `--success` | `#1e7a44` | 5,4:1 |
 | `--paper` | `#ffffff` | baskı kenarı, `--line-strong` ile çevrili |
