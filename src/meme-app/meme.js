@@ -9,6 +9,7 @@ import { route, heard, faceFrom, people, swapSays, wantsBrain, wantsErase, fromB
 import { readZip, sortPack } from './pack.js';
 import { CAGE_WAIT_MS, endedByUser, fixFor, mayStart } from './ended.js';
 import { faceTips } from './facetips.js';
+import { GUIDE_KEY, STEPS, stepAfter } from './guide.js';
 import { aboutWords, keep } from './kept.js';
 import { LAYOUT_SIDE, REFERENCE_SIDE, layoutOf, layoutWords, recipeLines, referenceFileProblem, referenceForBrain, referenceLink, referenceRecipe } from './reference.js';
 
@@ -1939,6 +1940,38 @@ document.addEventListener('paste', (e) => {
 	const items = Array.from(e.clipboardData ? e.clipboardData.items : []).filter((i) => i.type.startsWith('image/'));
 	if (items.length) { e.preventDefault(); attachAll(items.map((i) => i.getAsFile())); }
 });
+/** The first-use guide (guide.js): a step at a time; seen once it is closed in any way. */
+let guideStep = 0;
+function showGuideStep(step) {
+	guideStep = step;
+	$('guide-count').textContent = 'Adım ' + (step + 1) + ' / ' + STEPS.length;
+	$('guide-title').textContent = STEPS[step].title;
+	$('guide-text').textContent = STEPS[step].text;
+	$('guide-back').disabled = step === 0;
+	$('guide-next').textContent = step === STEPS.length - 1 ? 'Başla' : 'İleri';
+}
+function openGuide() {
+	showGuideStep(0);
+	$('guide-dialog').showModal();
+	$('guide-next').focus();
+}
+$('guide-next').addEventListener('click', () => {
+	if (guideStep === STEPS.length - 1) { $('guide-dialog').close(); return; }
+	showGuideStep(stepAfter(guideStep, 1));
+	$('guide-next').focus();
+});
+$('guide-back').addEventListener('click', () => {
+	showGuideStep(stepAfter(guideStep, -1));
+	($('guide-back').disabled ? $('guide-next') : $('guide-back')).focus();
+});
+$('guide-skip').addEventListener('click', () => $('guide-dialog').close());
+$('guide-dialog').addEventListener('close', () => {
+	try { localStorage.setItem(GUIDE_KEY, '1'); } catch (e) { /* shown again next time */ }
+	prompt.focus();
+});
+$('guide-open').addEventListener('click', openGuide);
+try { if (!localStorage.getItem(GUIDE_KEY)) openGuide(); } catch (e) { /* no storage: not shown on its own */ }
+
 for (const b of document.querySelectorAll('.suggestion')) {
 	b.addEventListener('click', () => {
 		const action = b.dataset.action;

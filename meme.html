@@ -54,6 +54,7 @@
 				<span>Meme yazısı ekle</span>
 			</button>
 			</div>
+			<button type="button" class="guide-open" id="guide-open">Nasıl kullanılır?</button>
 		</div>
 	</main>
 
@@ -204,6 +205,18 @@
 				<button type="submit" class="primary" id="mode-save">Kaydet</button>
 			</div>
 		</form>
+	</dialog>
+
+	<dialog class="painter guide" id="guide-dialog" aria-labelledby="guide-title" aria-describedby="guide-text">
+		<p class="guide-count" id="guide-count" aria-live="polite"></p>
+		<h2 id="guide-title"></h2>
+		<p class="painter-help" id="guide-text"></p>
+		<div class="painter-tools">
+			<button type="button" id="guide-skip">Geç</button>
+			<span class="spacer"></span>
+			<button type="button" id="guide-back">Geri</button>
+			<button type="button" class="primary" id="guide-next">İleri</button>
+		</div>
 	</dialog>
 
 	<dialog class="painter" id="test-dialog" aria-labelledby="test-dialog-title">

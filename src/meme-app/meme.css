@@ -126,6 +126,12 @@ main {
 	padding: 24px 0;
 }
 .empty-title { margin: 0; color: var(--text-2); font-size: 15px; text-align: center; }
+.guide-open { border: 0; background: none; padding: 4px 8px; border-radius: 8px; color: var(--text-2); font-size: 14px; text-decoration: underline; text-underline-offset: 3px; }
+.guide-open:hover { color: var(--text); }
+.guide { max-width: 440px; }
+.guide h2 { margin: 0 0 8px; }
+.guide .painter-tools button:disabled { color: var(--muted); cursor: default; }
+.guide-count { margin: 0 0 4px; color: var(--text-2); font-size: 13px; font-variant-numeric: tabular-nums; }
 .suggestions {
 	display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 8px;
 	width: 100%; max-width: 520px;
