@@ -60,7 +60,7 @@ html, body {
 body {
 	display: flex;
 	flex-direction: column;
-	--column: 1080px;
+	--column: 800px;
 }
 
 .sr-only {
@@ -165,9 +165,10 @@ main > .msg { margin-left: max(0px, calc((100% - var(--column)) / 2)); margin-ri
 	.composer { padding: 8px 24px calc(24px + env(safe-area-inset-bottom)); }
 	.msg { max-width: 72%; }
 	.msg.bot img { max-width: min(100%, 720px); }
+	.msg.bot img.result { max-width: min(100%, 704px); }
 	.suggestions { max-width: 880px; gap: 12px; }
-	.suggestion { padding: 20px; font-size: 16px; min-height: 120px; justify-content: space-between; }
-	.suggestion svg { width: 28px; height: 28px; }
+	.suggestion { flex-direction: row; align-items: center; padding: 16px 20px; font-size: 16px; }
+	.suggestion svg { width: 24px; height: 24px; flex: none; }
 	.empty-title { font-size: 17px; }
 }
 .msg.user {
@@ -188,6 +189,11 @@ main > .msg { margin-left: max(0px, calc((100% - var(--column)) / 2)); margin-ri
 	border: 1px solid var(--line); border-radius: 16px;
 	box-shadow: 0 8px 24px rgba(0, 0, 0, 0.35);
 }
+/* A finished result: the same paper edge as the empty screen's sample print, kept straight. */
+.msg.bot img.result {
+	padding: 8px; background: #efece6; border: 0; border-radius: 4px;
+	box-shadow: 0 12px 32px rgba(0, 0, 0, 0.45);
+}
 .msg.bot .actions { display: flex; flex-wrap: wrap; gap: 8px; margin-top: 12px; }
 .msg.bot .actions button, .msg.bot .actions a {
 	border: 1px solid var(--line); background: var(--surface); color: var(--text);
@@ -195,6 +201,13 @@ main > .msg { margin-left: max(0px, calc((100% - var(--column)) / 2)); margin-ri
 }
 .msg.bot .actions button:hover, .msg.bot .actions a:hover { background: var(--surface-2); border-color: var(--line-strong); }
 .msg.error { color: var(--danger); }
+.msg.notice {
+	padding: 16px 20px; max-width: 640px;
+	background: var(--surface); border: 1px solid var(--line); border-radius: 16px; color: var(--text-2);
+}
+.msg.notice p { margin: 0; }
+.msg.bot .actions button.primary { background: var(--accent); color: var(--accent-ink); border-color: transparent; font-weight: 500; }
+.msg.bot .actions button.primary:hover { background: var(--accent-hover); }
 
 .working { display: inline-flex; gap: 4px; padding: 12px 4px; }
 .working i { width: 8px; height: 8px; border-radius: 50%; background: var(--muted); animation: pulse 1.2s infinite ease-in-out; }
@@ -336,7 +349,8 @@ textarea:focus { outline: none; }
 .modes { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; }
 .modes[hidden], .modes .chip-btn[hidden] { display: none; }
 .modes-title { flex-basis: 100%; font-size: 13px; color: var(--muted); }
-#mode-list, #look-list { display: contents; }
+#mode-list, #look-list, #test-list, #tool-list { display: contents; }
+.modes-hint { flex-basis: 100%; margin-top: -8px; font-size: 13px; color: var(--muted); }
 .mode-chip { display: inline-flex; align-items: center; }
 .mode-chip .chip-btn { border-radius: 10px 0 0 10px; padding-right: 8px; }
 .mode-chip .chip-btn:only-child { border-radius: 10px; padding-right: 12px; }
@@ -477,16 +491,16 @@ textarea:focus { outline: none; }
 	}
 	.side .plus-menu {
 		background: none; border: 0; border-radius: 0; padding: 0;
-		max-height: none; overflow: visible; gap: 24px;
+		max-height: none; overflow: visible; gap: 32px;
 	}
 	.side .side-title { display: block; margin: 0; font-size: 13px; font-weight: 500; color: var(--muted); }
 	.side .plus-menu .add-photo {
-		align-self: stretch; justify-content: center; min-height: 64px;
+		align-self: stretch; justify-content: center; min-height: 56px;
 		background: transparent; border: 1px dashed var(--line-strong); border-radius: 12px; color: var(--text-2);
 	}
 	.side .plus-menu .add-photo:hover { border-color: var(--accent); color: var(--text); background: var(--surface); }
 	.side .modes { gap: 8px; }
-	.side .modes-title { font-size: 13px; font-weight: 500; color: var(--text); margin-bottom: 0; }
+	.side .modes-title { font-size: 14px; font-weight: 500; color: var(--text); margin-bottom: 0; }
 	.side .plus-menu:not(:has(.modes:not([hidden])))::after {
 		content: "Fotoğraf ekleyince görünümler, efektler ve karakterler burada çıkar";
 		font-size: 13px; color: var(--muted);
@@ -504,3 +518,12 @@ textarea:focus { outline: none; }
 .disk-size { font-variant-numeric: tabular-nums; color: var(--text-2); white-space: nowrap; }
 .disk-tag { font-size: 12px; color: var(--muted); white-space: nowrap; }
 .disk-sub { margin: 16px 0 8px; font-size: 15px; font-weight: 500; }
+
+/* The face photo's button starts a group of its own: a hairline keeps the photo's × with the
+   photo. On a narrow screen the row wraps there, so no line. */
+@media (min-width: 600px) {
+	.attachment #face-add { position: relative; margin-left: 8px; }
+	.attachment #face-add::before {
+		content: ""; position: absolute; left: -9px; top: 4px; bottom: 4px; width: 1px; background: var(--line-strong);
+	}
+}

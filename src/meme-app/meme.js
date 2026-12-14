@@ -226,6 +226,7 @@ function showResult(el, canvas, label, adopt = true) {
 	const img = document.createElement('img');
 	img.src = canvas.toDataURL('image/png');
 	img.alt = label;
+	img.className = 'result';
 	el.appendChild(img);
 	const actions = document.createElement('div');
 	actions.className = 'actions';
@@ -2049,7 +2050,12 @@ const healthChecked = (async () => {
 	if (!j) text = 'Yapay zekâ sunucusuna ulaşılamadı (' + backendUrl() + '). Meme yazısı (Aa) yine çalışır.';
 	else if (localAI) text = 'Bilgisayarındaki yapay zekâ henüz kurulu değil. Aşağıdaki düğmeyle kurabilirsin. Meme yazısı (Aa) kurulumsuz da çalışır.';
 	else text = 'Yapay zekâ henüz hazır değil. Bilgisayarında çalıştırmak için aşağıdaki düğmeye bas (anahtar ve ücret gerekmez). Meme yazısı (Aa) yine çalışır.';
-	showError(el, text);
+	// A state, not a failure: a quiet card with the one step to take, not red text.
+	el.className = 'msg bot notice';
+	el.setAttribute('role', 'status');
+	const line = document.createElement('p');
+	line.textContent = text;
+	el.appendChild(line);
 	if (j) setupButton(el);
 	empty.hidden = false;
 })();
@@ -2061,6 +2067,7 @@ function setupButton(el) {
 	const button = document.createElement('button');
 	button.type = 'button';
 	button.textContent = 'Yapay zekâyı bilgisayarıma kur';
+	button.className = 'primary';
 	const status = document.createElement('p');
 	status.className = 'note';
 	status.setAttribute('role', 'status');
@@ -2098,7 +2105,7 @@ async function startLocalSetup(el, button, status) {
 		if (health && health.provider === 'local' && health.ready) {
 			localAI = true;
 			el.className = 'msg bot';
-			el.textContent = 'Hazır! Yapay zekâ artık bilgisayarında çalışıyor. Ne istediğini yaz.';
+			el.textContent = 'Hazır: yapay zekâ artık bilgisayarında çalışıyor. Ne istediğini yaz.';
 			prompt.focus();
 			scrollDown();
 			return;
