@@ -22,6 +22,10 @@ TILE = 256  # input pixels per tile side
 PAD = 16  # overlap around each tile, cut off after, so tiles meet without seams
 # Below this the model's own drawing is no better than plain resizing.
 WORTH = 1.3
+# LOCAL_UPSCALE_PLAIN_UP_TO: enlargements up to this many times (both sides) are resized plainly
+# instead of drawn by the network, which is faster and draws nothing new. Empty: off (only
+# below WORTH). Held to 1..4.
+PLAIN_UP_TO = "LOCAL_UPSCALE_PLAIN_UP_TO"
 
 _model: Any = None
 
@@ -106,9 +110,24 @@ def unload() -> None:
     _model = None
 
 
+def plain_up_to() -> float | None:
+    """The LOCAL_UPSCALE_PLAIN_UP_TO setting held to 1..4, or None when it is off or not a number."""
+    import math
+
+    raw = os.environ.get(PLAIN_UP_TO, "").strip()
+    try:
+        value = float(raw)
+    except ValueError:
+        return None
+    return min(4.0, max(1.0, value)) if math.isfinite(value) else None
+
+
 def resize(img: Image.Image, size: tuple[int, int], device: str) -> Image.Image:
     """img at `size`: drawn by the network when that is a real enlargement, else resized."""
     if size[0] < img.width * WORTH and size[1] < img.height * WORTH:
+        return img.resize(size, Image.LANCZOS)
+    most = plain_up_to()
+    if most is not None and size[0] <= img.width * most and size[1] <= img.height * most:
         return img.resize(size, Image.LANCZOS)
     big = enlarge4(img, device)
     return big if big.size == size else big.resize(size, Image.LANCZOS)
