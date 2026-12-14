@@ -72,7 +72,7 @@ bileşenler değişmez.
   her şey gri.
 - Kırmızı yalnız gerçek hata; yeşil yalnız tamamlanan iş. Bir durum (hazır değil, kurulu değil) hata
   değildir, sakin bir karttır.
-- Renk tek işaret olamaz: hata metni bir simge ve "Olmadı:" gibi bir sözle de belli olur (WCAG 1.4.1).
+- Renk tek işaret olamaz: hata bir simgeyle ve ekran okuyucuya "Olmadı:" sözüyle de belli olur (WCAG 1.4.1).
 - Metin 4,5:1, kontrol kenarları 3:1 kontrastın altına düşmez.
 
 ## Yazı
@@ -133,8 +133,8 @@ hiyerarşi kurar.
   durum notu `--surface` kart; sohbet sütunu 800 px.
 - **Yükleniyor:** iş sürerken üç nokta (yalnız gerçekten iş varken; hareket azaltmada durur), uzun işte
   sarı ilerleme çubuğu ve `role="status"` metni ("Model yükleniyor…"); iptal düğmesi her zaman var.
-- **Hata:** `--surface` kart, kırmızı ince sol çizgi ve simge, "Olmadı: …" metni ve varsa tek çözüm
-  düğmesi ("Bir daha dene", "Hızlıya geç").
+- **Hata:** `--surface` kart, kırmızı ince sol çizgi ve simge, metnin başında ekran okuyucu için
+  "Olmadı:" ve varsa tek çözüm düğmesi ("Bir daha dene", "Hızlıya geç").
 - **Pencere (dialog):** `--surface`, köşe 20, iç boşluk 20, başlık 20 px; düğmeler sağ altta, ana
   düğme en sağda.
 

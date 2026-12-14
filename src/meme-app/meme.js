@@ -163,10 +163,22 @@ async function cancelLocal() {
 	}
 }
 
+/** A failure as a card (DESIGN.md): a mark beside the words, and "Olmadı:" for a screen
+ * reader, so the red edge is never the only sign. */
 function showError(el, text) {
 	el.className = 'msg bot error';
 	el.removeAttribute('aria-label');
-	el.textContent = text;
+	el.textContent = '';
+	const mark = document.createElementNS('http://www.w3.org/2000/svg', 'svg');
+	mark.setAttribute('viewBox', '0 0 24 24');
+	mark.setAttribute('aria-hidden', 'true');
+	mark.innerHTML = '<circle cx="12" cy="12" r="9"/><path d="M12 7.5v5.5M12 16.5v.01"/>';
+	const words = document.createElement('p');
+	const said = document.createElement('span');
+	said.className = 'sr-only';
+	said.textContent = 'Olmadı: ';
+	words.append(said, text);
+	el.append(mark, words);
 	scrollDown();
 }
 
