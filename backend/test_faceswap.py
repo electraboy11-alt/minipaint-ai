@@ -968,3 +968,20 @@ def test_where_the_hair_is_measured_is_where_put_hair_puts_it(monkeypatch):
     kept = np.asarray(keep) > 127
     placed = faceswap.placed_hair(got, faceswap.old_face_kps(photo, head), photo.size)
     assert kept.any() and not (kept & ~placed).any()  # all the hair kept lies in what is measured
+
+
+def test_hair_goes_only_on_a_face_looking_the_same_way_as_its_own():
+    front = np.array(face_at(100, 100, 112)["kps"], dtype=np.float64)
+
+    def turned(by):  # the nose moved across by `by` eye distances
+        k = front.copy()
+        k[2, 0] += by * (k[1, 0] - k[0, 0])
+        return k
+
+    assert not faceswap.hair_turned_away(front, front)
+    assert not faceswap.hair_turned_away(turned(0.2), turned(0.3))  # the same way, a little more
+    assert faceswap.hair_turned_away(turned(0.36), turned(-0.23))  # opposite sides (takım)
+    assert not faceswap.hair_turned_away(turned(0.36), turned(-0.06))  # a turned selfie on a face looking at us (ceket)
+    assert faceswap.hair_turned_away(turned(0.6), front)  # far apart
+    big = front * 3  # the same faces at another size: the same answer
+    assert faceswap.hair_turned_away(turned(0.36) * 3, turned(-0.23) * 3) and not faceswap.hair_turned_away(big, big)

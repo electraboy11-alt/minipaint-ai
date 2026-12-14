@@ -828,6 +828,7 @@ def test_hair_from_a_hair_photo_is_kept_while_the_head_round_it_is_drawn_again(c
     with_hair = Image.new("RGB", (60, 60))
     monkeypatch.setattr(faceswap, "hair_in", lambda img, long=False: "their hair" if img is with_hair else None)
     monkeypatch.setattr(faceswap, "put_hair", lambda pic, ph, got, h: (pic, h, hair) if got == "their hair" else None)
+    monkeypatch.setattr(faceswap, "old_face_kps", lambda pic, h: None)  # no pose to compare: put on
     monkeypatch.setenv("LOCAL_SWAP_BLEND", "1")
     local_ai.swap(photo, Image.new("RGB", (50, 50)), hair_photo=with_hair)
     assert given[-1] == [hair]
@@ -1741,3 +1742,46 @@ def test_the_hair_is_measured_at_each_step_in_numbers_only_and_a_failed_measure_
     assert lines == ["hair not measured: ZeroDivisionError"]
     monkeypatch.setenv("LOCAL_HAIR_METRICS", "0")
     assert local_ai._hair_watch(photo, (None, old, kps), [head]) == []
+
+
+def test_hair_from_a_photo_turned_the_other_way_is_not_put_on_and_the_user_is_told(card, monkeypatch):
+    np = pytest.importorskip("numpy")
+    import faceswap
+
+    card("NVIDIA GeForce GTX 1650", 4.0)
+    photo = Image.new("RGB", (300, 300), (10, 120, 40))
+    area = Image.new("L", photo.size, 0)
+    area.paste(255, (100, 50, 200, 250))
+    head = faceswap.Head(np.ones(512, np.float32), area, Image.new("L", photo.size, 0), None)
+    front = np.array([[130.0, 120], [170, 120], [150, 140], [135, 160], [165, 160]])
+    right, left = front.copy(), front.copy()
+    right[2, 0] += 15  # the nose to one side: turned
+    left[2, 0] -= 10  # and to the other
+    monkeypatch.setattr(faceswap, "available", lambda: True)
+    monkeypatch.setattr(faceswap, "missing", lambda: [])
+    monkeypatch.setattr(faceswap, "swap", lambda picture, *a, **k: (picture.copy(), area.copy()))
+    monkeypatch.setattr(faceswap, "advise", lambda *a: [])
+    monkeypatch.setattr(faceswap, "glasses", lambda *a: None)
+    monkeypatch.setattr(faceswap, "heads", lambda *a: [head])
+    monkeypatch.setenv("LOCAL_HAIR_METRICS", "0")
+    monkeypatch.setattr(local_ai, "_inpaint", lambda: (object(), True))  # no model is loaded in a test
+    monkeypatch.setattr(local_ai, "_face_id_on", lambda pipe: True)
+    monkeypatch.setattr(local_ai, "_face_id_off", lambda pipe: None)
+    monkeypatch.setattr(local_ai, "_checked", lambda make, drawn=None: make())
+    monkeypatch.setattr(local_ai, "_fill", lambda prompt, rgb, mask, *a, **k: (rgb, rgb))
+    given, put = [], []
+    monkeypatch.setattr(local_ai, "_redraw_heads", lambda pic, heads, words, glasses, kept=None, **k: given.append(kept))
+    monkeypatch.setattr(faceswap, "put_hair", lambda pic, ph, got, h: put.append(1) or (pic, h, area))
+    with_hair = Image.new("RGB", (60, 60))
+    target = {"at": left}
+    monkeypatch.setattr(faceswap, "old_face_kps", lambda pic, h: target["at"])
+    monkeypatch.setattr(faceswap, "hair_in", lambda img, long=False: (None, None, right) if img is with_hair else None)
+
+    local_ai.swap(photo, with_hair)
+    assert not put and given[-1] == [None]  # not put on: the model draws the hair
+    assert local_ai.checks.get("hair_turned") is True
+    assert any("farklı yöne dönük" in a for a in local_ai.advice)
+    target["at"] = right  # the same way: put on, nothing said
+    local_ai.swap(photo, with_hair)
+    assert put and given[-1] == [area] and "hair_turned" not in local_ai.checks
+    assert not any("farklı yöne dönük" in a for a in local_ai.advice)

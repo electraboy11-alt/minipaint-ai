@@ -2117,7 +2117,15 @@ def _swap(image: Image.Image, face: Image.Image | None, everyone: bool = False, 
                 if hair_got is not None:
                     kept = []
                     watch = _hair_watch(picture, hair_got, heads)
+                    turned = 0
                     for n, one_head in enumerate(heads):
+                        # Not on a face looking another way than the hair's: it would sit askew.
+                        at = faceswap.old_face_kps(picture, one_head)
+                        if at is not None and faceswap.hair_turned_away(hair_got[2], at):
+                            _note(f"hair from the photo not put on head {n}: the faces look different ways")
+                            kept.append(None)
+                            turned += 1
+                            continue
                         put = faceswap.put_hair(got, picture, hair_got, one_head)
                         if put is None:
                             kept.append(None)
@@ -2125,6 +2133,12 @@ def _swap(image: Image.Image, face: Image.Image | None, everyone: bool = False, 
                         got, heads[n], keep = put
                         kept.append(keep)
                         _stage(f"2_hair_{n}", keep)
+                    if turned:
+                        checks["hair_turned"] = True
+                        advice.append(("Yüz fotoğrafında" if own_hair else "Saç fotoğrafında")
+                                      + " baş bu fotoğraftakinden farklı yöne dönük; saç yamuk oturacağı için "
+                                      "fotoğraftaki saç konmadı, saçı model çizdi. Aynı yöne bakan ya da önden "
+                                      "çekilmiş bir fotoğraf daha iyi sonuç verir.")
                     _note(f"hair from the hair photo put on {sum(k is not None for k in kept)} of {len(heads)} head(s)")
                     _stage("2_hair_on", got)
                     _hair_note(watch, "2_hair_on", picture, got)

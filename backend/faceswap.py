@@ -742,6 +742,24 @@ def hair_pose(src_kps: Any, kps: Any) -> dict[str, float | None]:
             "roll_gap": round(roll, 1), "pitch_gap": None}
 
 
+# Hair from a photo goes on a face turned no more than this apart from its own (eye distances,
+# see turn). At 0.42 (a turned selfie's hair on a meme looking at the camera, ceket) the hair
+# put on read as alike (ArcFace 0.85) and kept its curls; the model drawing it instead followed
+# the old short hair, with a dark smear on the brow (0.82). Not measured above that: 0.5 leaves
+# room past the one case seen, and below the near-profile faces jaw_guide leaves out (PROFILE).
+HAIR_TURN_GAP = 0.5
+
+
+def hair_turned_away(src_kps: Any, kps: Any) -> bool:
+    """The hair's face and the face it would go on look different ways: to opposite sides
+    (both turned, HEAD_FRONT), or turned HAIR_TURN_GAP apart. The hair is carried as its photo
+    shows it, its side seen from the camera; on a face turned the other way (takım: 0.36
+    against -0.23) its side lock hung beside the face and the hair's mass went off to one side
+    (ArcFace 0.78; drawn by the model instead 0.83, the hair on the head)."""
+    a, b = turn(src_kps), turn(kps)
+    return (min(abs(a), abs(b)) >= HEAD_FRONT and a * b < 0) or abs(a - b) >= HAIR_TURN_GAP
+
+
 HAIR_SAME = 8  # mean of R, G, B no further apart than this (0-255): a pixel as it was
 
 
