@@ -2,6 +2,8 @@
 
 (Uygulamanın eski adı Meme Atölyesi; dosya ve klasör adları aynı kaldı. Masaüstündeki eski simge uygulama ilk açılışta kendiliğinden yeni adı alır.)
 
+**Kısa kullanım rehberi:** [KULLANIM.md](KULLANIM.md) (yüz değiştirme, Mogger King, sık kullanılan komutlar).
+
 Bu depo miniPaint'in bir kopyasıdır; üstüne yapay zekâ ile görsel üretme/düzenleme ve meme yazısı eklendi.
 Orijinal miniPaint belgeleri aşağıdadır.
 
