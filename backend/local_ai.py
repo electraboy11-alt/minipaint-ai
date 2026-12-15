@@ -1671,6 +1671,10 @@ SWAP_MODES = ("swap", "paste", "head")
 # What is drawn where the old head was (cleared before the new one is put on), and over the
 # whole new head to join it to the photo.
 CLEAR_PROMPT = "photo, empty background, neck, shirt collar, natural lighting"
+# When the safety checker hid that clearing: once more, lighter and asking for clothes, not a
+# neck (takım: hidden at 1.0 with either prompt; shown at 0.7, with some of the old head left).
+CLEAR_AGAIN_PROMPT = "photo, empty background, suit jacket, shirt collar, natural lighting"
+CLEAR_AGAIN_STRENGTH = 0.7
 HEAD_PROMPT = "photo of a person, natural hair, natural skin texture, natural lighting, sharp focus"
 HEAD_BLEND = 0.35
 # "swap": after the swapper, the whole head (face, hair, ears) is drawn again by the
@@ -2376,6 +2380,18 @@ def _clear_head(image: Any, mask: Any) -> Any:
     _note("clearing the old head")
     try:
         return np.asarray(_blend_face(Image.fromarray(image), Image.fromarray(mask), CLEAR_PROMPT, 1.0, ""))
+    except Blocked:
+        pass
+    # Hidden: drawn once more over the fill from round it, not from nothing, so the model is
+    # asked for less (the checker is the same and decides again). Some of the old head can stay.
+    _note(f"the cleared head was hidden; cleared again at {CLEAR_AGAIN_STRENGTH}")
+    try:
+        out = np.asarray(_blend_face(Image.fromarray(image), Image.fromarray(mask), CLEAR_AGAIN_PROMPT,
+                                     CLEAR_AGAIN_STRENGTH, ""))
+        advice.append("Eski kafanın yeri ilk denemede çizdirilemedi (modelin güvenlik filtresi); daha hafif "
+                      "çizildi, yeni kafanın kenarında eski kafadan bir parça kalmış olabilir. Öyleyse “yüzümü koy” "
+                      "ile yüz değiştirmeyi dene.")
+        return out
     except Blocked:
         # With the old head gone there is no face to measure the bare skin by (_flagged), so
         # any flag hides the drawing (takım: all three tries). What was hidden is never shown;

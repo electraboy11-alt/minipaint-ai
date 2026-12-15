@@ -1831,3 +1831,26 @@ def test_an_old_head_whose_clearing_the_safety_checker_hid_stops_the_head_swap_a
     drawn = np.full((40, 40, 3), 200, np.uint8)
     monkeypatch.setattr(local_ai, "_blend_face", lambda *a, **k: Image.fromarray(drawn))
     assert (local_ai._clear_head(filled, mask) == drawn).all()
+
+
+def test_an_old_head_whose_clearing_was_hidden_is_cleared_again_lighter_and_says_so(monkeypatch):
+    np = pytest.importorskip("numpy")
+
+    filled = np.full((40, 40, 3), 90, np.uint8)
+    mask = np.zeros((40, 40), np.uint8)
+    mask[10:30, 10:30] = 255
+    drawn = np.full((40, 40, 3), 200, np.uint8)
+    tries = []
+
+    def first_hidden(picture, area, prompt, strength, lines):
+        tries.append(strength)
+        if len(tries) == 1:
+            raise local_ai.Blocked("hidden")
+        return Image.fromarray(drawn)
+
+    monkeypatch.setattr(local_ai, "_blend_face", first_hidden)
+    monkeypatch.setattr(local_ai, "advice", [])
+    assert (local_ai._clear_head(filled, mask) == drawn).all()
+    # The second try asks the model for less, and the user hears that some old head may show.
+    assert len(tries) == 2 and tries[1] < tries[0]
+    assert any("eski kafadan" in a for a in local_ai.advice)
