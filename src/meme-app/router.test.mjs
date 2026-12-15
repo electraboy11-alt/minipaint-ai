@@ -336,3 +336,17 @@ test('cleaning the hair\'s edge is its own tool, not a hair change', () => {
 		assert.notEqual(route(said).tool, 'hairfix', said);
 	}
 });
+
+test('"saçım kalsın" keeps the photo\'s hair in a face swap, not in a head swap', () => {
+	for (const said of ['yüzümü koy saçım kalsın', 'yüzümü koy, saç değişmesin', 'yüzümü koy ama saçı değiştirme', 'yüzümü koy saçına dokunma']) {
+		const got = route(said);
+		assert.equal(got.tool, 'swap', said);
+		assert.equal(got.mode, 'swap', said);
+		assert.equal(got.keep_hair, true, said);
+	}
+	for (const said of ['yüzümü koy', 'kafamı koy saçım kalsın', 'yüzümü koy saçımla birlikte']) {
+		assert.notEqual(route(said).keep_hair, true, said);
+	}
+	assert.equal(fromBrain({ tool: 'swap', keep_hair: true }).keep_hair, true);
+	assert.notEqual(fromBrain({ tool: 'swap', mode: 'head', keep_hair: true }).keep_hair, true);
+});

@@ -867,6 +867,42 @@ def test_hair_from_a_hair_photo_is_kept_while_the_head_round_it_is_drawn_again(c
     assert given[-1] is None and any("Saç fotoğrafında saç bulunamadı" in a for a in local_ai.advice)
 
 
+def test_with_keep_hair_the_photos_own_hair_is_kept_and_no_hair_photo_is_used(card, monkeypatch):
+    np = pytest.importorskip("numpy")
+    import faceswap
+
+    card("NVIDIA GeForce GTX 1650", 4.0)
+    photo = Image.new("RGB", (300, 300), (10, 120, 40))
+    area = Image.new("L", photo.size, 0)
+    area.paste(255, (100, 50, 200, 250))
+    own = Image.new("L", photo.size, 0)
+    own.paste(255, (110, 55, 190, 100))
+    head = faceswap.Head(np.ones(512, np.float32), area, Image.new("L", photo.size, 0), None)
+    smaller = head._replace(area=own)
+    monkeypatch.setattr(local_ai, "_inpaint", lambda: (object(), True))
+    monkeypatch.setattr(local_ai, "_checked", lambda make, drawn=None: make())
+    monkeypatch.setattr(local_ai, "_fill", lambda prompt, rgb, mask, *a, **k: (rgb, rgb))
+    monkeypatch.setattr(faceswap, "available", lambda: True)
+    monkeypatch.setattr(faceswap, "missing", lambda: [])
+    monkeypatch.setattr(faceswap, "swap", lambda picture, *a, **k: (picture.copy(), area.copy()))
+    monkeypatch.setattr(faceswap, "advise", lambda *a: [])
+    monkeypatch.setattr(faceswap, "glasses", lambda *a: None)
+    monkeypatch.setattr(faceswap, "heads", lambda *a: [head])
+    monkeypatch.setattr(faceswap, "hair_in", lambda *a, **k: pytest.fail("the face photo's hair read"))
+    monkeypatch.setattr(faceswap, "put_hair", lambda *a: pytest.fail("other hair put on"))
+    monkeypatch.setattr(faceswap, "keep_photo_hair", lambda pic, h: (smaller, own) if pic is not None else None)
+    given = []
+    monkeypatch.setattr(local_ai, "_redraw_heads", lambda pic, heads, words, glasses, kept=None, **k: given.append((heads, kept)))
+    monkeypatch.setenv("LOCAL_SWAP_BLEND", "1")
+    local_ai.swap(photo, Image.new("RGB", (50, 50)), hair_photo=Image.new("RGB", (60, 60)), keep_hair=True)
+    heads, kept = given[-1]
+    assert kept == [own] and heads[0].area is own  # the photo's hair kept, the head cut to the face
+    assert local_ai.checks.get("kept_hair") is True
+    monkeypatch.setattr(faceswap, "keep_photo_hair", lambda pic, h: None)  # no hair in the photo
+    local_ai.swap(photo, Image.new("RGB", (50, 50)), keep_hair=True)
+    assert given[-1][1] == [None] and any("Fotoğraftaki saç bulunamadı" in a for a in local_ai.advice)
+
+
 def test_the_look_asked_for_is_added_after_the_fixed_prompt_and_never_replaces_it():
     told = local_ai.look_prompt(local_ai.REDRAW_PROMPT, " natural  skin texture, ", ", short curly black hair", True,
                                 ", mouth open")

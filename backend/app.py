@@ -13,7 +13,7 @@ Endpoints
 - POST /api/sharpen   form: image (PNG) -> {"image": base64 PNG}, sharper
 - POST /api/hair-fix  form: image (PNG) -> {"image": base64 PNG, "advice": [...]}, the hair's rough edge cleaned
 - POST /api/swap      form: image (PNG), face (PNG), everyone?, mode? swap|paste|head, more_faces?, hair?, hair_photo?,
-                      edit_prompt? -> {"image": base64 PNG, "advice"?: [...], "prompt_used"?, "checks"?}, the face put on;
+                      edit_prompt?, keep_hair? -> {"image": base64 PNG, "advice"?: [...], "prompt_used"?, "checks"?}, the face put on;
                       checks: how alike the new face is (faceswap.verdict)
 - POST /api/look      form: image (PNG) -> {"width", "height", "light", "jpeg", "faces": [...], "more_faces"}: the
                       photo measured here (photo_facts.py), sent to the brain as text, never the photo
@@ -426,7 +426,7 @@ async def swap(image: UploadFile = File(...), face: UploadFile | None = File(Non
                adjust_scale: float = Form(1.0), adjust_angle: float = Form(0.0),
                preview: bool = Form(False), more_faces: list[UploadFile] | None = File(None),
                hair: str = Form(""), hair_photo: UploadFile | None = File(None),
-               edit_prompt: str = Form("")) -> dict[str, Any]:
+               edit_prompt: str = Form(""), keep_hair: bool = Form(False)) -> dict[str, Any]:
     """image with the face of the person in `face` put on its biggest face (on every face with
     `everyone`), on this computer (see local_ai.swap). mode "swap": their identity drawn into
     this face; "paste": their face itself; "head": their head, hair and face. person /
@@ -438,7 +438,8 @@ async def swap(image: UploadFile = File(...), face: UploadFile | None = File(Non
     hair_photo: a photo whose hair goes on the new head (mode "swap", faceswap.put_hair).
     edit_prompt: what the new head should look like, in the user's words ("doğal cilt dokusu");
     added to the model's own prompt, never in place of it, and not used by paste or the preview,
-    which draw nothing. The answer's "advice" says what would make a better
+    which draw nothing. keep_hair (mode "swap"): the hair in image stays, only the face is
+    the person's ("saçım kalsın", faceswap.keep_photo_hair). The answer's "advice" says what would make a better
     result; "prompt_used" what the model was told (in English), when edit_prompt was used."""
     if mode not in local_ai.SWAP_MODES:
         raise HTTPException(422, "mode must be swap, paste or head")
@@ -469,7 +470,7 @@ async def swap(image: UploadFile = File(...), face: UploadFile | None = File(Non
     engine = local_engine()
     return await run_in_threadpool(local_call, lambda: engine.swap(img, face_img, everyone, mode, person or None,
                                                                    source_person or None, both, adjust, preview,
-                                                                   more, hair, hair_img, edit_prompt))
+                                                                   more, hair, hair_img, edit_prompt, keep_hair))
 
 
 @app.get("/api/speed")

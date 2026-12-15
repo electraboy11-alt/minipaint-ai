@@ -953,7 +953,7 @@ async function submit(chosen = null, planned = null) {
 			swapLook = {
 				...LOOKS.find((l) => l.area === 'swap' && l.mode === asked.mode), face: null, samePhoto: true,
 				everyone: false, both: asked.both, person: asked.to || other, sourcePerson: asked.from,
-				edit_prompt: asked.edit_prompt, unused_prompt: asked.unused_prompt,
+				edit_prompt: asked.edit_prompt, unused_prompt: asked.unused_prompt, keep_hair: asked.keep_hair,
 			};
 		}
 		const pick = !swapLook && asked.tool === 'swap' && photos.length > 1 ? faceFrom(heardAs, photos.length) : null;
@@ -973,14 +973,14 @@ async function submit(chosen = null, planned = null) {
 			const person = pick && pick.from ? null : asked.to;
 			swapLook = {
 				...LOOKS.find((l) => l.area === 'swap' && l.mode === asked.mode), face: facePhoto, everyone: asked.everyone, person,
-				edit_prompt: asked.edit_prompt, unused_prompt: asked.unused_prompt,
+				edit_prompt: asked.edit_prompt, unused_prompt: asked.unused_prompt, keep_hair: asked.keep_hair,
 			};
 		} else if (asked.tool === 'swap') {
 			userMessage(text, current);
 			prompt.value = '';
 			autoGrow();
 			faceTarget = asked.to;
-			faceWords = { edit_prompt: asked.edit_prompt, unused_prompt: asked.unused_prompt };
+			faceWords = { edit_prompt: asked.edit_prompt, unused_prompt: asked.unused_prompt, keep_hair: asked.keep_hair };
 			askForFace(asked.everyone, asked.mode);
 			return;
 		}
@@ -1904,14 +1904,14 @@ async function runSteps(planned) {
 				planStep = true;
 				ok = await submit({
 					...look, face: null, samePhoto: true, everyone: false, both: tool.both, person: tool.to || other, sourcePerson: tool.from,
-					edit_prompt: tool.edit_prompt, unused_prompt: tool.unused_prompt,
+					edit_prompt: tool.edit_prompt, unused_prompt: tool.unused_prompt, keep_hair: tool.keep_hair,
 				});
 			} else if (facePhoto) {
 				planStep = true;
-				ok = await submit({ ...look, face: facePhoto, everyone: tool.everyone, person: tool.to, edit_prompt: tool.edit_prompt, unused_prompt: tool.unused_prompt });
+				ok = await submit({ ...look, face: facePhoto, everyone: tool.everyone, person: tool.to, edit_prompt: tool.edit_prompt, unused_prompt: tool.unused_prompt, keep_hair: tool.keep_hair });
 			} else {
 				faceTarget = tool.to;
-				faceWords = { edit_prompt: tool.edit_prompt, unused_prompt: tool.unused_prompt };
+				faceWords = { edit_prompt: tool.edit_prompt, unused_prompt: tool.unused_prompt, keep_hair: tool.keep_hair };
 				askForFace(tool.everyone, tool.mode);
 				if (i < n - 1) say('Yüz fotoğrafını seçince yüz değişecek; kalan adımları sonra yeniden iste.');
 				return false;
@@ -2527,6 +2527,8 @@ const LOOKS = [
 	{ name: 'Doğal yap', area: 'muscles', strength: 0.35, prompt: 'high quality photo, natural skin texture, correct anatomy, natural proportions, photorealistic, natural lighting, sharp focus' },
 	{ name: 'Netleştir', area: 'sharpen', prompt: '' },
 	{ name: 'Yüzü uyarla', area: 'swap', mode: 'swap', prompt: '' },
+	// The photo's own hair stays, only the face is the person's ("saçım kalsın").
+	{ name: 'Yüzü uyarla, saç kalsın', area: 'swap', mode: 'swap', keep_hair: true, prompt: '' },
 	{ name: 'Yüzü olduğu gibi koy', area: 'swap', mode: 'paste', prompt: '' },
 	{ name: 'Kafayı değiştir', area: 'swap', mode: 'head', prompt: '' },
 	{ name: 'Yakışıklı', area: 'face', strength: 0.3, prompt: 'handsome face, sharp jawline, clear skin, photorealistic, natural lighting' },
@@ -2815,11 +2817,12 @@ $('face-clear').addEventListener('click', () => {
 
 /** mode: 'swap' (their identity drawn into this face: pose, expression, light stay) or 'paste'
  * (their face itself put on this head). */
-function pickFace(everyone, mode = 'swap') {
+function pickFace(everyone, mode = 'swap', keepHair = false) {
 	if (busy) return;
 	faceOnly = false;
 	faceForEveryone = everyone;
 	faceMode = mode;
+	faceWords = keepHair ? { ...faceWords, keep_hair: true } : faceWords;
 	faceFile.click();
 }
 
@@ -2910,6 +2913,9 @@ async function swapRequest(face, everyone = false, mode = 'swap', places = {}, i
 	// paste, two faces trading places and the fit preview draw nothing with it.
 	const words = mode !== 'paste' && !places.both && !preview && typeof places.edit_prompt === 'string' ? places.edit_prompt.trim() : '';
 	if (words) body.append('edit_prompt', words);
+	// The photo's own hair kept, only the face changed (a face swap only: the head mode brings
+	// the person's hair, paste and trading places draw nothing).
+	if (mode === 'swap' && places.keep_hair && !places.both && !preview) body.append('keep_hair', 'true');
 	const out = await callBackend('/api/swap', { method: 'POST', body });
 	if (!preview) {
 		const notes = [...lastAdvice];
@@ -3166,7 +3172,7 @@ function renderLooks() {
 		b.type = 'button';
 		b.className = 'chip-btn';
 		b.textContent = look.name;
-		b.addEventListener('click', () => (look.area === 'swap' ? (facePhoto ? submit({ ...look, face: facePhoto }) : pickFace(false, look.mode)) : submit(look)));
+		b.addEventListener('click', () => (look.area === 'swap' ? (facePhoto ? submit({ ...look, face: facePhoto }) : pickFace(false, look.mode, !!look.keep_hair)) : submit(look)));
 		list.appendChild(b);
 		// Right after the face and head swaps: the rough edge their hair can leave, cleaned.
 		if (look.area === 'swap' && !LOOKS.slice(LOOKS.indexOf(look) + 1).some((l) => l.area === 'swap')) {

@@ -1996,7 +1996,7 @@ def _swap(image: Image.Image, face: Image.Image | None, everyone: bool = False, 
          adjust: dict[str, float] | None = None, preview: bool = False,
          more: list[Image.Image] | None = None, hair: str = "",
          hair_photo: Image.Image | None = None, edit_prompt: str = "",
-         used: list[str] | None = None) -> bytes:
+         used: list[str] | None = None, keep_hair: bool = False) -> bytes:
     """`image` with the face of the person in `face`. mode "swap": their identity drawn into
     this face (its pose, expression and light stay; see faceswap.swap). "paste": their face
     itself, bent, lit and coloured to sit on this head, no pixel drawn by a model
@@ -2018,7 +2018,9 @@ def _swap(image: Image.Image, face: Image.Image | None, everyone: bool = False, 
     like, already in English (local_worker translates it once): added after the fixed prompt
     of each model drawing (look_prompt), never in place of it; not for paste or the preview,
     which draw nothing. used: the prompts given to the model are added to it, the head's own
-    drawing first (for the answer's prompt_used); none are kept anywhere else."""
+    drawing first (for the answer's prompt_used); none are kept anywhere else. keep_hair
+    (mode "swap"): the hair already in `image` stays as it is ("saçım kalsın"; see
+    faceswap.keep_photo_hair) and only the face is the person's; no hair photo is used."""
     import faceswap
     import upscale
 
@@ -2031,7 +2033,9 @@ def _swap(image: Image.Image, face: Image.Image | None, everyone: bool = False, 
     drawn_with: list[str] = used if used is not None else []
     # The person's own hair, from their own photo, unless another photo is given for it (or
     # the face is taken from this photo itself: then whose hair is not clear).
-    own_hair = (hair_photo is None and face is not None and not source_person
+    if keep_hair:
+        hair_photo = None
+    own_hair = (hair_photo is None and face is not None and not source_person and not keep_hair
                 and os.environ.get("LOCAL_OWN_HAIR", "1") != "0")
     if face is None:
         face = rgb
@@ -2150,6 +2154,33 @@ def _swap(image: Image.Image, face: Image.Image | None, everyone: bool = False, 
                     _note(f"hair from the hair photo put on {sum(k is not None for k in kept)} of {len(heads)} head(s)")
                     _stage("2_hair_on", got)
                     _hair_note(watch, "2_hair_on", picture, got)
+                elif keep_hair:
+                    # Above the brows the photo itself, not the swapper's: it brings the person's
+                    # fringe over the forehead as a dark slab, which the model drew into curls.
+                    import numpy as np
+                    for one_head in heads:
+                        face_part = np.asarray(one_head.below.convert("L"), dtype=np.float32)[..., None] / 255.0
+                        got = Image.fromarray((np.asarray(got.convert("RGB"), dtype=np.float32) * face_part
+                                               + np.asarray(picture.convert("RGB"), dtype=np.float32) * (1 - face_part)
+                                               ).round().astype(np.uint8))
+                    _stage("2_photo_above_brows", got)
+                    kept = []
+                    for n, one_head in enumerate(heads):
+                        held = faceswap.keep_photo_hair(picture, one_head)
+                        if held is None:
+                            kept.append(None)
+                            continue
+                        heads[n], keep = held
+                        kept.append(keep)
+                        _stage(f"2_hair_{n}", keep)
+                        _stage(f"2_head_area_kept_{n}", heads[n].area)
+                    held_on = sum(k is not None for k in kept)
+                    _note(f"the photo's own hair kept on {held_on} of {len(heads)} head(s)")
+                    if held_on:
+                        checks["kept_hair"] = True
+                    if held_on < len(heads):
+                        advice.append("Fotoğraftaki saç bulunamadı" + (" (bir kafada)" if held_on else "")
+                                      + ", o kafanın saçını model yeniden çizdi.")
                 again = _redraw_heads(got, heads, hair_words(hair), glasses, kept, wanted=wanted, used=drawn_with)
                 _stage("3_head_drawn", again)
                 _hair_note(watch, "3_head_drawn", picture, again)

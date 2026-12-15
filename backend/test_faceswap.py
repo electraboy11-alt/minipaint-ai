@@ -765,6 +765,34 @@ def test_hair_from_another_photo_lands_above_the_new_face_lit_as_this_photo_and_
     assert faceswap.hair_in(source) is None
 
 
+def test_the_photos_own_hair_is_kept_and_the_head_is_cut_to_the_face_and_that_hair(monkeypatch):
+    import faces
+
+    photo = Image.new("RGB", (600, 400), (60, 50, 40))
+    old_face = face_at(250, 120, 112)
+    monkeypatch.setattr(faces, "find", lambda img: [old_face])
+    k = np.array(old_face["kps"])
+    hair = np.zeros((400, 600), bool)
+    hair[60:int(k[0][1]) - 10, 230:380] = True  # above the eyes, over the head
+    monkeypatch.setattr(faceswap, "_part_in_photo", lambda rgb, kps, label: hair.copy() if label == faceswap.HAIR_LABEL else None)
+    points = np.array([[x, y] for x in (k[0][0] - 5, k[1][0] + 5) for y in (k[0][1] - 5, k[3][1] + 5)])
+    area = Image.new("L", photo.size, 0)
+    area.paste(255, (150, 20, 460, 330))  # the oval's room round the head
+    head = faceswap.Head(None, area, Image.new("L", photo.size, 0), points)
+    got = faceswap.keep_photo_hair(photo, head)
+    assert got is not None
+    cut, keep = got
+    cut_area, keep = np.asarray(cut.area) > 127, np.asarray(keep) > 127
+    assert keep[80, 300] and not keep[61, 300]  # the hair kept, its edge left to the model
+    face = tuple(round(v) for v in k[2])
+    assert cut_area[face[1], face[0]] and not keep[face[1], face[0]]  # the face is drawn
+    assert not cut_area[25, 160] and (np.asarray(area) > 127)[25, 160]  # the oval's room round it: not
+    assert not (cut_area & ~(np.asarray(area) > 127)).any()  # only smaller
+
+    hair[:] = False  # no hair found (bald, or no parsing model): drawn as usual
+    assert faceswap.keep_photo_hair(photo, head) is None
+
+
 def test_hair_of_a_turned_selfie_lands_over_the_face_middle_and_a_strand_down_the_neck_is_left(monkeypatch):
     import faces
 

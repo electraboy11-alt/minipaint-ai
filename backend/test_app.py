@@ -50,9 +50,10 @@ class FakeLocal:
         return png(*image.size)
 
     def swap(self, image, face, everyone=False, mode="swap", person=None, source_person=None, both=False,
-             adjust=None, preview=False, more=None, hair="", hair_photo=None, edit_prompt=""):
+             adjust=None, preview=False, more=None, hair="", hair_photo=None, edit_prompt="", keep_hair=False):
         self.calls.append(("swap", image.size, face and face.size, everyone, mode, person, source_person, both))
         self.edit_prompt = edit_prompt
+        self.keep_hair = keep_hair
         if edit_prompt:
             return png(*image.size), "photo of a person, " + edit_prompt, []
         self.adjusted = (adjust, preview)
@@ -393,6 +394,8 @@ def test_a_look_asked_for_reaches_the_swap_and_what_the_model_was_told_comes_bac
     for extra in ({"mode": "paste"}, {"mode": "head", "preview": "true"}):
         r = client.post("/api/swap", files=files, data={"edit_prompt": "doğal ışık", **extra})
         assert r.status_code == 200 and local.edit_prompt == "" and "prompt_used" not in r.json()
+    assert client.post("/api/swap", files=files, data={"keep_hair": "true"}).status_code == 200 and local.keep_hair
+    assert client.post("/api/swap", files=files).status_code == 200 and not local.keep_hair  # not asked: the hair changes
 
 
 def test_a_photo_is_measured_here_for_the_brain(monkeypatch):

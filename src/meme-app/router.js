@@ -132,6 +132,9 @@ const has = (/** @type {string[]} */ words) => new RegExp('(^|[^a-z])(' + words.
 const BACKGROUND = has(['arka ?plan', 'arkada', 'arkasi', 'arkasina', 'arkaya', 'background', 'backdrop', 'mekan', 'ortam']);
 const CLOTHES = has(['tisort', 't-shirt', 'tshirt', 'gomlek', 'ceket', 'kazak', 'elbise', 'takim', 'kiyafet', 'giydir', 'giysi', 'hoodie', 'forma', 'mont', 'palto', 'kostum', 'shirt', 'suit', 'jacket', 'dress', 'outfit', 'wearing']);
 const HAIR = has(['sac', 'kel\\b', 'percem', 'hair', 'bald', 'kafasina sapka', 'sapka']);
+// "Saçım kalsın", "saç değişmesin", "saçına dokunma", "saçı aynı kalsın", "saçımı koru"
+// (read in the whole message: "ama saçı değiştirme" is a negated clause, dropped from the rest).
+const KEEP_HAIR = /(^|[^a-z])sac[a-z]*( [a-z]+)? (kalsin|degismesin|dokunma|degistirme|korunsun|koru)([^a-z]|$)/;
 // Cleaning the hair's rough edge (hairfix): nothing new drawn, so not a hair change.
 const HAIR_FIX = /(^|[^a-z])sac[a-z]*( [a-z]+)? (duzelt|temizle|toparla)|(^|[^a-z])sac[a-z]* (kenar|puruz)/;
 const FACE_THING = has(['gozlu', 'sakal', 'biyi', 'makyaj', 'kupe', 'glasses', 'sunglasses', 'beard', 'mustache', 'makeup']);
@@ -489,6 +492,7 @@ export function visualIn(text) {
  * @returns {Tool}
  */
 export function route(text) {
+	const whole = heard(String(text || ''));
 	const command = positiveCommand(text);
 	if (command.noop) return { tool: 'noop', label: 'Olumsuz komut: fotoğrafta bir değişiklik yapılmadı' };
 	text = command.text;
@@ -516,11 +520,14 @@ export function route(text) {
 		const look = said && route(said).tool === 'edit' ? said : '';
 		// Paste and two faces trading places draw nothing: the words are said back, not lost.
 		const drawn = mode !== 'paste' && !BOTH.test(t);
+		// "Saçım kalsın": the photo's own hair stays, only the face changes (a face swap only).
+		const keepHair = mode === 'swap' && !BOTH.test(t) && KEEP_HAIR.test(whole);
 		return {
 			tool: 'swap', everyone: EVERYONE.test(t), mode,
 			both: BOTH.test(t), from: who.from, to: who.to, label: BOTH.test(t) ? (mode === 'head' ? 'Kafalar yer değiştiriyor' : 'Yüzler yer değiştiriyor')
-				: mode === 'head' ? 'Kafa değiştiriliyor (saçıyla birlikte)' : 'Yüz değiştiriliyor',
+				: mode === 'head' ? 'Kafa değiştiriliyor (saçıyla birlikte)' : keepHair ? 'Yüz değiştiriliyor (saç olduğu gibi kalıyor)' : 'Yüz değiştiriliyor',
 			...(look ? (drawn ? { edit_prompt: look } : { unused_prompt: look }) : {}),
+			...(keepHair ? { keep_hair: true } : {}),
 		};
 	}
 	if (HAIR_FIX.test(t)) {
@@ -761,6 +768,8 @@ function planned(step) {
 				from: step.from_who || null, to: step.to_who || null, label: step.both ? 'Yüzler yer değiştiriyor' : 'Yüz değiştiriliyor',
 				...(step.mode !== 'paste' && !step.both && typeof step.edit_prompt === 'string' && step.edit_prompt.trim()
 					? { edit_prompt: step.edit_prompt.trim().slice(0, VISUAL_MAX) } : {}),
+				...(step.keep_hair === true && !['paste', 'head'].includes(step.mode) && !step.both
+					? { keep_hair: true, label: 'Yüz değiştiriliyor (saç olduğu gibi kalıyor)' } : {}),
 			};
 		case 'sharpen':
 			return { tool: 'sharpen', label: 'Netleştiriliyor' };

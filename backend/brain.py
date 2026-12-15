@@ -251,10 +251,12 @@ TOOLS = [
           "too: kafamı/başımı/kellemi koy, saçımla birlikte; a face turned the other way fits better with swap). With both, two people in the photo trade faces; "
           "with from_who, that person's face in this photo goes on to_who. edit_prompt: only what the user wants the new "
           "head to look like (skin, light, look), in their words, never the command itself ('yüzümü koy') and never an "
-          "expression (that is its own expression step after the swap); not for paste or both, which draw nothing.",
+          "expression (that is its own expression step after the swap); not for paste or both, which draw nothing. "
+          "keep_hair (mode swap): the hair in the photo stays, only the face changes (saçım kalsın, saçı değişmesin).",
           {"mode": {"type": "string", "enum": ["swap", "paste", "head"]}, "everyone": {"type": "boolean"},
            "both": {"type": "boolean"}, "from_who": WHO, "to_who": WHO,
-           "edit_prompt": _text("what the new head should look like, the user's words, at most 200 characters")}),
+           "edit_prompt": _text("what the new head should look like, the user's words, at most 200 characters"),
+           "keep_hair": {"type": "boolean"}}),
     _tool("sharpen", "Make the whole photo sharper and more detailed."),
     _tool("erase", "Take the meme text off the photo and fill its place as if it had never been there (the text found "
           "by its look: letters with an outline). where: top, bottom or all. To write new text instead, use caption.",

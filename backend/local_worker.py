@@ -16,7 +16,7 @@ per line on stdout, both JSON:
     {"op": "expression", "image": "<base64 PNG>", "expression": local_ai.EXPRESSIONS key, "person", "level"}
     {"op": "swap", "image": "<base64 PNG>", "face": "<base64 PNG>", "everyone": bool,
      "mode": "swap" | "paste" | "head", "person", "source_person": faceswap.PLACES, "both": bool,
-     "adjust": {"x", "y", "scale", "angle"} (head), "preview": bool}
+     "adjust": {"x", "y", "scale", "angle"} (head), "preview": bool, "keep_hair": bool}
     -> {"stage": "load", "what": "<model>"} and {"progress": 3, "steps": 20} lines, then
        {"ok": true, "image": "<base64 PNG>", "prompt": "<the English prompt used>"}
      | {"ok": false, "error": "..."}
@@ -100,7 +100,7 @@ def main() -> int:
                                                  req.get("adjust") or None, bool(req.get("preview")),
                                                  [picture(m) for m in req.get("more") or []], req.get("hair") or "",
                                                  picture(req["hair_photo"]) if req.get("hair_photo") else None,
-                                                 edit_prompt=wanted, used=told)
+                                                 edit_prompt=wanted, used=told, keep_hair=bool(req.get("keep_hair")))
                         prompt = told[0] if told else ""
                     elif req.get("op") == "expression":
                         with tuning.applied("expression", tuning.saved("expression")):

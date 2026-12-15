@@ -815,6 +815,43 @@ def _skin_light(rgb: Any, kps: Any) -> Any | None:
     return rgb[skin].astype(np.float64).mean(axis=0)
 
 
+KEEP_HAIR_ROOM = 0.15  # "saçım kalsın": how far past the face's outline (eye distances) the head is drawn
+
+
+def keep_photo_hair(photo: Image.Image, head: Head) -> tuple[Head, Image.Image] | None:
+    """The hair already on the head in `photo` kept ("saçım kalsın"): only the face is the
+    person's. Returns the head with its area cut to the face and the hair's edge (the rest of
+    the oval is the photo's: drawn into, the model gave the head new hair round the old), and
+    the hair to keep as it is when the head is drawn again (white; its edge, HAIR_EDGE, is
+    left to the model so the new face meets it). None when the old face, the parsing model or
+    the hair is not found (the head is then drawn as usual)."""
+    import cv2
+    import numpy as np
+
+    kps = old_face_kps(photo, head)
+    if kps is None:
+        return None
+    hair = hair_mask(photo, kps)
+    span = max(4.0, float(np.linalg.norm(kps[1] - kps[0])))
+    if hair is None or np.count_nonzero(hair) < HAIR_MIN * (span * 4.4) ** 2:
+        return None
+    face = np.zeros(hair.shape, np.uint8)
+    if head.points is not None:  # below the brows the swapped face belongs
+        cv2.fillConvexPoly(face, cv2.convexHull(np.round(head.points).astype(np.int32)), 1)
+        hair = hair & (face == 0)
+    edge = max(1, round(span * HAIR_EDGE))
+    disc = lambda r: cv2.getStructuringElement(cv2.MORPH_ELLIPSE, (2 * r + 1,) * 2)
+    keep = cv2.erode(hair.astype(np.uint8), disc(edge))
+    area = np.asarray(head.area.convert("L")) > 127
+    # The face and a little room (the forehead above the brows stays the photo's: drawn into,
+    # the model gave it a fringe of new hair under the old).
+    near = cv2.dilate(face, disc(max(1, round(span * KEEP_HAIR_ROOM)))) | cv2.dilate(hair.astype(np.uint8), disc(edge))
+    if head.points is None:  # no outline of the face: all but the hair itself
+        near = np.ones_like(face)
+    area &= near > 0
+    return head._replace(area=Image.fromarray(area.astype(np.uint8) * 255)), Image.fromarray(keep * 255)
+
+
 def put_hair(picture: Image.Image, photo: Image.Image, hair: tuple[Any, Any, Any], head: Head) -> tuple[Image.Image, Head, Image.Image] | None:
     """The hair of another photo (hair_in) on `head` in `picture`: lined up by the face (see
     _hair_matrix) on the face that was there in `photo`, lit as this photo
