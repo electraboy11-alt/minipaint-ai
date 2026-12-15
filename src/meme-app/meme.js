@@ -12,6 +12,7 @@ import { faceTips, poseTips } from './facetips.js';
 import { shownWhenFolded, foldLabel } from './more.js';
 import { GUIDE_KEY, STEPS, stepAfter } from './guide.js';
 import { aboutWords, keep } from './kept.js';
+import { batchSummary, batchTargets, repeatable } from './batch.js';
 import { LAYOUT_SIDE, REFERENCE_SIDE, layoutOf, layoutWords, recipeLines, referenceFileProblem, referenceForBrain, referenceLink, referenceRecipe } from './reference.js';
 
 const BACKEND_KEY = 'ai_backend_url';
@@ -975,7 +976,7 @@ async function submit(chosen = null, planned = null) {
 	}
 	busy = true;
 	send.disabled = true;
-	lastRun = { text, chosen, planned, input: current, face: facePhoto };
+	lastRun = { text, chosen, planned, input: current, face: facePhoto, caption: captionMode };
 	const startedOn = current;
 	const mode = captionMode || planned ? null : chosen || swapLook || modeIn(text);
 	// A photo and free text: pick the tool for it (background, hair, body, a caption, ...).
@@ -1060,7 +1061,80 @@ async function submit(chosen = null, planned = null) {
 		prompt.focus();
 	}
 	remember({ what: shown, ok: ok && !failed, note: noteShown, error: failed, checks: lastChecks });
+	if (ok && !failed && !batchRun) offerBatch(el);
 	return ok;
+}
+
+/* "Diğerlerine de uygula": the request just done, run again on each other photo in the tray,
+ * one after another (never two at once), with the same face photo and caption mode. Each
+ * result comes in the chat as usual; "Durdur" lets the one running finish and skips the rest. */
+/** @type {{ stop: boolean } | null} */
+let batchRun = null;
+
+function offerBatch(el) {
+	const run = lastRun;
+	const n = batchTargets(photos, { current, face: facePhoto, moreFaces }).length;
+	const actions = el.querySelector('.actions');
+	if (!n || !repeatable(run) || !actions) return;
+	const b = document.createElement('button');
+	b.type = 'button';
+	b.textContent = 'Diğerlerine de uygula (' + n + ')';
+	b.addEventListener('click', () => { b.disabled = true; runBatch(run); });
+	actions.appendChild(b);
+}
+
+async function runBatch(run) {
+	if (busy || batchRun) { say('Önce süren iş bitsin, sonra yeniden dene.'); return; }
+	const targets = batchTargets(photos, { current, face: facePhoto, moreFaces });
+	if (!targets.length) { say('Tepside başka fotoğraf kalmadı.'); return; }
+	const state = { stop: false };
+	batchRun = state;
+	const captionBefore = captionMode;  // set for each photo as the request had it, then back
+	const total = targets.length;
+	let done = 0;
+	let failed = 0;
+	let status = null;
+	let stop = null;
+	const box = addMessage('bot', (m) => {
+		status = document.createElement('p');
+		status.setAttribute('role', 'status');
+		m.appendChild(status);
+		const actions = document.createElement('div');
+		actions.className = 'actions';
+		stop = document.createElement('button');
+		stop.type = 'button';
+		stop.textContent = 'Durdur';
+		stop.addEventListener('click', () => {
+			state.stop = true;
+			stop.disabled = true;
+			status.textContent = 'Toplu iş bu fotoğraf bitince duracak.';
+		});
+		actions.appendChild(stop);
+		m.appendChild(actions);
+	});
+	try {
+		for (let i = 0; i < total && !state.stop; i++) {
+			// Kept just above the photo being worked on, so "Durdur" stays in sight.
+			if (box.parentNode) box.parentNode.appendChild(box);
+			status.textContent = 'Toplu iş: ' + (i + 1) + '/' + total + ' (“' + run.text + '”)';
+			setCurrent(targets[i], 'Toplu iş ' + (i + 1) + '/' + total + ': bu fotoğraf düzenleniyor');
+			if (run.face && photos.includes(run.face)) setFacePhoto(run.face);
+			setCaptionMode(!!run.caption);
+			let ok;
+			if (run.chosen) ok = await submit(run.chosen);
+			else {
+				prompt.value = run.text;
+				ok = await submit();
+			}
+			if (ok) done += 1;
+			else failed += 1;
+		}
+	} finally {
+		batchRun = null;
+		box.remove();
+		setCaptionMode(captionBefore);
+		say(batchSummary({ total, done, failed, stopped: state.stop }));
+	}
 }
 
 /* What the brain is told besides the words (see backend brain._facts): how the last steps

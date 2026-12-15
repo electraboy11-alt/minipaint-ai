@@ -135,6 +135,8 @@ hiyerarşi kurar.
 - **Oturumun sonuçları:** araç kutusunun ilk grubu; 56 px kare küçük resimler (köşe 8, `--line-strong`
   kenar, üzerine gelince sarı), en yenisi önde. Tıklayınca sohbette o sonuca gider, odak sonuca geçer
   ve sonuç bir an sarı kenarla işaretlenir. Hiçbir yere kaydedilmez.
+- **Toplu iş:** sonucun eylemlerinde sıradan bir düğme ("Diğerlerine de uygula (N)"); ilerleme düz bir
+  satır ve "Durdur", çalışılan fotoğrafın üstünde. Özet sakin bir bot mesajı; "olmadı" sayısı hata kartı değil.
 - **Yazı kutusu:** `--surface`, `--line-strong` kenar, köşe 24; odakta kenar sarı yarı saydam. Solda
   + ve Aa, sağda sarı gönder düğmesi.
 - **Katman paneli:** sohbet ekranında yok; katmanlar gelişmiş editörde. Eklenirse araç kutusunun
