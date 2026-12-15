@@ -132,6 +132,8 @@ const has = (/** @type {string[]} */ words) => new RegExp('(^|[^a-z])(' + words.
 const BACKGROUND = has(['arka ?plan', 'arkada', 'arkasi', 'arkasina', 'arkaya', 'background', 'backdrop', 'mekan', 'ortam']);
 const CLOTHES = has(['tisort', 't-shirt', 'tshirt', 'gomlek', 'ceket', 'kazak', 'elbise', 'takim', 'kiyafet', 'giydir', 'giysi', 'hoodie', 'forma', 'mont', 'palto', 'kostum', 'shirt', 'suit', 'jacket', 'dress', 'outfit', 'wearing']);
 const HAIR = has(['sac', 'kel\\b', 'percem', 'hair', 'bald', 'kafasina sapka', 'sapka']);
+// Cleaning the hair's rough edge (hairfix): nothing new drawn, so not a hair change.
+const HAIR_FIX = /(^|[^a-z])sac[a-z]*( [a-z]+)? (duzelt|temizle|toparla)|(^|[^a-z])sac[a-z]* (kenar|puruz)/;
 const FACE_THING = has(['gozlu', 'sakal', 'biyi', 'makyaj', 'kupe', 'glasses', 'sunglasses', 'beard', 'mustache', 'makeup']);
 const FACE_LOOK = has(['yakisikli', 'guzel', 'cekici', 'genc', 'yasli', 'handsome', 'beautiful', 'younger', 'older', 'jawline', 'cene']);
 // A new expression of the same face (backend local_ai.EXPRESSIONS), the first match wins:
@@ -521,6 +523,9 @@ export function route(text) {
 			...(look ? (drawn ? { edit_prompt: look } : { unused_prompt: look }) : {}),
 		};
 	}
+	if (HAIR_FIX.test(t)) {
+		return { tool: 'hairfix', label: 'Saçın kenarı temizleniyor (yeni bir şey çizilmez)' };
+	}
 	if (SHARPEN.test(t)) {
 		return { tool: 'sharpen', label: 'Netleştiriliyor: yapay zekâ eksik pikselleri çiziyor' };
 	}
@@ -759,6 +764,8 @@ function planned(step) {
 			};
 		case 'sharpen':
 			return { tool: 'sharpen', label: 'Netleştiriliyor' };
+		case 'hair_fix':
+			return { tool: 'hairfix', label: 'Saçın kenarı temizleniyor' };
 		case 'erase':
 			return erased(['top', 'bottom'].includes(step.where) ? step.where : 'all');
 		case 'fix':

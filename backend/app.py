@@ -11,6 +11,7 @@ Endpoints
 - POST /api/edit      form: image (PNG), mask (PNG)?, prompt, size?, strength?, lines? person|photo|figure, keep_print?
                       -> {"image": base64 PNG}
 - POST /api/sharpen   form: image (PNG) -> {"image": base64 PNG}, sharper
+- POST /api/hair-fix  form: image (PNG) -> {"image": base64 PNG, "advice": [...]}, the hair's rough edge cleaned
 - POST /api/swap      form: image (PNG), face (PNG), everyone?, mode? swap|paste|head, more_faces?, hair?, hair_photo?,
                       edit_prompt? -> {"image": base64 PNG, "advice"?: [...], "prompt_used"?, "checks"?}, the face put on;
                       checks: how alike the new face is (faceswap.verdict)
@@ -354,6 +355,15 @@ async def sharpen(image: UploadFile = File(...)) -> dict[str, str]:
     _, _, img = await read_png(image, "image")
     engine = local_engine()
     return await run_in_threadpool(local_call, lambda: engine.sharpen(img))
+
+
+@app.post("/api/hair-fix")
+async def hair_fix(image: UploadFile = File(...)) -> dict[str, Any]:
+    """Saçı düzelt: the light line round the hair and loose specks of it taken away, its edge
+    softened (no model draws; the hair is found by the face parser). "advice" says what was done."""
+    _, _, img = await read_png(image, "image")
+    engine = local_engine()
+    return await run_in_threadpool(local_call, lambda: engine.hair_fix(img))
 
 
 @app.post("/api/meaning")

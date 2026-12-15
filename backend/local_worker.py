@@ -70,6 +70,7 @@ def main() -> int:
             with local_ai._lock:
                 try:
                     local_ai.before_request()
+                    said: list[str] = []  # what is said under the result (besides a swap's advice)
                     prompt = local_ai.english(req.get("prompt", ""))
                     if req.get("op") == "generate":
                         png = local_ai.generate(prompt, req.get("size", "auto"))
@@ -107,6 +108,14 @@ def main() -> int:
                                                    req.get("person") or None, str(req.get("level") or ""))
                     elif req.get("op") == "sharpen":
                         png = local_ai.sharpen(picture(req["image"]))
+                    elif req.get("op") == "hair_fix":
+                        import hairfix
+
+                        try:
+                            png, report = hairfix.fix(picture(req["image"]))
+                        except ValueError as e:
+                            raise local_ai.Blocked(str(e)) from e  # no face or no hair: said as it is
+                        said = [hairfix.words(report)]
                     elif req.get("op") == "erase":
                         import erase
 
@@ -124,7 +133,7 @@ def main() -> int:
                     else:
                         raise ValueError(f"unknown op {req.get('op')!r}")
                     answer = {"ok": True, "image": base64.b64encode(png).decode("ascii"), "prompt": prompt,
-                              "advice": list(local_ai.advice) if req.get("op") == "swap" else [],
+                              "advice": list(local_ai.advice) if req.get("op") == "swap" else said,
                               "checks": dict(local_ai.checks) if req.get("op") == "swap" else {}}
                     broken = False
                 except Exception as e:

@@ -327,3 +327,12 @@ test('examples of a meme are looked up by the brain, with or without a photo, no
 	assert.equal(wantsBrain('aralarına çizgi çek', null), false);
 	assert.equal(wantsBrain('başına şapka koy', route('başına şapka koy')), false);
 });
+
+test('cleaning the hair\'s edge is its own tool, not a hair change', () => {
+	for (const said of ['saçı düzelt', 'saçın kenarını temizle', 'saç pürüzlerini al', 'saçımı toparla']) {
+		assert.equal(route(said).tool, 'hairfix', said);
+	}
+	for (const said of ['sarı saç yap', 'saçını kısa yap', 'saçını düz yap']) {
+		assert.notEqual(route(said).tool, 'hairfix', said);
+	}
+});

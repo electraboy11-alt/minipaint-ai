@@ -279,6 +279,12 @@ def sharpen(image: Image.Image) -> tuple[bytes, str]:
     return _ask({"op": "sharpen", "image": _b64png(image)})
 
 
+def hair_fix(image: Image.Image) -> tuple[bytes, str, list[str]]:
+    """The rough bits round the hair taken away (hairfix.fix), and what was done, in words."""
+    answer = _answer({"op": "hair_fix", "image": _b64png(image)})
+    return base64.b64decode(answer["image"]), "", [str(a) for a in answer.get("advice") or []]
+
+
 def meaning(text: str) -> dict | None:
     """The request matched by meaning (meaning.match), or None."""
     return _answer({"op": "meaning", "text": text}).get("match")

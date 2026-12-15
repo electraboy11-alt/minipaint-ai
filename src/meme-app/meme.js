@@ -620,6 +620,17 @@ async function sharpenRequest() {
 	return callBackend('/api/sharpen', { method: 'POST', body });
 }
 
+/** Saçı düzelt (backend /api/hair-fix): the hair's rough edge cleaned; what was done (or that
+ * nothing rough was found) is said under the result. */
+async function hairFixRequest() {
+	if (!current) throw new Error('Önce + ile bir fotoğraf ekle.');
+	const body = new FormData();
+	body.append('image', await new Promise((res) => current.toBlob(res, 'image/png')), 'image.png');
+	const out = await callBackend('/api/hair-fix', { method: 'POST', body });
+	resultNote = lastAdvice.join(' ') || null;
+	return out;
+}
+
 /** What a request the rules don't understand means (backend /api/meaning, on this computer):
  * { route, say, score } or null, also when it can't be asked. */
 async function meaningOf(text) {
@@ -2630,6 +2641,7 @@ async function toolRequest(tool) {
 	const noFace = 'Fotoğrafta yüz bulamadım. “Değişecek yeri boya” ile değişecek yeri boyayıp aynı isteği yeniden yaz.';
 	if (tool.tool === 'use_tool') return useToolRequest(tool);
 	if (tool.tool === 'sharpen') return sharpenRequest();
+	if (tool.tool === 'hairfix') return hairFixRequest();
 	if (tool.tool === 'erase') return eraseRequest(tool);
 	if (tool.tool === 'expression') return expressionRequest(tool);
 	let area;
@@ -3156,7 +3168,21 @@ function renderLooks() {
 		b.textContent = look.name;
 		b.addEventListener('click', () => (look.area === 'swap' ? (facePhoto ? submit({ ...look, face: facePhoto }) : pickFace(false, look.mode)) : submit(look)));
 		list.appendChild(b);
-	}	foldGroup(list);
+		// Right after the face and head swaps: the rough edge their hair can leave, cleaned.
+		if (look.area === 'swap' && !LOOKS.slice(LOOKS.indexOf(look) + 1).some((l) => l.area === 'swap')) {
+			const fix = document.createElement('button');
+			fix.type = 'button';
+			fix.className = 'chip-btn';
+			fix.textContent = 'Saçı düzelt';
+			fix.title = 'Saçın kenarındaki açık çizgiyi ve kopuk parçaları siler; yeni bir şey çizmez';
+			fix.addEventListener('click', () => {
+				const tool = fromBrain({ tool: 'hair_fix' });
+				if (tool) submit(null, { ...tool, text: 'Saçı düzelt → ' + tool.label });
+			});
+			list.appendChild(fix);
+		}
+	}
+	foldGroup(list);
 }
 
 let pageFileShown = false;
