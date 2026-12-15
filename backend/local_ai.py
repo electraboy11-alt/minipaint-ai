@@ -2179,12 +2179,14 @@ def _swap(image: Image.Image, face: Image.Image | None, everyone: bool = False, 
                                                ).round().astype(np.uint8))
                     _stage("2_photo_above_brows", got)
                     kept = []
+                    foreheads: list[Any] = []
                     for n, one_head in enumerate(heads):
                         held = faceswap.keep_photo_hair(picture, one_head)
+                        foreheads.append(held[2] if held is not None else None)
                         if held is None:
                             kept.append(None)
                             continue
-                        heads[n], keep = held
+                        heads[n], keep, _ = held
                         kept.append(keep)
                         _stage(f"2_hair_{n}", keep)
                         _stage(f"2_head_area_kept_{n}", heads[n].area)
@@ -2196,6 +2198,11 @@ def _swap(image: Image.Image, face: Image.Image | None, everyone: bool = False, 
                         advice.append("Fotoğraftaki saç bulunamadı" + (" (bir kafada)" if held_on else "")
                                       + ", o kafanın saçını model yeniden çizdi.")
                 again = _redraw_heads(got, heads, hair_words(hair), glasses, kept, wanted=wanted, used=drawn_with)
+                if keep_hair and again is not None:
+                    # The meme's forehead coloured as the new face: the person's skin, not the old one's.
+                    for one_head, forehead in zip(heads, foreheads):
+                        if forehead is not None:
+                            again = faceswap.forehead_as_face(again, one_head, forehead)
                 _stage("3_head_drawn", again)
                 _hair_note(watch, "3_head_drawn", picture, again)
                 if again is None:

@@ -890,7 +890,7 @@ def test_with_keep_hair_the_photos_own_hair_is_kept_and_no_hair_photo_is_used(ca
     monkeypatch.setattr(faceswap, "heads", lambda *a: [head])
     monkeypatch.setattr(faceswap, "hair_in", lambda *a, **k: pytest.fail("the face photo's hair read"))
     monkeypatch.setattr(faceswap, "put_hair", lambda *a: pytest.fail("other hair put on"))
-    monkeypatch.setattr(faceswap, "keep_photo_hair", lambda pic, h: (smaller, own) if pic is not None else None)
+    monkeypatch.setattr(faceswap, "keep_photo_hair", lambda pic, h: (smaller, own, own) if pic is not None else None)
     given = []
     monkeypatch.setattr(local_ai, "_redraw_heads", lambda pic, heads, words, glasses, kept=None, **k: given.append((heads, kept)))
     monkeypatch.setenv("LOCAL_SWAP_BLEND", "1")

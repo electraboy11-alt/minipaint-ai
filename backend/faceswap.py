@@ -816,14 +816,16 @@ def _skin_light(rgb: Any, kps: Any) -> Any | None:
 
 
 KEEP_HAIR_ROOM = 0.15  # "saçım kalsın": how far past the face's outline (eye distances) the head is drawn
+KEEP_FOREHEAD = 0.1  # "saçım kalsın": the forehead this far (eye distances) above where the face fades out is the photo's
 
 
-def keep_photo_hair(photo: Image.Image, head: Head) -> tuple[Head, Image.Image] | None:
+def keep_photo_hair(photo: Image.Image, head: Head) -> tuple[Head, Image.Image, Image.Image] | None:
     """The hair already on the head in `photo` kept ("saçım kalsın"): only the face is the
     person's. Returns the head with its area cut to the face and the hair's edge (the rest of
     the oval is the photo's: drawn into, the model gave the head new hair round the old), and
     the hair to keep as it is when the head is drawn again (white; its edge, HAIR_EDGE, is
-    left to the model so the new face meets it). None when the old face, the parsing model or
+    left to the model so the new face meets it), with the forehead above the brows, and that
+    forehead alone (white; see forehead_as_face). None when the old face, the parsing model or
     the hair is not found (the head is then drawn as usual)."""
     import cv2
     import numpy as np
@@ -843,13 +845,57 @@ def keep_photo_hair(photo: Image.Image, head: Head) -> tuple[Head, Image.Image] 
     disc = lambda r: cv2.getStructuringElement(cv2.MORPH_ELLIPSE, (2 * r + 1,) * 2)
     keep = cv2.erode(hair.astype(np.uint8), disc(edge))
     area = np.asarray(head.area.convert("L")) > 127
-    # The face and a little room (the forehead above the brows stays the photo's: drawn into,
-    # the model gave it a fringe of new hair under the old).
+    # The forehead above the brows' fade (BELOW_TOP) is kept as the photo's too, but for the
+    # hair's edge: drawn, the model gave it a fringe of the person's own hair (dark curls)
+    # and left a pale strip of skin above the brows.
+    eyes, up, right, _ = _face_frame(kps)
+    yy, xx = np.mgrid[:hair.shape[0], :hair.shape[1]]
+    above = (xx - eyes[0]) * up[0] + (yy - eyes[1]) * up[1]
+    forehead = area & (above > span * (BELOW_TOP + KEEP_FOREHEAD)) & (cv2.dilate(hair.astype(np.uint8), disc(edge)) == 0)
+    if head.points is not None:  # no wider than the face (not the oval's background beside it)
+        across = (xx - eyes[0]) * right[0] + (yy - eyes[1]) * right[1]
+        reach = (np.asarray(head.points, dtype=np.float64) - eyes) @ right
+        forehead &= (across >= reach.min()) & (across <= reach.max())
+    else:
+        forehead[:] = False
+    keep |= forehead.astype(np.uint8)
+    # The face and a little room; the rest of the oval is the photo's.
     near = cv2.dilate(face, disc(max(1, round(span * KEEP_HAIR_ROOM)))) | cv2.dilate(hair.astype(np.uint8), disc(edge))
     if head.points is None:  # no outline of the face: all but the hair itself
         near = np.ones_like(face)
-    area &= near > 0
-    return head._replace(area=Image.fromarray(area.astype(np.uint8) * 255)), Image.fromarray(keep * 255)
+    # The forehead stays in the head (kept, not drawn): outside it the photo comes back as it
+    # was at the end (settle_heads), and its colour (forehead_as_face) with it.
+    area = (area & (near > 0)) | forehead
+    return (head._replace(area=Image.fromarray(area.astype(np.uint8) * 255)), Image.fromarray(keep * 255),
+            Image.fromarray(forehead.astype(np.uint8) * 255))
+
+
+FOREHEAD_TINT = 20.0  # at most this far (Lab a and b) the kept forehead's colour goes to the new face's
+
+
+def forehead_as_face(picture: Image.Image, head: Head, forehead: Image.Image) -> Image.Image:
+    """"saçım kalsın": the photo's own forehead (kept, `forehead`) given the colour and light
+    of the new face below it (the person's skin): the median Lab of the face (head.below)
+    against the forehead's, all the way (L at most CHIN_MATCH, a and b FOREHEAD_TINT); its
+    shape and texture stay. Nothing else changes."""
+    import cv2
+    import numpy as np
+
+    rgb = np.asarray(picture.convert("RGB"))
+    where = np.asarray(forehead.convert("L")) > 127
+    face = np.asarray(head.below.convert("L")) > 230
+    if np.count_nonzero(where) < 20 or np.count_nonzero(face) < 20:
+        return picture
+    lab = cv2.cvtColor(rgb, cv2.COLOR_RGB2LAB).astype(np.float32)
+    limits = (CHIN_MATCH, FOREHEAD_TINT, FOREHEAD_TINT)
+    shift = [float(np.clip(np.median(lab[..., c][face]) - np.median(lab[..., c][where]), -m, m)) for c, m in enumerate(limits)]
+    if max(abs(v) for v in shift) < 2:
+        return picture
+    soft = cv2.GaussianBlur(where.astype(np.float32), (0, 0), 2.0)
+    for c in range(3):
+        lab[..., c] = np.clip(lab[..., c] + shift[c] * soft, 0, 255)
+    tinted = cv2.cvtColor(lab.round().astype(np.uint8), cv2.COLOR_LAB2RGB)
+    return Image.fromarray(np.where((soft > 1e-3)[..., None], tinted, rgb))
 
 
 def put_hair(picture: Image.Image, photo: Image.Image, hair: tuple[Any, Any, Any], head: Head) -> tuple[Image.Image, Head, Image.Image] | None:

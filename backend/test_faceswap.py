@@ -781,7 +781,7 @@ def test_the_photos_own_hair_is_kept_and_the_head_is_cut_to_the_face_and_that_ha
     head = faceswap.Head(None, area, Image.new("L", photo.size, 0), points)
     got = faceswap.keep_photo_hair(photo, head)
     assert got is not None
-    cut, keep = got
+    cut, keep, _ = got
     cut_area, keep = np.asarray(cut.area) > 127, np.asarray(keep) > 127
     assert keep[80, 300] and not keep[61, 300]  # the hair kept, its edge left to the model
     face = tuple(round(v) for v in k[2])
@@ -791,6 +791,52 @@ def test_the_photos_own_hair_is_kept_and_the_head_is_cut_to_the_face_and_that_ha
 
     hair[:] = False  # no hair found (bald, or no parsing model): drawn as usual
     assert faceswap.keep_photo_hair(photo, head) is None
+
+
+def test_with_the_photos_hair_kept_its_forehead_stays_the_photos_but_just_above_the_brows(monkeypatch):
+    import faces
+
+    photo = Image.new("RGB", (600, 400), (60, 50, 40))
+    old_face = face_at(250, 120, 112)
+    monkeypatch.setattr(faces, "find", lambda img: [old_face])
+    k = np.array(old_face["kps"])
+    span = float(np.linalg.norm(k[1] - k[0]))
+    eyes_y = int(k[0][1])
+    hair = np.zeros((400, 600), bool)
+    hair[20:eyes_y - round(span), 230:380] = True  # a high forehead: the hair ends an eye distance above the eyes
+    monkeypatch.setattr(faceswap, "_part_in_photo", lambda rgb, kps, label: hair.copy() if label == faceswap.HAIR_LABEL else None)
+    points = np.array([[x, y] for x in (k[0][0] - 5, k[1][0] + 5) for y in (eyes_y - 5, k[3][1] + 5)])
+    area = Image.new("L", photo.size, 0)
+    area.paste(255, (150, 10, 460, 330))
+    cut, keep, forehead = faceswap.keep_photo_hair(photo, faceswap.Head(None, area, Image.new("L", photo.size, 0), points))
+    assert (np.asarray(forehead) > 127)[eyes_y - round(span * 0.65), round((k[0][0] + k[1][0]) / 2)]
+    cut, keep = np.asarray(cut.area) > 127, np.asarray(keep) > 127
+    middle = round((k[0][0] + k[1][0]) / 2)
+    high, low = eyes_y - round(span * 0.65), eyes_y - round(span * 0.2)
+    assert keep[high, middle] and cut[high, middle]  # the forehead: the photo's, kept in the head (its colour stays)
+    assert not cut[25, 160]  # the oval's room beside the face: not
+    assert cut[low, middle] and not keep[low, middle]  # just above the brows: drawn, the face meets it
+    assert not keep[k[2][1].round().astype(int), middle]  # the face itself: drawn
+
+
+def test_the_kept_forehead_takes_the_new_faces_colour_and_nothing_else_changes():
+    photo = Image.new("RGB", (200, 200), (200, 200, 200))
+    photo.paste((150, 110, 95), (60, 30, 140, 80))  # the old forehead, a paler, pinker skin
+    photo.paste((30, 25, 20), (60, 10, 140, 30))  # the hair
+    photo.paste((120, 80, 55), (60, 90, 140, 170))  # the new face below it, darker and warmer
+    below = Image.new("L", photo.size, 0)
+    below.paste(255, (60, 90, 140, 170))
+    forehead = Image.new("L", photo.size, 0)
+    forehead.paste(255, (60, 30, 140, 80))
+    head = faceswap.Head(None, below, below, None)
+    out = faceswap.forehead_as_face(photo, head, forehead)
+    import cv2
+    lab = lambda img, xy: cv2.cvtColor(np.uint8([[img.getpixel(xy)]]), cv2.COLOR_RGB2LAB)[0, 0].astype(int)
+    face, before, after = lab(photo, (100, 130)), lab(photo, (100, 55)), lab(out, (100, 55))
+    assert np.abs(after - face).sum() < np.abs(before - face).sum() / 3  # the forehead: as the face now
+    assert out.getpixel((100, 20)) == photo.getpixel((100, 20))  # the hair: as it was
+    assert out.getpixel((100, 130)) == photo.getpixel((100, 130))  # the face itself: as it was
+    assert out.getpixel((10, 190)) == photo.getpixel((10, 190))  # the rest: as it was
 
 
 def test_hair_of_a_turned_selfie_lands_over_the_face_middle_and_a_strand_down_the_neck_is_left(monkeypatch):
