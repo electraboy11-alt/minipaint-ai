@@ -1112,3 +1112,22 @@ def test_the_far_side_settings_are_held_to_0_to_1_and_paste_and_head_each_read_t
     monkeypatch.setenv("LOCAL_HEAD_FAR_SIDE", "3")
     faceswap.head(target, source)
     assert asked == [0.0, 0.5, 0.7, 1.0]  # paste's setting does not turn it on in the head swap
+
+
+def test_a_chin_the_model_drew_paler_than_the_swapped_face_is_brought_to_its_light():
+    np = pytest.importorskip("numpy")
+    pytest.importorskip("cv2")
+
+    h, w = 60, 40
+    swapped = np.full((h, w, 3), 130, np.uint8)  # the swapped face
+    drawn = np.full((h, w, 3), 170, np.uint8)    # the model's face: paler
+    below = np.zeros((h, w), np.float32)
+    below[10:40] = 1.0                           # the swapped part ends under the mouth
+    keep = below.copy()
+    head = np.zeros((h, w), np.float32)
+    head[0:44] = 255                             # the area stops above the chin (40-48)
+    out = faceswap._chin_as_swapped(drawn, swapped, keep, below, head)
+    for y in (42, 46):  # in the area, and the chin just under it
+        assert abs(int(out[y, 20, 0]) - 130) < abs(int(drawn[y, 20, 0]) - 130) / 2
+    # The forehead and hair above stay as the model drew them, and so does what is far below.
+    assert (out[2, 20] == drawn[2, 20]).all() and (out[59, 20] == drawn[59, 20]).all()

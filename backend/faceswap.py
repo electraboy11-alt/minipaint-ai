@@ -1630,7 +1630,8 @@ def settle_heads(drawn: Image.Image, swapped: Image.Image, changed: Image.Image,
         below = np.maximum(below, np.asarray(one.below.convert("L"), dtype=np.float32) / 255)
         head = np.maximum(head, np.asarray(one.area.convert("L"), dtype=np.float32))
     keep = (np.asarray(changed.convert("L"), dtype=np.float32) / 255 * below)[..., None]
-    out = np.asarray(drawn.convert("RGB"), dtype=np.float32) * (1 - keep) + np.asarray(swapped.convert("RGB"), dtype=np.float32) * keep
+    lower = _chin_as_swapped(np.asarray(drawn.convert("RGB")), np.asarray(swapped.convert("RGB")), keep[..., 0], below, head)
+    out = lower.astype(np.float32) * (1 - keep) + np.asarray(swapped.convert("RGB"), dtype=np.float32) * keep
     out = np.clip(out, 0, 255).astype(np.uint8)
     for one in found:  # the person's own skin marks, before the softening: as blurry as the rest then
         out = _own_skin(out, one, _new_points(out, one))
@@ -1669,6 +1670,47 @@ def settle_heads(drawn: Image.Image, swapped: Image.Image, changed: Image.Image,
     back = back[..., None]
     out = out * (1 - back) + np.asarray(photo.convert("RGB"), dtype=np.float32) * back
     return Image.fromarray(np.clip(out, 0, 255).round().astype(np.uint8))
+
+
+def _chin_as_swapped(drawn: Any, swapped: Any, keep: Any, below: Any, head: Any) -> Any:
+    """drawn (RGB) with the bottom of its face as light as the swapped face just above it.
+    Below the swapped part (`keep`, which ends under the mouth) the face is the model's drawing,
+    and the model draws a face paler than the swapper: on a bearded meme (ceket) the chin
+    came out 20-25 lighter (Lab L) than the face above it, a bright band. The difference is
+    measured in the lower half of the swapped part and taken off the drawing below it, down
+    to a little past the head's area; the forehead and hair (above) are left as drawn."""
+    import cv2
+    import numpy as np
+
+    rows = np.nonzero(below.max(axis=1) > 0.5)[0]
+    if len(rows) < 4:
+        return drawn
+    middle = int(rows.mean())
+    lab_d = cv2.cvtColor(drawn, cv2.COLOR_RGB2LAB).astype(np.float32)
+    lab_s = cv2.cvtColor(swapped, cv2.COLOR_RGB2LAB).astype(np.float32)
+    lower = np.zeros(keep.shape, dtype=bool)
+    lower[middle:] = True
+    measured = lower & (keep > 0.9)
+    if measured.sum() < 50:
+        return drawn
+    shift = float(np.clip(np.median(lab_s[..., 0][measured] - lab_d[..., 0][measured]), -CHIN_MATCH, CHIN_MATCH))
+    if abs(shift) < 2:
+        return drawn
+    # The head's area, carried a third of the face's height further down: the new face's chin
+    # goes on below it (the area stops above the old chin), drawn there too.
+    reach = max(3, len(rows) // 3)
+    inside = (head > 127).astype(np.uint8)
+    down = cv2.dilate(inside, np.ones((reach + 1, 1), np.uint8), anchor=(0, reach))  # each row takes the rows above it
+    zone = (inside | down) > 0
+    chin = (lower & zone).astype(np.float32) * (1 - keep)
+    span = max(2.0, len(rows) / 8)
+    chin = cv2.GaussianBlur(chin, (0, 0), span) * zone
+    lab_d[..., 0] = np.clip(lab_d[..., 0] + shift * chin, 0, 255)
+    moved = cv2.cvtColor(lab_d.round().astype(np.uint8), cv2.COLOR_LAB2RGB)
+    return np.where((chin > 1e-3)[..., None], moved, drawn)  # elsewhere not a pixel changes
+
+
+CHIN_MATCH = 30.0  # at most this much lighter or darker (Lab L)
 
 
 # The settled head at least this alike to the person (ArcFace) as before it was softened.
