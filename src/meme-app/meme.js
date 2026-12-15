@@ -2180,7 +2180,7 @@ updatePlaceholder();
 const SPEED_NOTES = {
 	superfast: 'Hız: Süper hızlı. 384 pikselde, yarı adımla çizer, sonra büyütme modeli eksik pikselleri tamamlar (oyunlardaki çözünürlük büyütme gibi). En hızlısı ve en az bellek isteyeni; yüzün küçük ayrıntıları daha kaba olabilir.',
 	fast: 'Hız: Hızlı. Daha az adım (yaklaşık %40 daha kısa), daha küçük çizim; son rötuş ve çizgileri koruma kapalı. Sonuç biraz daha kaba olabilir.',
-	balanced: 'Hız: Dengeli. 20 adım, son rötuş ve çizgileri koruma açık (önerilen).',
+	balanced: 'Hız: Dengeli. 20 adım, son rötuş ve çizgileri koruma açık (önerilen). Yüz değiştirme bu ayarda Hızlı çizilir: ölçülünce yaklaşık 2,5 kat hızlıydı ve kişiye aynı benziyordu; yüzü de özenli çizdirmek için Kaliteli\'yi seç.',
 	quality: 'Hız: Kaliteli. %50 daha fazla adım: daha özenli ama daha yavaş. Çizim boyutu ekran kartının kaldırabildiği kadar kalır (4 GB kartta 640 piksel).',
 };
 

@@ -1018,6 +1018,9 @@ def test_a_swapped_head_is_drawn_again_as_the_person_then_swapped_once_more(card
     # Two drawings (the balanced speed); the first is more alike and kept.
     blue, red = (40, 40, 230), (230, 40, 40)
     monkeypatch.setattr(faceswap, "likeness", lambda img, w, a: 0.6 if img.getpixel((400, 160))[2] > 150 else 0.3)
+    # Two drawings, the most alike kept: the balanced speed's tries, asked for here (a face
+    # swap at the balanced choice is otherwise drawn at SWAP_SPEED's, one try).
+    monkeypatch.setattr(local_ai, "speed_override", "balanced")
     for missing in (False, True):
         monkeypatch.setattr(local_ai, "_face_id_missing", False)
         pipe = FaceIdPipe(missing)
@@ -1890,3 +1893,17 @@ def test_an_old_head_whose_clearing_was_hidden_is_cleared_again_lighter_and_says
     # The second try asks the model for less, and the user hears that some old head may show.
     assert len(tries) == 2 and tries[1] < tries[0]
     assert any("eski kafadan" in a for a in local_ai.advice)
+
+
+def test_a_face_swap_at_the_balanced_speed_is_drawn_fast_and_the_chosen_speed_is_kept(monkeypatch):
+    seen = []
+    monkeypatch.setattr(local_ai, "_swap", lambda *a, **k: seen.append(local_ai.speed()) or b"png")
+    for chosen, drawn in (("balanced", "fast"), ("quality", "quality"), ("superfast", "superfast")):
+        monkeypatch.setattr(local_ai, "_state", lambda chosen=chosen: {"speed": chosen})
+        assert local_ai.swap(None, None) == b"png"
+        assert seen[-1] == drawn, chosen
+        assert local_ai.speed() == chosen and local_ai.speed_override is None  # the choice itself unchanged
+    monkeypatch.setattr(local_ai, "_state", lambda: {"speed": "balanced"})
+    monkeypatch.setattr(local_ai, "speed_override", "balanced")  # training sets its own: kept
+    local_ai.swap(None, None)
+    assert seen[-1] == "balanced"

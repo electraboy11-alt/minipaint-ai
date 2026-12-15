@@ -1985,10 +1985,24 @@ def _redraw_missed(why: str) -> None:
                   f"ten ve gözler tutmayabilir. Neden: {why}")
 
 
+# A face swap at "balanced" is drawn at this speed instead: measured (fixed seed, 2 memes),
+# fast took 116 and 125 s where balanced took 325 and 307, equally alike (ArcFace and SFace
+# 100 / 100); a blurry meme came out a little softer. "quality" and the others stay as chosen.
+SWAP_SPEED = {"balanced": "fast"}
+
+
 def swap(*args: Any, **kwargs: Any) -> bytes:
-    """_swap, timed (see _timed): what it does is told there."""
-    with _timed("swap"):
-        return _swap(*args, **kwargs)
+    """_swap, timed (see _timed): what it does is told there. At SWAP_SPEED's speed for the
+    one chosen (unless training has set its own)."""
+    global speed_override
+    before = speed_override
+    if before is None and speed() in SWAP_SPEED:
+        speed_override = SWAP_SPEED[speed()]
+    try:
+        with _timed("swap"):
+            return _swap(*args, **kwargs)
+    finally:
+        speed_override = before
 
 
 def _swap(image: Image.Image, face: Image.Image | None, everyone: bool = False, mode: str = "swap",
