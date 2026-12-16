@@ -54,7 +54,7 @@ import time
 from collections.abc import Iterator
 from typing import Any
 
-from PIL import Image, ImageChops
+from PIL import Image, ImageChops, ImageFilter
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 STATE = os.path.join(HERE, ".local-ai.json")
@@ -2118,6 +2118,7 @@ def _swap(image: Image.Image, face: Image.Image | None, everyone: bool = False, 
 
             def one(picture: Image.Image, to: str | None, take: str | None) -> tuple[Image.Image, Image.Image]:
                 nonlocal filled, redrawn
+                foreheads: list[Any] = []  # "saçım kalsın": the photo's forehead kept on each head
                 if mode == "paste":
                     pasted = faceswap.paste(picture, face, everyone, to, take)
                     _lap("paste")
@@ -2179,7 +2180,6 @@ def _swap(image: Image.Image, face: Image.Image | None, everyone: bool = False, 
                                                ).round().astype(np.uint8))
                     _stage("2_photo_above_brows", got)
                     kept = []
-                    foreheads: list[Any] = []
                     for n, one_head in enumerate(heads):
                         held = faceswap.keep_photo_hair(picture, one_head)
                         foreheads.append(held[2] if held is not None else None)
@@ -2222,9 +2222,20 @@ def _swap(image: Image.Image, face: Image.Image | None, everyone: bool = False, 
                     final, last = _swapped(again, face, enlarge, everyone, to, take, passes=1, more=more)
                 except faceswap.SwapError:  # the drawn face not found: it is kept as drawn
                     final, last = again, Image.new("L", again.size, 0)
+                # The kept forehead as drawn: where the face fades out the swapper brought the
+                # person's fringe back over the brows (a grey band once settled).
+                for forehead in foreheads:
+                    if forehead is not None:
+                        final = Image.composite(again.convert("RGB"), final.convert("RGB"),
+                                                forehead.convert("L").filter(ImageFilter.GaussianBlur(2)))
                 _stage("4_second_swap", final)
                 _hair_note(watch, "4_second_swap", picture, final)
                 settled, clean, kept = faceswap.settle_keeping(again, final, last, picture, heads)
+                # And coloured once more as the face is now: settling tones the face to the photo,
+                # the forehead coloured before it was left paler (ceket).
+                for one_head, forehead in zip(heads, foreheads):
+                    if forehead is not None:
+                        settled = faceswap.forehead_as_face(settled, one_head, forehead)
                 _stage("5_settled", settled)
                 _hair_note(watch, "5_settled", picture, settled)
                 _mouth_check(settled, heads)
