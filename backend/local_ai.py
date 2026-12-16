@@ -1691,7 +1691,7 @@ REDRAW_PROMPT = "photo of a person, natural hair, natural skin, natural lighting
 advice: list[str] = []
 # How alike the last swap's new face is to the person (faceswap.verdict, the common 0-100
 # scale): {"arcface", "sface", "detail", "doubt", "low_detail"}, and what was done: {"mode",
-# "faces" (heads drawn again), "redrawn", "glasses_off", "front" (something in front of the
+# "faces" (heads drawn again), "redrawn", "glasses_off", "beard_off", "front" (something in front of the
 # face put back)}; told to the brain as text.
 checks: dict[str, Any] = {}
 
@@ -1754,6 +1754,8 @@ NO_EARRINGS = ", earrings"
 
 REDRAW_STRENGTH = 0.7
 NO_GLASSES = ", eyeglasses, glasses, sunglasses"  # kept off a head drawn for a person without
+NO_BEARD = ", beard, mustache, goatee, stubble"  # where the old face's beard was, for a person without
+BEARD_PROMPT = "clean shaven chin and upper lip, smooth skin"
 GLASSES_PROMPT = "natural eyes, bare face without glasses, skin"  # where the old face's glasses were  # the pose and the light of the photo stay; the face and hair are new
 # The old face's pose and expression (its 68 points, faceswap.face_points) kept in the head
 # drawn again: ControlNet 1.1 OpenPose by lllyasviel (about 0.7 GB in fp16; CreativeML
@@ -2100,6 +2102,20 @@ def _swap(image: Image.Image, face: Image.Image | None, everyone: bool = False, 
                         checks["glasses_off"] = True
                     except Exception as e:  # the head drawn again keeps them off anyway
                         _note(f"the glasses could not be taken off: {type(e).__name__}: {e}")
+                # A beard the old face had and the person has not is taken off too: the swapper
+                # leaves it, the model draws it again as beard (it sees one), and under the chin,
+                # past the head's area, it is not drawn at all (ceket).
+                grown = None if faceswap.beard(face, source_person) is not None else faceswap.beard(rgb, person)
+                if grown is not None and _inpaint()[1]:
+                    _note("taking the old face's beard off")
+                    mask = Image.new("RGBA", rgb.size, (0, 0, 0, 255))
+                    mask.putalpha(grown.point(lambda v: 0 if v > 127 else 255))  # transparent = drawn
+                    try:
+                        rgb = _checked(lambda: _fill(BEARD_PROMPT, rgb, mask, 1.0, refine=False, avoid=NO_BEARD),
+                                       drawn=lambda r: r[1])[0].convert("RGB")
+                        checks["beard_off"] = True
+                    except Exception as e:  # the beard stays: the face is swapped as before
+                        _note(f"the beard could not be taken off: {type(e).__name__}: {e}")
             # Hair from another photo: read once, put on each head below.
             hair_got = None
             if own_hair:

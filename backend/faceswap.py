@@ -537,6 +537,76 @@ def glasses(photo: Image.Image, place: str | None = None) -> Image.Image | None:
     return Image.fromarray(np.where(back > 127, 255, 0).astype(np.uint8))
 
 
+BEARD_DARK = 30.0  # Lab L: this much darker than the cheeks, under the nose, is a beard
+BEARD_MIN = 0.25  # of the eye distance squared: less beard than this is a shadow, not a beard
+BEARD_DOWN = 0.65  # how far below the mouth (in eyes-to-mouth heights) a beard is looked for
+BEARD_CHIN = 0.5  # this much of the chin itself (just under the mouth) dark: a beard, not a shadow or a shirt
+
+
+def beard(photo: Image.Image, place: str | None = None) -> Image.Image | None:
+    """Where the beard and moustache of the biggest face in `photo` (the one at `place`, see
+    PLACES) are (white, a little wider), or None when it has none. Measured, no model: under
+    the nose, round the mouth and down past the chin (BEARD_DOWN), as wide as the jaw, what is
+    BEARD_DARK darker than the cheeks; the lips and the open mouth are not. Stubble is lighter
+    than that and is no beard, and so is a dark patch (a shadow, the shirt under the chin)
+    while the chin itself, just under the mouth, is skin (BEARD_CHIN); only what joins the
+    dark chin is taken."""
+    import cv2
+    import numpy as np
+
+    import faces
+
+    found = [f for f in faces.find(photo.convert("RGB")) if f.get("kps") is not None]
+    if not found:
+        return None
+    face = pick(found, place, "fotoğrafta") if place else max(found, key=lambda f: f["w"] * f["h"])
+    kps = np.asarray(face["kps"], dtype=np.float64)
+    rgb = np.asarray(photo.convert("RGB"))
+    light = cv2.cvtColor(rgb, cv2.COLOR_RGB2LAB)[..., 0].astype(np.float32)
+    span = max(4.0, float(np.linalg.norm(kps[1] - kps[0])))
+    eyes, up, right, height = _face_frame(kps)
+    h, w = light.shape
+    yy, xx = np.mgrid[:h, :w]
+    above = (xx - eyes[0]) * up[0] + (yy - eyes[1]) * up[1]
+    across = (xx - eyes[0]) * right[0] + (yy - eyes[1]) * right[1]
+    mouth = (kps[3] + kps[4]) / 2
+    mouth_above = float((mouth - eyes) @ up)
+    nose_above = float((kps[2] - eyes) @ up)
+    # The cheeks: below each eye, half way to the mouth's height, a little to the outside.
+    cheeks = np.zeros((h, w), bool)
+    for eye, side in ((kps[0], -1), (kps[1], 1)):
+        at = eye - up * height * 0.5 + right * side * span * 0.1
+        cheeks |= (xx - at[0]) ** 2 + (yy - at[1]) ** 2 < (span * 0.18) ** 2
+    if np.count_nonzero(cheeks) < 8:
+        return None
+    skin = float(np.median(light[cheeks]))
+    # Round the lower face: from under the nose down past the chin, as wide as the jaw.
+    centre = mouth_above
+    reach_down = height * BEARD_DOWN
+    reach_up = (nose_above - height * 0.12) - mouth_above  # up to just under the nose
+    tall = np.where(above < centre, reach_down, max(1.0, reach_up))
+    lower = ((across - float((mouth - eyes) @ right)) / (span * 1.05)) ** 2 + ((above - centre) / tall) ** 2 < 1
+    lips = np.zeros((h, w), np.uint8)
+    wide = float(np.linalg.norm(kps[4] - kps[3]))
+    angle = float(np.degrees(np.arctan2(kps[4][1] - kps[3][1], kps[4][0] - kps[3][0])))
+    cv2.ellipse(lips, (round(mouth[0]), round(mouth[1])), (max(1, round(wide * 0.6)), max(1, round(wide * 0.3))),
+                angle, 0, 360, 1, -1)
+    dark = lower & (light < skin - BEARD_DARK) & (lips == 0)
+    dark = cv2.morphologyEx(dark.astype(np.uint8), cv2.MORPH_OPEN, cv2.getStructuringElement(cv2.MORPH_ELLIPSE, (3, 3)))
+    off = across - float((mouth - eyes) @ right)
+    chin = (np.abs(off) < span * 0.35) & (above < mouth_above - height * 0.15) & (above > mouth_above - height * 0.5)
+    if not chin.any() or dark[chin].mean() < BEARD_CHIN:
+        return None
+    count, parts = cv2.connectedComponents(dark)
+    joined = [n for n in np.unique(parts[chin & (dark > 0)]) if n > 0]
+    dark = np.isin(parts, joined).astype(np.uint8)
+    if np.count_nonzero(dark) < BEARD_MIN * span * span:
+        return None
+    grow = max(1, round(span * 0.08))
+    dark = cv2.dilate(dark, cv2.getStructuringElement(cv2.MORPH_ELLIPSE, (2 * grow + 1,) * 2))
+    return Image.fromarray((dark > 0).astype(np.uint8) * 255)
+
+
 SKIN_LABEL, HAIR_LABEL = 1, 17  # BiSeNet's skin and hair (CelebAMask-HQ's order, as GLASSES_LABEL)
 HAIR_MIN = 0.02  # of the read face: less hair than this is no hair to take (bald, or a hat)
 HAIR_ZOOM = 0.7  # read again this much smaller when the hair runs past the read face's edge

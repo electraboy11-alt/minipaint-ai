@@ -840,6 +840,33 @@ def test_the_kept_forehead_takes_the_new_faces_colour_and_nothing_else_changes()
     assert out.getpixel((10, 190)) == photo.getpixel((10, 190))  # the rest: as it was
 
 
+def test_a_beard_is_found_round_the_mouth_but_a_shadow_or_a_dark_shirt_under_a_bare_chin_is_not(monkeypatch):
+    import cv2
+    import faces
+
+    old_face = face_at(200, 100, 160)
+    monkeypatch.setattr(faces, "find", lambda img: [old_face])
+    k = np.array(old_face["kps"])
+    mouth = ((k[3] + k[4]) / 2).round().astype(int)
+    span = float(np.linalg.norm(k[1] - k[0]))
+    bare = Image.new("RGB", (560, 520), (200, 160, 140))  # skin
+    lips = (mouth[0] - 15, mouth[1] - 5, mouth[0] + 15, mouth[1] + 5)
+    bare.paste((190, 90, 90), lips)
+    shirt = bare.copy()
+    shirt.paste((20, 20, 20), (0, mouth[1] + round(span * 1.2), 560, 520))  # a dark shirt well under the chin
+    assert faceswap.beard(shirt) is None  # the chin is skin: no beard
+    bearded = bare.copy()
+    a = np.asarray(bearded).copy()
+    cv2.ellipse(a, (int(mouth[0]), int(mouth[1]) + 15), (int(span * 0.8), int(span * 0.6)), 0, 0, 360, (45, 35, 30), -1)
+    a[lips[1]:lips[3], lips[0]:lips[2]] = (190, 90, 90)  # the lips, in the beard
+    got = faceswap.beard(Image.fromarray(a))
+    assert got is not None
+    got = np.asarray(got) > 127
+    assert got[mouth[1] + 30, mouth[0]]  # the chin: beard
+    assert not got[mouth[1], mouth[0]]  # the lips: not
+    assert not got[int(k[0][1]), int(k[0][0])]  # the eye: not
+
+
 def test_hair_of_a_turned_selfie_lands_over_the_face_middle_and_a_strand_down_the_neck_is_left(monkeypatch):
     import faces
 
