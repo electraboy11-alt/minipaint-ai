@@ -816,7 +816,10 @@ def _skin_light(rgb: Any, kps: Any) -> Any | None:
 
 
 KEEP_HAIR_ROOM = 0.15  # "saçım kalsın": how far past the face's outline (eye distances) the head is drawn
-KEEP_FOREHEAD = 0.1  # "saçım kalsın": the forehead this far (eye distances) above where the face fades out is the photo's
+# "saçım kalsın": the forehead (brows too) from this far (eye distances) above where the face
+# fades out is the photo's: drawn, it got the person's own fringe (dark curls just over the
+# brows, smeared into a dark band by the later steps), so it is only coloured as the new face.
+KEEP_FOREHEAD = -0.2
 
 
 def keep_photo_hair(photo: Image.Image, head: Head) -> tuple[Head, Image.Image, Image.Image] | None:
@@ -845,9 +848,9 @@ def keep_photo_hair(photo: Image.Image, head: Head) -> tuple[Head, Image.Image, 
     disc = lambda r: cv2.getStructuringElement(cv2.MORPH_ELLIPSE, (2 * r + 1,) * 2)
     keep = cv2.erode(hair.astype(np.uint8), disc(edge))
     area = np.asarray(head.area.convert("L")) > 127
-    # The forehead above the brows' fade (BELOW_TOP) is kept as the photo's too, but for the
-    # hair's edge: drawn, the model gave it a fringe of the person's own hair (dark curls)
-    # and left a pale strip of skin above the brows.
+    # The forehead and the brows (from just above the eyes, KEEP_FOREHEAD) are kept as the
+    # photo's too, but for the hair's edge: drawn, the model gave them a fringe of the
+    # person's own hair (dark curls) and left a pale strip of skin above the brows.
     eyes, up, right, _ = _face_frame(kps)
     yy, xx = np.mgrid[:hair.shape[0], :hair.shape[1]]
     above = (xx - eyes[0]) * up[0] + (yy - eyes[1]) * up[1]

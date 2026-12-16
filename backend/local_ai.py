@@ -2190,6 +2190,11 @@ def _swap(image: Image.Image, face: Image.Image | None, everyone: bool = False, 
                         kept.append(keep)
                         _stage(f"2_hair_{n}", keep)
                         _stage(f"2_head_area_kept_{n}", heads[n].area)
+                    # The kept forehead (and brows) as in the photo: where the face fades out
+                    # `got` still holds some of the swapper's fringe slab.
+                    for forehead in foreheads:
+                        if forehead is not None:
+                            got = Image.composite(picture.convert("RGB"), got.convert("RGB"), forehead.convert("L"))
                     held_on = sum(k is not None for k in kept)
                     _note(f"the photo's own hair kept on {held_on} of {len(heads)} head(s)")
                     if held_on:

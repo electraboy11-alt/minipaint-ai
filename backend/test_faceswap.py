@@ -793,7 +793,7 @@ def test_the_photos_own_hair_is_kept_and_the_head_is_cut_to_the_face_and_that_ha
     assert faceswap.keep_photo_hair(photo, head) is None
 
 
-def test_with_the_photos_hair_kept_its_forehead_stays_the_photos_but_just_above_the_brows(monkeypatch):
+def test_with_the_photos_hair_kept_its_forehead_and_brows_stay_the_photos_but_just_above_the_eyes(monkeypatch):
     import faces
 
     photo = Image.new("RGB", (600, 400), (60, 50, 40))
@@ -812,10 +812,11 @@ def test_with_the_photos_hair_kept_its_forehead_stays_the_photos_but_just_above_
     assert (np.asarray(forehead) > 127)[eyes_y - round(span * 0.65), round((k[0][0] + k[1][0]) / 2)]
     cut, keep = np.asarray(cut.area) > 127, np.asarray(keep) > 127
     middle = round((k[0][0] + k[1][0]) / 2)
-    high, low = eyes_y - round(span * 0.65), eyes_y - round(span * 0.2)
+    high, brow, low = eyes_y - round(span * 0.65), eyes_y - round(span * 0.3), eyes_y - round(span * 0.08)
     assert keep[high, middle] and cut[high, middle]  # the forehead: the photo's, kept in the head (its colour stays)
     assert not cut[25, 160]  # the oval's room beside the face: not
-    assert cut[low, middle] and not keep[low, middle]  # just above the brows: drawn, the face meets it
+    assert keep[brow, middle]  # the brows: the photo's (drawn, they got the person's fringe over them)
+    assert cut[low, middle] and not keep[low, middle]  # just above the eyes: drawn, the face meets it
     assert not keep[k[2][1].round().astype(int), middle]  # the face itself: drawn
 
 
