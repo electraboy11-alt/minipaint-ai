@@ -528,6 +528,27 @@ textarea:focus { outline: none; }
 	-webkit-text-stroke: 2px #000; paint-order: stroke fill;
 }
 @media (max-width: 420px) { .sample-meme { width: 220px; font-size: var(--fs-lg); } }
+.sample-meme[hidden] { display: none; }
+
+/* A photo attached: the photo itself is the picture of the first screen, the face to come beside it. */
+.stage { display: flex; align-items: center; justify-content: center; gap: 16px; max-width: 100%; }
+.stage[hidden], .stage [hidden] { display: none; }
+.stage figure { margin: 0; display: flex; flex-direction: column; align-items: center; gap: 8px; min-width: 0; }
+.stage img {
+	display: block; max-width: 100%; object-fit: contain;
+	border-radius: var(--r-xs); box-shadow: 0 0 0 6px var(--paper), var(--shadow-print);
+}
+.stage-main img { max-height: min(52vh, 520px); }
+.stage-face img { max-height: 160px; max-width: 160px; }
+.stage-main { flex: 0 1 auto; }
+.stage-face, .stage-arrow { flex: none; }
+.stage figcaption { white-space: nowrap; color: var(--text-2); font-size: var(--fs-sm); }
+.stage-arrow { width: 24px; height: 24px; flex: none; fill: none; stroke: var(--text-2); stroke-width: 1.5; stroke-linecap: round; stroke-linejoin: round; }
+@media (max-width: 420px) {
+	.stage { gap: 8px; }
+	.stage-main img { max-height: 36vh; }
+	.stage-face img { max-height: 88px; max-width: 88px; }
+}
 
 .side { display: none; }
 .side-title { display: none; }

@@ -16,7 +16,8 @@ yazı tipi alınmadı; renkler ve yazı tipleri bu uygulamanın kendi değerleri
 - **Parlak an:** fotoğraf ve sonuç. Renk ve gölge orada; çerçeve (üst çubuk, araç kutusu, yazı kutusu)
   sakin kalır.
 - **İmza:** kâğıt kenarlı baskı. Boş ekrandaki eğik örnek meme ve sohbetteki sonuçlar aynı kâğıt
-  kenarını taşır; başka hiçbir öğe taşımaz. Sonuçlar düz durur (yalnız örnek eğiktir).
+  kenarını taşır; fotoğraf eklenince örneğin yerine geçen büyük fotoğraf ve yanındaki gelecek yüz de
+  taşır; başka hiçbir öğe taşımaz. Sonuçlar ve eklenen fotoğraflar düz durur (yalnız örnek eğiktir).
 
 ## Renkler
 

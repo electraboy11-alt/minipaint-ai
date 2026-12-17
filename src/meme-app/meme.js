@@ -527,7 +527,24 @@ function setCurrent(canvas, label) {
 		$('attachment-img').src = canvas.toDataURL('image/png');
 		$('attachment-label').textContent = label;
 	}
+	renderStage();
 	updatePlaceholder();
+}
+
+/** The first screen with a photo attached: the photo itself, big, in place of the sample meme,
+ * and the face to come beside it. */
+function renderStage() {
+	const on = !!current;
+	$('stage').hidden = !on;
+	/** @type {HTMLElement} */ (empty.querySelector('.sample-meme')).hidden = on;
+	$('empty-title').textContent = !on ? 'Fotoğraf ekle ya da ne istediğini yaz'
+		: facePhoto ? 'Yüz değiştirmek için aşağıya yaz: “yüzünü koy”'
+			: 'Ne değiştireyim? Aşağıya yaz';
+	if (on) $('stage-img').src = $('attachment-img').src;
+	const face = on && !!facePhoto;
+	$('stage-face').hidden = !face;
+	$('stage-arrow').toggleAttribute('hidden', !face); // an svg has no .hidden
+	if (face) $('stage-face-img').src = $('face-img').src;
 }
 
 function setCaptionMode(on) {
@@ -2769,6 +2786,7 @@ function setFacePhoto(canvas) {
 	$('face-chip').hidden = !canvas;
 	$('face-add').hidden = !!canvas;
 	if (canvas) $('face-img').src = canvas.toDataURL('image/png');
+	renderStage();
 }
 
 /** The face photo's problems (faceTips) with "Yine de dene" / "Başka fotoğraf seç": true to go on. */
