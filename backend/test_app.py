@@ -180,13 +180,20 @@ def test_a_local_failure_says_what_went_wrong_and_the_one_step_to_offer(local):
     assert client.post("/api/generate", json={"prompt": "a cat"}).json()["detail"] == "modelin güvenlik filtresi sonucu gizledi"
 
 
-def test_setup_starts_only_from_the_apps_own_page():
+def no_double_click(monkeypatch):
+    """On Windows the setup opens its .bat (os.startfile): taken away, so a test that stands in
+    for popen never starts the real setup on the computer running the tests."""
+    monkeypatch.setattr(backend.app.state, "startfile", None, raising=False)
+
+
+def test_setup_starts_only_from_the_apps_own_page(monkeypatch):
     started = []
 
     class Proc:
         def poll(self):
             return None
 
+    no_double_click(monkeypatch)
     backend.app.state.popen = lambda cmd, **kw: started.append(cmd) or Proc()
     try:
         assert client.post("/api/local-setup", headers={"origin": "https://evil.example"}).status_code == 403
@@ -202,10 +209,11 @@ def test_setup_starts_only_from_the_apps_own_page():
         backend.app.state.setup = None
 
 
-def test_setup_failure_is_reported_with_its_cause():
+def test_setup_failure_is_reported_with_its_cause(monkeypatch):
     def broken(cmd, **kw):
         raise OSError("[WinError 6] The handle is invalid")
 
+    no_double_click(monkeypatch)
     backend.app.state.popen = broken
     try:
         own = TestClient(backend.app, base_url="http://localhost:8787")
