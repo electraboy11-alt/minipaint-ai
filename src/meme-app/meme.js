@@ -3183,9 +3183,28 @@ function updateModes() {
 	$('test-new').hidden = !current;
 	$('modes').hidden = !current || captionMode;
 	$('looks').hidden = !current || captionMode;
+	$('favs').hidden = !current || captionMode || !$('fav-list').children.length;
 	$('effects').hidden = !current || captionMode;
 	$('recipes').hidden = !current || captionMode || !recipeList.length;
 	$('tools').hidden = !current || captionMode || !toolList.length;
+}
+
+/** The most used choices (face swap, Mogger King) on top of the toolbox: each presses the
+ * same choice further down, so both do exactly the same. One missing below is left out. */
+const FAVOURITES = [['look-list', 'Yüzü uyarla'], ['look-list', 'Yüzü uyarla, saç kalsın'], ['mode-list', 'Mogger King']];
+function renderFavourites() {
+	const list = $('fav-list');
+	list.textContent = '';
+	for (const [where, name] of FAVOURITES) {
+		const same = () => [...$(where).querySelectorAll('button')].find((b) => b.textContent === name);
+		if (!same()) continue;
+		const b = document.createElement('button');
+		b.type = 'button';
+		b.className = 'chip-btn';
+		b.textContent = name;
+		b.addEventListener('click', () => { const other = same(); if (other) other.click(); });
+		list.appendChild(b);
+	}
 }
 
 function renderLooks() {
@@ -3416,6 +3435,7 @@ loadTests();
 renderLooks();
 renderEffects();
 renderModes();
+renderFavourites();
 updateModes();
 loadRecipes();
 loadTools();

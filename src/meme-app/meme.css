@@ -410,7 +410,7 @@ textarea:focus { outline: none; }
 .modes .more-btn { background: transparent; border-color: var(--line-strong); color: var(--text-2); }
 .modes .more-btn:hover { background: var(--surface-2); color: var(--text); }
 .modes-title { flex-basis: 100%; margin: 0; font-size: var(--fs-sm); font-weight: 500; color: var(--muted); }
-#mode-list, #look-list, #test-list, #tool-list { display: contents; }
+#fav-list, #mode-list, #look-list, #test-list, #tool-list { display: contents; }
 .modes-hint { flex-basis: 100%; margin-top: -8px; font-size: var(--fs-sm); color: var(--muted); }
 .mode-chip { display: inline-flex; align-items: center; }
 .mode-chip .chip-btn { border-radius: var(--r-md) 0 0 var(--r-md); padding-right: 8px; }
