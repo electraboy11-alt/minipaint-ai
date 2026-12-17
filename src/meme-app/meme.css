@@ -44,6 +44,7 @@
 	--success: #6fcf8e;
 	--bg-deep: #0f0f10;
 	--paper: #efece6;
+	--paper-ink: #2a2a2c; /* text on --paper (always light): 12:1 */
 	--accent-soft: rgba(245, 184, 51, 0.5);
 	--accent-line: #f5b833;
 	--scrim: rgba(0, 0, 0, 0.7);
@@ -533,6 +534,16 @@ textarea:focus { outline: none; }
 }
 @media (max-width: 420px) { .sample-meme { width: 220px; font-size: var(--fs-lg); } }
 .sample-meme[hidden] { display: none; }
+
+/* An effect, pointed at, shown on a small copy of the photo beside its button (a print, like results). */
+.effect-peek {
+	position: fixed; z-index: 30; pointer-events: none;
+	display: flex; flex-direction: column; gap: 8px; max-width: 240px;
+	padding: 8px; background: var(--paper); border-radius: var(--r-xs); box-shadow: var(--shadow-print);
+}
+.effect-peek[hidden], .effect-peek img[hidden] { display: none; }
+.effect-peek img { display: block; max-width: 224px; max-height: 224px; object-fit: contain; }
+.effect-peek span { color: var(--paper-ink); font-size: var(--fs-xs); }
 
 /* A photo attached: the photo itself is the picture of the first screen, the face to come beside it. */
 .stage { display: flex; align-items: center; justify-content: center; gap: 16px; max-width: 100%; }

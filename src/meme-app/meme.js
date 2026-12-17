@@ -527,6 +527,7 @@ function setCurrent(canvas, label) {
 		$('attachment-img').src = canvas.toDataURL('image/png');
 		$('attachment-label').textContent = label;
 	}
+	hidePeek();
 	renderStage();
 	updatePlaceholder();
 }
@@ -1741,9 +1742,15 @@ function renderEffects() {
 		b.className = 'chip-btn';
 		b.textContent = name;
 		b.addEventListener('click', () => {
+			hidePeek();
 			const tool = fromBrain(step);
 			if (tool) submit(null, { ...tool, text: name + ' → ' + tool.label });
 		});
+		b.addEventListener('pointerenter', (e) => { if (e.pointerType === 'mouse') showPeek(b, fromBrain(step), name); });
+		b.addEventListener('pointerleave', hidePeek);
+		b.addEventListener('focus', () => { if (b.matches(':focus-visible')) showPeek(b, fromBrain(step), name); });
+		b.addEventListener('blur', hidePeek);
+		b.addEventListener('keydown', (e) => { if (e.key === 'Escape') hidePeek(); });
 		list.appendChild(b);
 	}
 	foldGroup(list);
@@ -2637,8 +2644,13 @@ export function backgroundArea(person) {
  * /api/effect, no AI): tool from route() or fromBrain(). */
 async function effectRequest(tool) {
 	if (!current) throw new Error('Önce + ile bir fotoğraf ekle.');
+	return callBackend('/api/effect', { method: 'POST', body: await effectBody(tool, current) });
+}
+
+/** /api/effect's form for tool on the picture source. */
+async function effectBody(tool, source) {
 	const body = new FormData();
-	body.append('image', await new Promise((res) => current.toBlob(res, 'image/png')), 'image.png');
+	body.append('image', await new Promise((res) => source.toBlob(res, 'image/png')), 'image.png');
 	if (tool.tool === 'effect') {
 		body.append('effect', tool.effect);
 		body.append('strength', String(tool.strength || 6));
@@ -2658,7 +2670,85 @@ async function effectRequest(tool) {
 		body.append('effect', 'ratio');
 		body.append('ratio', tool.ratio);
 	}
-	return callBackend('/api/effect', { method: 'POST', body });
+	return body;
+}
+
+/* Effect preview: pointing at an effect (or reaching it by keyboard) shows it on a small copy
+ * of the photo beside the button, before it is chosen. The backend draws it (no AI, fast on a
+ * small picture); each one is kept for this photo, so pointing again shows it at once. A touch
+ * applies the effect straight away, as before. */
+const PEEK_SIDE = 320;
+const PEEK_WAIT = 120; // ms pointed at before it is asked for: passing over buttons asks nothing
+/** @type {WeakMap<HTMLCanvasElement, { small: HTMLCanvasElement, seen: Map<string, string> }>} */
+const peeks = new WeakMap();
+let peekAsked = 0;
+let peekTimer = 0;
+
+function peekStore(photo) {
+	let store = peeks.get(photo);
+	if (!store) {
+		const scale = Math.min(1, PEEK_SIDE / Math.max(photo.width, photo.height));
+		const small = document.createElement('canvas');
+		small.width = Math.max(1, Math.round(photo.width * scale));
+		small.height = Math.max(1, Math.round(photo.height * scale));
+		small.getContext('2d').drawImage(photo, 0, 0, small.width, small.height);
+		store = { small, seen: new Map() };
+		peeks.set(photo, store);
+	}
+	return store;
+}
+
+function placePeek(button) {
+	const peek = $('effect-peek');
+	const r = button.getBoundingClientRect();
+	const w = peek.offsetWidth;
+	const h = peek.offsetHeight;
+	const right = r.right + 12 + w <= window.innerWidth;
+	const left = right ? r.right + 12 : Math.max(8, Math.min(r.left, window.innerWidth - w - 8));
+	const top = right ? Math.min(Math.max(8, r.top + r.height / 2 - h / 2), window.innerHeight - h - 8)
+		: (r.top - h - 8 >= 8 ? r.top - h - 8 : r.bottom + 8);
+	peek.style.left = Math.round(left) + 'px';
+	peek.style.top = Math.round(top) + 'px';
+}
+
+function showPeek(button, tool, name) {
+	hidePeek();
+	if (!current || !tool) return;
+	const photo = current;
+	const asked = ++peekAsked;
+	const key = JSON.stringify(tool);
+	const show = (src, note) => {
+		if (asked !== peekAsked || photo !== current) return;
+		const peek = $('effect-peek');
+		$('effect-peek-img').hidden = !src;
+		if (src) $('effect-peek-img').src = src;
+		$('effect-peek-note').textContent = note;
+		peek.hidden = false;
+		placePeek(button);
+		// Placed again once the picture has its size, so it never runs off the window.
+		if (src) $('effect-peek-img').decode().then(() => { if (asked === peekAsked) placePeek(button); }, () => {});
+	};
+	const store = peekStore(photo);
+	if (store.seen.has(key)) { show(store.seen.get(key), 'Önizleme: ' + name); return; }
+	peekTimer = window.setTimeout(async () => {
+		show('', 'Önizleme hazırlanıyor…');
+		try {
+			const r = await fetch(backendUrl() + '/api/effect', { method: 'POST', body: await effectBody(tool, store.small) });
+			const j = r.ok ? await r.json() : null;
+			if (!j || !j.image) throw new Error('no image');
+			const src = 'data:image/png;base64,' + j.image;
+			store.seen.set(key, src);
+			show(src, 'Önizleme: ' + name);
+		} catch (e) {
+			show('', 'Önizleme alınamadı; tıklayınca yine uygulanır');
+		}
+	}, PEEK_WAIT);
+}
+
+function hidePeek() {
+	peekAsked++;
+	window.clearTimeout(peekTimer);
+	$('effect-peek').hidden = true;
 }
 
 async function toolRequest(tool) {

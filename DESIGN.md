@@ -17,7 +17,7 @@ yazı tipi alınmadı; renkler ve yazı tipleri bu uygulamanın kendi değerleri
   sakin kalır.
 - **İmza:** kâğıt kenarlı baskı. Boş ekrandaki eğik örnek meme ve sohbetteki sonuçlar aynı kâğıt
   kenarını taşır; fotoğraf eklenince örneğin yerine geçen büyük fotoğraf ve yanındaki gelecek yüz de
-  taşır; başka hiçbir öğe taşımaz. Sonuçlar ve eklenen fotoğraflar düz durur (yalnız örnek eğiktir).
+  taşır; efektin üstüne gelince çıkan küçük önizleme de taşır; başka hiçbir öğe taşımaz. Sonuçlar ve eklenen fotoğraflar düz durur (yalnız örnek eğiktir).
 
 ## Renkler
 
@@ -44,6 +44,7 @@ Hepsi `meme.css` içinde `:root` değişkeni olarak tanımlanır; kodda doğruda
 | `--danger` | `#ff7a7a` | Hata (6,7:1) |
 | `--success` | `#6fcf8e` | Bitti / kaydedildi (8,9:1) |
 | `--paper` | `#efece6` | Baskı kenarı (imza) |
+| `--paper-ink` | `#2a2a2c` | Baskı kenarındaki küçük yazı (önizleme notu); iki temada aynı |
 
 ### Açık tema
 
