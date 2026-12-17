@@ -3,7 +3,7 @@ import Dialog_class from './../../libs/popup.js';
 import Base_layers_class from './../../core/base-layers.js';
 import Base_gui_class from './../../core/base-gui.js';
 import Helper_class from './../../libs/helpers.js';
-import alertify from './../../../../node_modules/alertifyjs/build/alertify.min.js';
+import alertify from '../../libs/notify.js';
 import app from '../../app.js';
 
 var instance = null;

@@ -2,7 +2,7 @@ import app from './../app.js';
 import config from './../config.js';
 import Base_tools_class from './../core/base-tools.js';
 import Base_layers_class from './../core/base-layers.js';
-import alertify from './../../../node_modules/alertifyjs/build/alertify.min.js';
+import alertify from '../libs/notify.js';
 import ImageFilters from './../libs/imagefilters.js';
 import Helper_class from './../libs/helpers.js';
 

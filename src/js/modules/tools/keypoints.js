@@ -3,7 +3,7 @@ import config from './../../config.js';
 import Base_layers_class from './../../core/base-layers.js';
 import Helper_class from './../../libs/helpers.js';
 import ImageFilters_class from './../../libs/imagefilters.js';
-import alertify from './../../../../node_modules/alertifyjs/build/alertify.min.js';
+import alertify from '../../libs/notify.js';
 
 /**
  * SIFT: scale-invariant-feature-transform, keypoints

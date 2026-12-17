@@ -745,6 +745,34 @@ const menuDefinition = [
 		]
 	},
 	{
+		name: 'AI',
+		children: [
+			{
+				name: 'Generate Image',
+				ellipsis: true,
+				target: 'ai/image.generate'
+			},
+			{
+				name: 'Edit Selection with AI',
+				ellipsis: true,
+				target: 'ai/image.edit'
+			},
+			{
+				name: 'Meme Caption',
+				ellipsis: true,
+				target: 'ai/meme.meme'
+			},
+			{
+				divider: true
+			},
+			{
+				name: 'AI Settings',
+				ellipsis: true,
+				target: 'ai/image.settings'
+			}
+		]
+	},
+	{
 		name: 'Help',
 		children: [
 			{

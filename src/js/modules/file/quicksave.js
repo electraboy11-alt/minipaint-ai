@@ -1,7 +1,7 @@
 import config from './../../config.js';
 import File_save_class from './save.js';
 import Dialog_class from './../../libs/popup.js';
-import alertify from './../../../../node_modules/alertifyjs/build/alertify.min.js';
+import alertify from '../../libs/notify.js';
 
 /** 
  * manages files / quick-save

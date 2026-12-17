@@ -1,0 +1,55 @@
+# Every push and pull request: the app's tests on a clean Linux and a clean Windows machine (the
+# app is used on Windows), so a broken version is seen
+# (a red mark on GitHub) before anyone presses "Güncelle". Light tests only: no graphics card,
+# no models (HF_HUB_OFFLINE: nothing is downloaded from Hugging Face), no .env, no photos.
+name: Testler
+
+on:
+  push:
+  pull_request:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: test-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  test:
+    strategy:
+      fail-fast: false  # one machine failing still shows how the other one does
+      matrix:
+        os: [ubuntu-latest, windows-latest]
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+      - name: Arayüz (npm test)
+        run: |
+          npm ci
+          npm test
+
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.13"
+          cache: pip
+          cache-dependency-path: backend/requirements*.txt
+      # torch for the processor only (the app's own setup picks the graphics card build): the
+      # tests that need it use stand-in models.
+      - name: Python paketleri
+        run: |
+          python -m pip install --upgrade pip
+          pip install torch --index-url https://download.pytorch.org/whl/cpu
+          pip install -r backend/requirements-dev.txt -r backend/requirements-local.txt
+      - name: Sunucu (pytest)
+        working-directory: backend
+        env:
+          HF_HUB_OFFLINE: "1"
+          HF_HOME: ${{ runner.temp }}/hf
+        run: python -m pytest -q
