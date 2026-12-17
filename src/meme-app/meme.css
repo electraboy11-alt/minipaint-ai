@@ -239,7 +239,11 @@ main > .msg { margin-left: max(0px, calc((100% - var(--column)) / 2)); margin-ri
 .msg.bot img.result {
 	padding: 8px; background: var(--paper); border: 0; border-radius: var(--r-xs);
 	box-shadow: var(--shadow-print);
+	animation: result-in 200ms var(--ease) both;
 }
+/* The one entrance on the page (DESIGN.md > Hareket): a finished result fades in and rises a little. */
+@keyframes result-in { from { opacity: 0; transform: translateY(4px); } }
+@media (prefers-reduced-motion: reduce) { .msg.bot img.result { animation: none; } }
 .msg.bot .actions { display: flex; flex-wrap: wrap; gap: 8px; margin-top: 12px; }
 .msg.bot .actions button, .msg.bot .actions a {
 	border: 1px solid var(--line); background: var(--surface); color: var(--text);

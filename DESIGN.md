@@ -156,6 +156,8 @@ hiyerarşi kurar.
 Yalnız renk, saydamlık ve küçük ölçek geçişi; süre 150 ms, eğri `cubic-bezier(.2,0,0,1)`. Basınca
 0,97 ölçek. Döngüsel hareket yalnız gerçek iş sürerken. `prefers-reduced-motion` açıkken hareket durur,
 durum yine görünür.
+Tek giriş hareketi: biten sonuç 200 ms'de belirir ve 4 piksel yukarı kayar (yalnız saydamlık ve
+kaydırma). Başka hiçbir öğe girişte hareket etmez.
 
 ## Yapılmayacaklar
 
