@@ -5,6 +5,7 @@
  * no cost). Talks to the same Python backend as the editor (backend/), which holds the key.
  */
 import { LINE_HEIGHT, MAX_BOX_SHARE, MAX_SIZE_SHARE, fit_caption } from '../js/libs/meme-fit.js';
+import { readPast, withPast, stepPast } from './past.js';
 import { route, heard, faceFrom, people, swapSays, personTo, wantsBrain, wantsErase, fromBrain, mergeCaption, recipeIn, capitals, EFFECTS, localPlan, adjusted, keepsIn } from './router.js';
 import { CAGE_WAIT_MS, endedByUser, fixFor, mayStart } from './ended.js';
 import { faceTips, poseTips } from './facetips.js';
@@ -2100,12 +2101,46 @@ function removeCurrent() {
 	setCurrent(next, 'Bu fotoğraf düzenlenecek');
 }
 
-form.addEventListener('submit', (e) => { e.preventDefault(); submit(); });
+/* What was typed before: the up arrow in an empty box brings it back (past.js). In this
+ * browser only; Araçlar has the button that deletes it. A meme's caption is not a request. */
+const PAST_KEY = 'past_requests';
+let past = [];
+try { past = readPast(localStorage.getItem(PAST_KEY)); } catch (e) { /* storage off: this visit only */ }
+let pastAt = past.length;
+function keepPast(list) {
+	past = list;
+	pastAt = past.length;
+	$('past-clear').hidden = !past.length;
+	try {
+		if (past.length) localStorage.setItem(PAST_KEY, JSON.stringify(past));
+		else localStorage.removeItem(PAST_KEY);
+	} catch (e) { /* this visit only */ }
+}
+$('past-clear').hidden = !past.length;
+$('past-clear').addEventListener('click', () => {
+	keepPast([]);
+	say('Yazdığın eski istekler silindi.');
+	prompt.focus();
+});
+function sendTyped() {
+	if (!busy && !captionMode) keepPast(withPast(past, prompt.value));
+	submit();
+}
+form.addEventListener('submit', (e) => { e.preventDefault(); sendTyped(); });
 prompt.addEventListener('keydown', (e) => {
 	if (e.key === 'Enter' && !e.shiftKey && !e.isComposing) {
 		e.preventDefault();
-		submit();
+		sendTyped();
+		return;
 	}
+	if (!['ArrowUp', 'ArrowDown'].includes(e.key) || e.shiftKey || e.ctrlKey || e.altKey || e.metaKey || e.isComposing || captionMode) return;
+	const step = stepPast(past, pastAt, prompt.value, e.key === 'ArrowUp');
+	if (!step) return;
+	e.preventDefault();
+	pastAt = step.at;
+	prompt.value = step.text;
+	prompt.setSelectionRange(step.text.length, step.text.length);
+	autoGrow();
 });
 prompt.addEventListener('input', autoGrow);
 /* "+": with no photo it picks one; with a photo it opens the menu of what can be done

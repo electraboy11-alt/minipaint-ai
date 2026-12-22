@@ -48,6 +48,10 @@ Fotoğrafı ekle, `mogger king yap` yaz ya da **+** menüsünden **Mogger King**
 Üstteki **Hız** seçimi: **Süper hızlı**, **Hızlı**, **Dengeli** (önerilen), **Kaliteli**.
 Dengeli'de yüz değiştirme Hızlı ayarla çizilir; ölçümde yaklaşık 2,5 kat hızlıydı ve yüz kişiye aynı derecede benzedi.
 
+## Eski isteklerin
+
+Yazı kutusu boşken **yukarı ok** son yazdıklarını geri getirir (en çok 20), **aşağı ok** geri döner. Yalnızca bu tarayıcıda durur; silmek için **Araçlar › Eski istekleri sil**.
+
 ## Bir şey ters giderse
 
 - **"Yapay zekâ hazır değil":** sayfadaki **Yapay zekâyı bilgisayarıma kur** düğmesine bas (bir kez, 15-20 GB indirir).
