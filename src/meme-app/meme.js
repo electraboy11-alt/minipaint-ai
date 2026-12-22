@@ -5,7 +5,7 @@
  * no cost). Talks to the same Python backend as the editor (backend/), which holds the key.
  */
 import { LINE_HEIGHT, MAX_BOX_SHARE, MAX_SIZE_SHARE, fit_caption } from '../js/libs/meme-fit.js';
-import { route, heard, faceFrom, people, swapSays, wantsBrain, wantsErase, fromBrain, mergeCaption, recipeIn, capitals, EFFECTS, localPlan, adjusted, keepsIn } from './router.js';
+import { route, heard, faceFrom, people, swapSays, personTo, wantsBrain, wantsErase, fromBrain, mergeCaption, recipeIn, capitals, EFFECTS, localPlan, adjusted, keepsIn } from './router.js';
 import { CAGE_WAIT_MS, endedByUser, fixFor, mayStart } from './ended.js';
 import { faceTips, poseTips } from './facetips.js';
 import { shownWhenFolded, foldLabel } from './more.js';
@@ -1005,7 +1005,7 @@ async function submit(chosen = null, planned = null) {
 		const asked = route(heardAs);
 		// People in this photo ("soldakinin yüzünü sağdakine koy", "yüzlerini değiştir"): the
 		// face is taken from the photo itself. With two photos or more the places name photos.
-		if (asked.tool === 'swap' && (asked.both || (asked.from && photos.length < 2))) {
+		if (asked.tool === 'swap' && ((asked.both && !(asked.pair && photos.length > 1)) || (asked.from && photos.length < 2))) {
 			const other = { left: 'right', right: 'left' }[asked.from] || null;
 			swapLook = {
 				...LOOKS.find((l) => l.area === 'swap' && l.mode === asked.mode), face: null, samePhoto: true,
@@ -3039,7 +3039,7 @@ function askForFace(everyone, mode = 'swap') {
 	addMessage('bot', (el) => {
 		const p = document.createElement('p');
 		p.textContent = 'Kimin yüzü gelsin? Fotoğrafını seç; '
-			+ (everyone ? 'bu fotoğraftaki bütün yüzlere' : 'bu fotoğraftaki en büyük yüzün yerine') + ' konacak. '
+			+ (everyone ? 'bu fotoğraftaki bütün yüzlere' : faceTarget ? 'bu fotoğrafta ' + personTo(faceTarget) : 'bu fotoğraftaki en büyük yüzün yerine') + ' konacak. '
 			+ (mode === 'paste'
 				? 'Yüz olduğu gibi taşınır (ifadesi, teni), bu kafanın duruşuna ve ışığına oturtulur.'
 				: mode === 'head'

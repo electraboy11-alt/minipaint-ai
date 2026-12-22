@@ -421,3 +421,26 @@ test('"saçım kalsın" keeps the photo\'s hair in a face swap, not in a head sw
 	assert.equal(fromBrain({ tool: 'swap', keep_hair: true }).keep_hair, true);
 	assert.notEqual(fromBrain({ tool: 'swap', mode: 'head', keep_hair: true }).keep_hair, true);
 });
+
+test('people named by number: mine goes on the one named, two named together trade faces', () => {
+	for (const [said, to] of [['2. yüzü benimkiyle değiştir', '2'], ['2. kişinin yüzünü benim yüzümle değiştir', '2'],
+		['soldakinin yüzünü benim yüzüm yap', 'left'], ['2. yüze benimkini koy', '2'], ['2. yüzü değiştir', '2']]) {
+		assert.deepEqual(pick(route(said)), { tool: 'swap', from: null, to, both: false }, said);
+		assert.equal(route(said).edit_prompt, undefined, said);
+	}
+	for (const said of ['1,2 yüz değiştir', '1 ve 2 yüz değiştir', '1. ve 2. yüzü değiştir', '1 2 yüz değiştir']) {
+		const r = route(said);
+		assert.deepEqual(pick(r), { tool: 'swap', from: '1', to: '2', both: true }, said);
+		assert.equal(wantsBrain(said, r), false, said);  // "ve" joins the two people, not two requests
+	}
+	assert.deepEqual(pick(route('soldaki ve sağdaki yüzü değiştir')), { tool: 'swap', from: 'left', to: 'right', both: true });
+	assert.equal(route('iki yüzü değiştir').both, true);
+	assert.deepEqual(localPlan('1 ve 2 yüz değiştir sonra vhs yap').map((step) => step.tool), ['swap', 'effect']);
+	assert.equal(route('1. ve 2. yüzü benimkiyle değiştir').tool, 'clarify');  // one face at a time
+	// One person's face on the other, and a caption with the same words, stay as they were.
+	assert.deepEqual(pick(route('2. yüzü 1. yüze koy')), { tool: 'swap', from: '2', to: '1', both: false });
+	assert.equal(route('üstüne "1,2 yüz değiştir" yaz').caption, '1,2 yüz değiştir');
+	// With several photos the numbers are photos; "mine" is the face photo already chosen.
+	assert.deepEqual(faceFrom('1,2 yüz değiştir', 2), { from: 2, to: 1 });
+	assert.equal(faceFrom('2. yüzü benimkiyle değiştir', 2), null);
+});

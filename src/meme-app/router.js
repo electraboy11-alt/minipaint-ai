@@ -44,7 +44,7 @@ export function fold(text) {
 // "sol" or "yüz" would turn other words into them. Real words one letter off are kept (KEEP).
 const STEMS = ['yuzunu', 'yuzune', 'yuzumu', 'suratini', 'suratina', 'suratimi', 'kafasini', 'kafasina', 'kafami',
 	'soldaki', 'sagdaki', 'ortadaki', 'degistir', 'yerlestir', 'yapistir', 'netlestir', 'yakisikli'];
-const KEEP = /^(yuzunde|yuzunden|yuzume|yuzde|kafes|kafam|degisti|degisik)/;
+const KEEP = /^(yuzum(le)?$|yuzunde|yuzunden|yuzume|yuzde|kafes|kafam|degisti|degisik)/;
 
 /**
  * @param {string} a
@@ -128,15 +128,28 @@ function negativeClause(clause) {
 		|| DONT.test(clause.toLocaleLowerCase('tr'));
 }
 
+// "1,2 yüz değiştir", "1 ve 2. yüzü değiştir", "soldaki ve sağdaki yüzü değiştir": two people
+// named together. Written as "1. ile 2. yüzü", so the comma or "ve" is not a second command.
+const NAMED = '(10|[1-9]|birinci|ilk|ikinci|üçüncü|ucuncu|dördüncü|dorduncu|beşinci|besinci|soldaki|ortadaki|sağdaki|sagdaki)';
+const PAIR_SAID = new RegExp('(?<![\\p{L}\\d.,])' + NAMED + '\\.?\\p{L}*(?:\\s*[,&/-]\\s*|\\s+(?:ve|ile)\\s+|\\s+)' + NAMED
+	+ '\\.?(\\p{L}*\\s+(?:(?:kişi|kisi|adam|kadın|kadin)\\p{L}*\\s+)?(?!(?:y[uü]z[uü]|surat[iı]|kafa)m)(?:y[uü]z|surat|kafa)\\p{L}*\\s+(?:yer\\s+)?(?:değiş|degis|takas))', 'giu');
+
+/** @param {string} text */
+function pairedUp(text) {
+	const place = (/** @type {string} */ p) => (/^\d/.test(p) ? p + '.' : p);
+	return text.replace(PAIR_SAID, (whole, a, b, rest) => (a.toLocaleLowerCase('tr') === b.toLocaleLowerCase('tr') ? whole : place(a) + ' ile ' + place(b) + rest));
+}
+
 /**
  * The positive part of a command; noop when every clause asks us not to do something.
  * @param {unknown} text
  * @returns {{ text: string, noop: boolean, negated: boolean }}
  */
 function positiveCommand(text) {
-	const original = String(text || '').trim();
+	let original = String(text || '').trim();
 	if (!original) return { text: '', noop: false, negated: false };
 	if (captionRequest(original)) return { text: original, noop: false, negated: false };
+	original = pairedUp(original);
 	// Quoted words stay whole ('üstüne "yapma ve git" yaz'), and so does "ne ..., ne ...".
 	/** @type {string[]} */
 	const quoted = [];
@@ -194,9 +207,13 @@ export const EXPRESSIONS = [
 const BODY = has(['gogus', 'chest', 'kasl', 'kas\\b', 'fit\\b', 'zayif', 'sisman', 'gobek', 'karin', 'omuz', 'pazu', 'gobeg', 'vucu[td]', 'kilo (?:al|ver)', 'dovme', 'muscular', 'muscle', 'abs\\b', 'biceps', 'shoulder', 'tattoo', 'slim', 'fat\\b']);
 // A muscles change: the chest gets its own step after the arms (see meme.js chestRequest).
 const MUSCLES = has(['gogus', 'chest', 'pec', 'vucut (?:yap|gelistir)', 'vucud[a-z]* gelistir', 'kasl', 'kas\\b', 'fit\\b', 'pazu', 'muscular', 'muscle', 'abs\\b', 'biceps']);
-const SWAP = has(['surat ?degis', 'suratini', 'suratimi', 'suratlari', 'yuz ?degis', 'yuzleri ?degis', 'yuzunu ?degis', 'yuzumu', '(?:yuzum|kafam|suratim) (?:yap|olsun)', 'yuzunu koy', 'yuzunu yapistir', 'yuzu uyarla', 'yuzu oldugu gibi', 'kafasini koy', 'kafami koy', 'yuz ?takas', 'kafa ?degis', 'kafa ?takas', 'kafami', 'kafasini', 'sacimla birlikte', 'head ?swap', 'face ?swap', 'swap (the )?face']);
+const SWAP = has(['surat ?degis', 'suratini', 'suratimi', 'suratlari', 'yuz ?degis', 'yuzleri ?degis', 'yuzunu ?degis', 'yuzumu', '(?:yuzum|kafam|suratim) (?:yap|olsun)', 'yuzunu koy', 'yuzunu yapistir', 'yuzu uyarla', 'yuz(?:e|une) benimki', 'yuzu oldugu gibi', 'kafasini koy', 'kafami koy', 'yuz ?takas', 'kafa ?degis', 'kafa ?takas', 'kafami', 'kafasini', 'sacimla birlikte', 'head ?swap', 'face ?swap', 'swap (the )?face']);
 // "X'in yüzünü/suratını ... koy/yapıştır/yerleştir": a face put somewhere.
 const PUT_FACE = /(yuzunu|yuzumu|yuzu|suratini|suratimi|surati|kafasini|kafami|kafayi|basini|basimi|kellesini|kellemi)[^!?]*(koy|yapistir|yerlestir|gecir|tak|degistir|aktar)|\bput (the |his |her |my )?\S* ?(face|head)/;
+// "2. yüzü benimkiyle değiştir", "soldakinin yüzünü benim yüzüm yap": mine goes on the one named.
+const MINE = /(^|[^a-z])((benimki|kendiminki)(yle| ile)|yuzum(le| ile)|(suratim|kafam)(la| ile))( [a-z0-9.]+){0,4} (degis|takas)|(yuz|surat|kafa)[a-z]* (benim )?(yuzum|suratim|kafam) (yap|olsun)/;
+// "2. yüzü değiştir": the one named is changed; whose face it gets is not said.
+const JUST_CHANGE = /(^|[^a-z])(yuzu|yuzunu|surati|suratini|kafayi|kafasini) degis/;
 // Which photo is which, by its place in the order they were added (shown left to right).
 /** @type {[number, string][]} */
 const PLACES = [
@@ -242,8 +259,9 @@ function dativeTarget(t, named) {
  */
 export function faceFrom(text, count = 2) {
 	const t = commandText(text);
-	const at = t.search(SOURCE);
-	if (at < 0) return null;
+	const pair = PAIR.test(t);
+	const at = pair ? t.length : t.search(SOURCE);
+	if (at < 0 || MINE.test(t)) return null;
 	/** @type {{ n: number, at: number }[]} */
 	const named = [];
 	for (const [n, words] of PLACES) {
@@ -267,7 +285,7 @@ const PERSON_OF = { left: 'soldakinin', middle: 'ortadakinin', right: 'sağdakin
 /** @type {Record<string, string>} */
 const PERSON_TO = { left: 'soldakine', middle: 'ortadakine', right: 'sağdakine' };
 const personOf = (/** @type {string | null | undefined} */ p) => PERSON_OF[p || ''] || (p ? p + '. kişinin' : '');
-const personTo = (/** @type {string | null | undefined} */ p) => PERSON_TO[p || ''] || (p ? p + '. kişiye' : '');
+export const personTo = (/** @type {string | null | undefined} */ p) => PERSON_TO[p || ''] || (p ? p + '. kişiye' : '');
 
 /** What a face swap is about to do, in words, so a wrong direction shows before it runs.
  * swap: { mode, samePhoto, both, everyone, sourcePerson, person }; faceN and editN: the
@@ -377,7 +395,7 @@ function placesIn(t) {
 
 /** { from, to, who } for the people in one photo: from, the person whose face is taken (the
  * place named last before the face word); to, the other place named, the face it goes on;
- * who, the first place named (whose body or face is changed). Each 'left', 'middle', 'right'
+ * who, the first place named (whose body or face is changed). Two named together trade faces. Each 'left', 'middle', 'right'
  * or '1'..'10' (counted from the left), null where the text does not say.
  * @param {string} text
  * @returns {{ from: string | null, to: string | null, who: string | null }}
@@ -385,7 +403,11 @@ function placesIn(t) {
 export function people(text) {
 	const t = commandText(text);
 	const named = placesIn(t);
+	if (PAIR.test(t) && named.length > 1) return { from: named[0].p, to: named[1].p, who: named[0].p };
 	const at = t.search(SOURCE);
+	if (named.length && (MINE.test(t) || (named.length === 1 && named[0].at < at && JUST_CHANGE.test(t)))) {
+		return { from: null, to: named[0].p, who: named[0].p };
+	}
 	const goes = dativeTarget(t, named);
 	if (goes) {
 		const source = named.find((x) => x.p !== goes.p);
@@ -400,6 +422,9 @@ export function people(text) {
 
 // "Yüzlerini değiştir", "yer değiştirsinler": two people in one photo trade faces.
 const BOTH = has(['yuzlerini ?(degis|takas)', 'yuzleri ?(degis|takas)', 'kafalarini ?degis', 'yer ?degis', 'swap (their )?faces', 'face ?swap them']);
+// Two people named together ("1. ile 2. yüzü değiştir", see pairedUp), or "iki yüzü değiştir".
+const PAIR = / ile [a-z0-9.]+( (?:kisi|adam|kadin)[a-z]*)? (yuz|surat|kafa)(?!u?m)[a-z]* (yer )?(degis|takas)/;
+const TWO = /(^|[^a-z])iki(sinin)?( (?:kisi|adam|kadin)[a-z]*)? (yuz|surat|kafa)(?!u?m)[a-z]* (yer )?(degis|takas)/;
 // "biraz", "hafif": a smaller change; "çok", "aşırı": a bigger one.
 const LESS = has(['biraz', 'birazcik', 'hafif', 'hafifce', 'azicik', 'az\\b', 'cok az', 'a little', 'slightly', 'a bit']);
 const MORE = has(['cok\\b', 'cok fazla', 'fazla\\b', 'asiri', 'iyice', 'daha da', 'epey', 'baya', 'very', 'extremely', 'much more']);
@@ -524,6 +549,11 @@ function clarifyRequest(text) {
 		return { tool: 'clarify', about: 'words', several: parts.length > 1, label, draft, select: [inside, inside],
 			question: 'Hangi yazıyı ekleyeyim? Aşağıda tırnakların arasına yazıp gönder.' };
 	}
+	const spoken = heard(text);
+	if (MINE.test(spoken) && new Set(placesIn(spoken).map((x) => x.p)).size > 1) {
+		return { tool: 'clarify', about: 'person', label, draft: text, select: [0, text.length],
+			question: 'Yüzünü bir seferde tek kişiye koyabiliyorum. Tek kişiyi yaz (ör. “2. yüzü benimkiyle değiştir”) ya da hepsi için “yüzümü herkese koy” de.' };
+	}
 	const right = FROM_RIGHT.exec(text);
 	if (right) {
 		return { tool: 'clarify', about: 'person', label, draft: text, select: [right.index, right.index + right[0].length],
@@ -543,7 +573,7 @@ const SWAP_WORD = new RegExp('^(?:' + [
 	'(?:yuz|surat|kafa|kafam|kafas)[a-z]*', 'sac(?:im|in|i|imiz)?(?:la|yla|ile)', 'sac', 'birlikte', 'dahil', 'beraber',
 	'koy(?:ar|sana|abilir|un|alim|sun)?', 'yapistir[a-z]*', 'yerlestir[a-z]*', 'gecir[a-z]*', 'tak', 'takar', 'degis[a-z]*',
 	'aktar[a-z]*', 'uyarla[a-z]*', 'takas', 'oldugu', 'gibi', 'komple', 'aynen', 'herkes[a-z]*', 'hepsi[a-z]*', 'tum',
-	'butun', '(?:sol|sag|orta)(?:dak[a-z]*|da|a)?', '(?:birinci|ikinci|ucuncu|dorduncu|besinci|ilk|son)[a-z]*', '[0-9]+',
+	'butun', 'iki', 'ikisinin', 'benimki[a-z]*', 'kendiminki[a-z]*', '(?:sol|sag|orta)(?:dak[a-z]*|da|a)?', '(?:birinci|ikinci|ucuncu|dorduncu|besinci|ilk|son)[a-z]*', '[0-9]+',
 	'kisi[a-z]*', 'adam[a-z]*', 'kadin[a-z]*', 'fotograf[a-z]*', 'foto[a-z]*', 'resim[a-z]*', 'bu', 'su', 'o', 'bunu', 'sunu',
 	'onu', 'buna', 'suna', 'ona', 'bundaki', 'sundaki', 'ondaki', 'benim', 'senin', 'onun', 'bana', 'buraya', 'oraya', 'uzerine',
 	'ustune', 'yerine', 'lutfen', 'kanka', 'abi', 'reis', 'bir', 'de', 'da', 've', 'ile', 'sonra', 'hem', 'olarak', 'misin',
@@ -609,7 +639,9 @@ export function route(text) {
 		const top = TOP.test(t), bottom = BOTTOM.test(t);
 		return erased(top && !bottom ? 'top' : bottom && !top ? 'bottom' : 'all');
 	}
-	if (SWAP.test(t) || PUT_FACE.test(t) || BOTH.test(t)) {
+	const pair = PAIR.test(t) || TWO.test(t);
+	const both = pair || BOTH.test(t);
+	if (SWAP.test(t) || PUT_FACE.test(t) || both) {
 		const who = people(text);
 		const mode = HEAD.test(t) ? 'head' : PASTE.test(t) ? 'paste' : 'swap';
 		// What else is said goes to the model that draws the new head, unless it is a tool of its
@@ -617,14 +649,15 @@ export function route(text) {
 		const said = visualIn(text);
 		const look = said && route(said).tool === 'edit' ? said : '';
 		// Paste and two faces trading places draw nothing: the words are said back, not lost.
-		const drawn = mode !== 'paste' && !BOTH.test(t);
+		const drawn = mode !== 'paste' && !both;
 		// "Saçım kalsın": the photo's own hair stays, only the face changes (a face swap only).
-		const keepHair = mode === 'swap' && !BOTH.test(t) && KEEP_HAIR.test(whole);
+		const keepHair = mode === 'swap' && !both && KEEP_HAIR.test(whole);
 		return {
 			tool: 'swap', everyone: EVERYONE.test(t), mode,
-			both: BOTH.test(t), from: who.from, to: who.to, label: BOTH.test(t) ? (mode === 'head' ? 'Kafalar yer değiştiriyor' : 'Yüzler yer değiştiriyor')
+			both, from: who.from, to: who.to, label: both ? (mode === 'head' ? 'Kafalar yer değiştiriyor' : 'Yüzler yer değiştiriyor')
 				: mode === 'head' ? 'Kafa değiştiriliyor (saçıyla birlikte)' : keepHair ? 'Yüz değiştiriliyor (saç olduğu gibi kalıyor)' : 'Yüz değiştiriliyor',
 			...(look ? (drawn ? { edit_prompt: look } : { unused_prompt: look }) : {}),
+			...(pair ? { pair } : {}), // with two photos or more the places name photos
 			...(keepHair ? { keep_hair: true } : {}),
 		};
 	}
