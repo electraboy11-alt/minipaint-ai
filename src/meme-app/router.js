@@ -92,16 +92,26 @@ export function heard(text) {
 
 // Turkish negation is grammatical, not another action keyword. Split clauses only when at
 // least one is negative, remove those clauses and keep the positive ones in their order.
-const NEGATIVE_SPLIT = /\s+(?:sonra|ardından|sonrasında|ayrıca|ve|hem|ama|fakat|ancak)\s+|[,;]/iu;
-const NEGATIVE_END = /(?:yapma|yapmayin|etme|etmeyin|ekleme|eklemeyin|silme|silmeyin|kaldirma|kaldirmayin|degistirme|degistirmeyin|koyma|koymayin|giydirme|giydirmeyin|netlestirme|netlestirmeyin|boyama|boyamayin|uzatma|uzatmayin|kisaltma|kisaltmayin|yazma|yazmayin|cizme|cizmeyin)(?:\s+(?:lutfen|tamam|abi|kanka))*\s*[.!?]*\s*$/;
+const NEGATIVE_SPLIT = /\s+(?:sonra|ardından|sonrasında|ayrıca|ve|hem|ama|fakat|ancak)\s+|\s+(?=sakın\s)|[,;]/iu;
+const NEGATIVE_END = /(?:yapma|yapmayin|etme|etmeyin|ekleme|eklemeyin|silme|silmeyin|kaldirma|kaldirmayin|degistirme|degistirmeyin|koyma|koymayin|giydirme|giydirmeyin|netlestirme|netlestirmeyin|boyama|boyamayin|uzatma|uzatmayin|kisaltma|kisaltmayin|yazma|yazmayin|cizme|cizmeyin|geri alma|geri almayin)(?:\s+(?:lutfen|tamam|abi|kanka))*\s*[.!?]*\s*$/;
+
+// "Kaslı yapmaktan vazgeç" (not "vazgeçme": that asks to go on).
+const GIVE_UP = /[a-z]{2,}m[ae]kt[ae]n\s+vazgec(?!me)/;
+// "Ne kaslı yap ne de yazı ekle": both refused, whatever the verb looks like.
+const NEITHER = /\bne\s+(?!zaman\b).+?\sne\s+(?:de\s+)?.*\b(?:yap|ekle|sil|degistir|koy|giydir|yaz|ciz|boya|kaldir|uzat|kisalt|netlestir)\s*[.!]*\s*$/;
+// "Sakın" as it is spelled: without its dot it is "don't", with it "sakin" is "calm" ("sakin bir arka plan").
+const DONT = /(?:^|\s)sakın(?=\s|$)/u;
+const QUOTED_PART = /["“”«»][^"“”«»]+["“”«»]/g;
 
 /**
  * @param {string} clause
  * @returns {boolean}
  */
 function negativeClause(clause) {
+	if (captionRequest(clause)) return false;  // "üstüne yapma yaz": words to write, not a command
 	const t = fold(clause).trim();
-	return /(?:istemiyorum|istemiyoruz|istemezsen)/.test(t) || NEGATIVE_END.test(t);
+	return /(?:istemiyorum|istemiyoruz|istemezsen)/.test(t) || NEGATIVE_END.test(t) || GIVE_UP.test(t) || NEITHER.test(t)
+		|| DONT.test(clause.toLocaleLowerCase('tr'));
 }
 
 /**
@@ -112,7 +122,16 @@ function negativeClause(clause) {
 function positiveCommand(text) {
 	const original = String(text || '').trim();
 	if (!original) return { text: '', noop: false, negated: false };
-	const parts = original.split(NEGATIVE_SPLIT).map((part) => part.trim()).filter(Boolean);
+	if (captionRequest(original)) return { text: original, noop: false, negated: false };
+	// Quoted words stay whole ('üstüne "yapma ve git" yaz'), and so does "ne ..., ne ...".
+	/** @type {string[]} */
+	const quoted = [];
+	const parts = original
+		.replace(QUOTED_PART, (part) => '\u0001' + (quoted.push(part) - 1) + '\u0002')
+		.replace(/((?:^|\s)ne\s[^,;]*),\s*(?=ne\s)/giu, '$1 ')
+		.split(NEGATIVE_SPLIT)
+		.map((part) => part.trim().replace(/\u0001(\d+)\u0002/g, (_, i) => quoted[Number(i)]))
+		.filter(Boolean);
 	if (!parts.some(negativeClause)) return { text: original, noop: false, negated: false };
 	const kept = parts.filter((part) => !negativeClause(part));
 	return { text: kept.join(' sonra '), noop: kept.length === 0, negated: true };
@@ -372,11 +391,15 @@ const LESS = has(['biraz', 'birazcik', 'hafif', 'hafifce', 'azicik', 'az\\b', 'c
 const MORE = has(['cok\\b', 'cok fazla', 'fazla\\b', 'asiri', 'iyice', 'daha da', 'epey', 'baya', 'very', 'extremely', 'much more']);
 // Said on its own: take the last change back, or make it again (another try).
 const UNDO = /^\W*(?:(?:bunu|sunu|son yaptigini|az oncekini)\s+)?(geri al|geri don|geriye al|eski hal|oncekine don|onceki haline getir|iptal|undo)\b/;
-const REPEAT = /^\W*(bir daha|bi daha|tekrar|yeniden|farkli yap|baska turlu|baska (bir )?(versiyon|tane|deneme|sonuc)|again|one more|try again|retry)\b/;
+const REPEAT = /^\W*(aynisi(?:ni)?(?:\s+(?:yap|olsun|lutfen))*\W*$|bir daha|bi daha|tekrar|yeniden|farkli yap|baska turlu|baska (bir )?(versiyon|tane|deneme|sonuc)|again|one more|try again|retry)\b/;
 
 // Said on its own after a change: the same change again, lighter or stronger ("daha hafif",
 // "bir daha ama daha güçlü"). "daha az kaslı yap" names its change and is not this.
 const ADJUST = /^\W*(?:(?:bunu|sunu|onu)\s+)?(?:(?:bir daha|bi daha|tekrar|yeniden)\W+(?:ama\s+|fakat\s+)?)?(?:biraz\s+|bir tik\s+|azicik\s+)?daha\s+(hafif|hafifce|az|yumusak|sade|dogal|guclu|fazla|cok|belirgin|abartili|sert)\b(?:\s+(?:olsun|yap|dene|degistir|degissin|lutfen))*\W*$/;
+// "Biraz daha": the last change once more, the way it was last changed (lighter or stronger).
+const SAME_WAY = /^\W*(?:(?:bunu|sunu|onu)\s+)?(?:biraz|bir tik|azicik)\s+daha(?:\s+(?:olsun|yap|dene|degistir|degissin|lutfen))*\W*$/;
+// "Vazgeç", "boş ver" on its own: nothing is done (taking a change back is "geri al").
+const NEVER_MIND = /^\W*(?:vazgec(?:tim|iyorum)?|bos\s?ver|gerek yok|bosver(?:dim)?)(?:\s+(?:lutfen|tamam|abi|kanka|reis))*\W*$/;
 const LIGHTER_WORDS = ['hafif', 'hafifce', 'az', 'yumusak', 'sade', 'dogal'];
 // "Korumayı bırak": what was kept (keepsIn) may change again.
 const UNKEEP = /^\W*(?:(?:korumayi|korumalari|korunanlari)\s+(?:birak|kaldir|kapat|sil|iptal)|artik\s+koruma\b|her sey degisebilir)/;
@@ -451,6 +474,43 @@ function captionRequest(text) {
 	return { tool: 'caption', caption: bottom ? ' | ' + words : words, label: 'Yazı ekleniyor' };
 }
 
+const NO_WORDS = /^\W*(?:ustune|uste|ust|altina|alta|alt|yukariya|asagiya)(?:\s+(?:bir\s+)?yazi)?\s+(?:yaz|ekle|yazsana|eklesene|yazar\s+misin|ekler\s+misin)\W*$/;
+const FROM_RIGHT = /sağdan\s+(?:ikinci|üçüncü|dördüncü|beşinci|altıncı|yedinci|sekizinci|dokuzuncu|onuncu|\d+\.?)/iu;
+const THE_OTHER = /(?<!\p{L})(?:diğeri(?:ni)?|öbürü(?:nü)?|onunki(?:ni)?|onu da)(?!\p{L})/iu;
+
+/**
+ * What must not be guessed: a caption without its words, a person the text does not pin down.
+ * { question, draft, select }: draft is what the box is filled with again, select the part of
+ * it to type over, so the answer is a whole request. several: one step of more, whose words
+ * the brain may find instead when it is on.
+ * @param {string} text
+ * @returns {Tool | null}
+ */
+function clarifyRequest(text) {
+	const label = 'Soruluyor';
+	const parts = text.split(COMMAND_SPLIT).flatMap((part) => part.split(/[,;]/)).map((part) => part.trim());
+	const empty = parts.find((part) => NO_WORDS.test(heard(part)));
+	if (empty) {
+		const at = text.lastIndexOf(empty);
+		const place = empty.split(/\s+/)[0];
+		const draft = text.slice(0, at) + place + ' "" yaz' + text.slice(at + empty.length);
+		const inside = at + place.length + 2;
+		return { tool: 'clarify', about: 'words', several: parts.length > 1, label, draft, select: [inside, inside],
+			question: 'Hangi yazıyı ekleyeyim? Aşağıda tırnakların arasına yazıp gönder.' };
+	}
+	const right = FROM_RIGHT.exec(text);
+	if (right) {
+		return { tool: 'clarify', about: 'person', label, draft: text, select: [right.index, right.index + right[0].length],
+			question: 'Kişileri soldan sayıyorum. Seçili yere soldan kaçıncı olduğunu yaz (ör. “soldan 2.”) ve gönder.' };
+	}
+	const other = THE_OTHER.exec(text);
+	if (other) {
+		return { tool: 'clarify', about: 'person', label, draft: text, select: [other.index, other.index + other[0].length],
+			question: 'Kimi kastettiğini anlamadım. Seçili yere kişiyi yaz (ör. “soldakini”, “ortadakini”, “sağdakini”) ve gönder.' };
+	}
+	return null;
+}
+
 // The words of a face swap command itself ("yüzümü saçımla birlikte soldakine koy"): what is
 // left after them is what the user wants the result to look like (visualIn).
 const SWAP_WORD = new RegExp('^(?:' + [
@@ -497,7 +557,9 @@ export function route(text) {
 	if (command.noop) return { tool: 'noop', label: 'Olumsuz komut: fotoğrafta bir değişiklik yapılmadı' };
 	text = command.text;
 	const t = heard(text);
+	if (NEVER_MIND.test(t)) return { tool: 'noop', label: 'Tamam, bir şey yapmadım. Son değişikliği geri almak için “geri al” yaz.' };
 	if (t.length < 40 && UNDO.test(t)) return { tool: 'undo', label: 'Geri alındı' };
+	if (SAME_WAY.test(t)) return { tool: 'adjust', way: 'more', same: true, label: 'Son değişiklik biraz daha yapılıyor' };
 	const adjust = t.length < 60 && ADJUST.exec(t);
 	if (adjust) {
 		const way = LIGHTER_WORDS.includes(adjust[1]) ? 'less' : 'more';
@@ -507,6 +569,8 @@ export function route(text) {
 	if (t.length < 40 && REPEAT.test(t)) return { tool: 'repeat', label: 'Bir daha deneniyor' };
 	const caption = captionRequest(text);
 	if (caption) return caption;
+	const unclear = clarifyRequest(text);
+	if (unclear) return unclear;
 	if (ERASE.test(t) && TEXT.test(t) && !WRITE_NEW.test(t)) {
 		const top = TOP.test(t), bottom = BOTTOM.test(t);
 		return erased(top && !bottom ? 'top' : bottom && !top ? 'bottom' : 'all');
@@ -614,7 +678,7 @@ export function localPlan(text) {
 	if (parts.length > 4) return null;
 	const tools = parts.map((part) => route(part));
 	// Never silently perform only the understood half of a request.
-	if (tools.some((tool) => ['edit', 'noop', 'undo', 'repeat', 'adjust', 'unkeep'].includes(tool.tool))) return null;
+	if (tools.some((tool) => ['edit', 'noop', 'clarify', 'undo', 'repeat', 'adjust', 'unkeep'].includes(tool.tool))) return null;
 	return tools;
 }
 
@@ -636,7 +700,7 @@ const QUESTION = /\?\s*$|^\W*(nasil|neden|niye|ne zaman|hangi|kac|yapabilir mi|n
  */
 export function wantsBrain(text, routed) {
 	const command = positiveCommand(text);
-	if (command.noop) return false;
+	if (command.noop || (routed && routed.tool === 'clarify' && !routed.several)) return false;
 	const t = heard(command.text);
 	if (FIND_WHAT.test(t) && FIND_DO.test(t)) return true;
 	if (localPlan(command.text)) return false;

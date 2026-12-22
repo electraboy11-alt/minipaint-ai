@@ -840,8 +840,11 @@ def brain_plan(request: Request, body: BrainRequest) -> dict[str, Any]:
     for the limit also "scope" day|minute and "seconds" it waits), and the page goes on with
     its own word rules."""
     check_own_origin(request)
+    # Measured here, never taken from the page.
+    computer = {"ram_gb": local_ai.total_ram_gb(), "vram_gb": local_ai.describe_without_torch().get("card_gb"),
+                "speed": local_ai.speed()}
     try:
-        return brain.plan(body.message, body.context, body.history, app.state.env_path or os.path.join(HERE, ".env"),
+        return brain.plan(body.message, {**body.context, "computer": computer}, body.history, app.state.env_path or os.path.join(HERE, ".env"),
                           app.state.brain_post)
     except brain.BrainError as e:
         detail: dict[str, Any] = {"kind": e.kind, "message": str(e)}
@@ -948,11 +951,12 @@ def brain_save(request: Request, key: str | None = Form(None), model: str | None
 
 
 @app.post("/api/cancel")
-def cancel(request: Request) -> dict[str, Any]:
-    """Stops the picture (or training) being made on this computer: its worker is ended."""
+def cancel(request: Request, request_id: str = Form("")) -> dict[str, Any]:
+    """Stops the picture (or training) being made on this computer: its worker is ended.
+    request_id (from /api/progress): only that request, so a late press never stops the next."""
     check_own_origin(request)
     stop = getattr(app.state.local, "cancel", None)
-    return {"cancelled": bool(stop and stop())}
+    return {"cancelled": bool(stop and (stop(request_id) if request_id else stop()))}
 
 
 class DiskModel(BaseModel):

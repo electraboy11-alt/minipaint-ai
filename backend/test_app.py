@@ -1,7 +1,10 @@
 """Backend tests. The models on this computer are replaced by a fake: no network, no model."""
 
 import io
+import os
 import re
+import sys
+import time
 
 import pytest
 from fastapi.testclient import TestClient
@@ -522,11 +525,66 @@ def test_a_request_can_be_cancelled_and_the_next_starts_a_new_worker(tmp_path, m
         if client.get("/api/progress").json()["stage"] == "steps":
             break
         time.sleep(0.05)
-    assert client.post("/api/cancel").json() == {"cancelled": True}
+    running, now = local_client._proc, client.get("/api/progress").json()["request_id"]
+    # A late press for a request that has ended never stops this one.
+    assert now and client.post("/api/cancel", data={"request_id": "0-0"}).json() == {"cancelled": False}
+    assert running.poll() is None
+    assert client.post("/api/cancel", data={"request_id": now}).json() == {"cancelled": True}
     t.join(10)
     assert done["r"].status_code == 409 and done["r"].json()["detail"] == backend.CANCELLED  # the page's ended.js matches it
     assert any("ended: cancelled by the user" in line for line in notes)  # apart from model errors in the log
     assert local_client._proc is None and not client.get("/api/progress").json()["busy"]
+
+
+def test_an_answer_that_cannot_be_read_ends_the_worker(tmp_path, monkeypatch):
+    # Kept, what it writes next would be taken for the next request's answer.
+    import local_client
+
+    worker = tmp_path / "broken.py"
+    worker.write_text("import sys, time\nsys.stdin.readline()\nprint('not json', flush=True)\ntime.sleep(60)\n")
+    monkeypatch.setattr(local_client, "WORKER", [str(worker)])
+    monkeypatch.setattr(local_client, "LOG", str(tmp_path / "worker.log"))
+    monkeypatch.setattr(local_client.local_ai, "_note", lambda line: None)
+    with pytest.raises(RuntimeError, match="okunamadı"):
+        local_client.generate("a cat", "auto")
+    assert local_client._proc is None
+
+
+@pytest.mark.skipif(sys.platform == "win32", reason="counts processes with os.kill(pid, 0)")
+def test_what_the_worker_started_ends_with_it(tmp_path, monkeypatch):
+    import local_client
+
+    worker, pid = tmp_path / "parent.py", tmp_path / "pid"
+    worker.write_text("import subprocess, sys, time\nsys.stdin.readline()\n"
+                      "c = subprocess.Popen([sys.executable, '-c', 'import time; time.sleep(60)'], stdout=subprocess.DEVNULL)\n"
+                      f"open({str(pid)!r}, 'w').write(str(c.pid))\nprint('{{\"ok\": true, \"image\": \"\"}}', flush=True)\ntime.sleep(60)\n")
+    monkeypatch.setattr(local_client, "WORKER", [str(worker)])
+    monkeypatch.setattr(local_client, "LOG", str(tmp_path / "worker.log"))
+    local_client.generate("a cat", "auto")
+    local_client.stop()
+    child = int(pid.read_text())
+    for _ in range(100):
+        try:
+            state = open(f"/proc/{child}/stat").read().split()[2] if os.path.isdir("/proc/self") else ""
+            os.kill(child, 0)
+        except OSError:
+            return
+        if state == "Z":
+            return  # ended, only not collected yet
+        time.sleep(0.05)
+    pytest.fail("the process the worker started is still running")
+
+
+def test_every_swap_setting_the_app_sends_is_one_the_worker_side_takes(monkeypatch):
+    # The fake engine above takes whatever the app sends; the real one is checked here.
+    import local_client
+
+    asked = []
+    monkeypatch.setattr(local_client, "_answer", lambda request: asked.append(request) or {"image": "", "ok": True})
+    monkeypatch.setattr(local_client, "available", lambda: True)
+    photo = ("a.png", png(64, 64), "image/png")
+    r = client.post("/api/swap", files={"image": photo, "face": photo}, data={"mode": "head"})
+    assert r.status_code == 200 and asked[0]["op"] == "swap" and asked[0]["mode"] == "head"
 
 
 def test_a_silent_worker_is_stopped(tmp_path, monkeypatch):

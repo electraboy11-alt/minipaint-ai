@@ -47,6 +47,7 @@ import io
 import json
 import os
 import re
+import shutil
 import sys
 import tempfile
 import threading
@@ -197,15 +198,34 @@ def _unload_helpers() -> None:
                 pass
 
 
+def commit_room_gb() -> float | None:
+    """What Windows can still promise programs, in GB: the commit left and what the page file
+    can grow by on the system disk. A small number alone is no trouble while the disk has
+    room. None on other systems, or when it cannot be read."""
+    left = free_commit_gb()
+    if left is None:
+        return None
+    try:
+        return left + shutil.disk_usage(os.environ.get("SystemDrive", "C:") + os.sep).free / 1024**3
+    except OSError:
+        return None
+
+
 def before_request() -> None:
     """Make room before loading a model, rather than after the computer starts thrashing."""
-    free = free_ram_gb()
-    if 0 < free < LOW_RAM_GB:
-        _note(f"only {free:.1f} GB free before the request: releasing cached models")
+    free, room = free_ram_gb(), commit_room_gb()
+    if 0 < free < LOW_RAM_GB or (room is not None and room < LOW_RAM_GB):
+        _note(f"only {free:.1f} GB free before the request{'' if room is None else f' ({room:.1f} GB with the page file)'}: "
+              "releasing cached models")
         unload()
         _unload_helpers()
         gc.collect()
-        free = free_ram_gb()
+        free, room = free_ram_gb(), commit_room_gb()
+    if room is not None and room < START_RAM_GB:
+        raise RuntimeError(
+            f"Windows'un sanal belleği ve sistem diski dolu (yalnızca {room:.1f} GB kaldı); diskte yer aç, "
+            "diğer programları kapat ve yeniden dene (not enough page file and disk to start safely)"
+        )
     if 0 < free < START_RAM_GB:
         raise RuntimeError(
             f"başlamadan önce yalnızca {free:.1f} GB RAM boşta; tarayıcı ve oyunları kapatıp yeniden dene "
@@ -551,12 +571,17 @@ def english(prompt: str) -> str:
         _note(f"translation failed, prompt used as written: {type(e).__name__}: {e}")
         return prompt
     if all(turkish):
-        text = next(done)
+        got = [next(done, "")]
+        text = got[0]
     else:
-        text = ", ".join(next(done) or p if t else p for p, t in zip(pieces, turkish))
+        got = [next(done, "") if t else p for p, t in zip(pieces, turkish)]
+        text = ", ".join(g or p for g, p in zip(got, pieces))
+    if not all(got):  # nothing came back for a part: tried again next time, not remembered
+        _note("translation came back empty, the prompt (or that part) used as written")
+        return text or prompt
     # The words stay out of launch.log (they are the user's): only how long they were.
     _note(f"translated a prompt of {len(prompt)} characters into {len(text)}")
-    _translations[prompt] = text or prompt
+    _translations[prompt] = text
     if len(_translations) > 128:  # bounded: repeated commands stay instant without unbounded growth
         _translations.pop(next(iter(_translations)))
     return _translations[prompt]
@@ -583,7 +608,7 @@ def describe_without_torch() -> dict[str, Any]:
     model = os.environ.get("LOCAL_GEN_MODEL", "").strip() or (
         "stabilityai/sd-turbo" if device_name == "cpu" or mem < 6 or (fp32 and mem < 12) else "stabilityai/sdxl-turbo")
     return {"ready": True, "device": device_name, "model": model,
-            "card": f"{name} ({mem:.1f} GB)" if name else None}
+            "card": f"{name} ({mem:.1f} GB)" if name else None, "card_gb": mem}
 
 
 def _is_turbo(model: str) -> bool:
@@ -2899,8 +2924,8 @@ def total_ram_gb() -> float:
     return _ram(free=False)
 
 
-def page_file_gb() -> float | None:
-    """Windows' page file (virtual memory on disk) in GB; None where it cannot be read."""
+def _windows_memory() -> Any | None:
+    """Windows' memory figures; None on other systems or when they cannot be read."""
     if os.name != "nt":
         return None
     try:
@@ -2908,12 +2933,22 @@ def page_file_gb() -> float | None:
 
         status = _MemoryStatus()
         status.dwLength = ctypes.sizeof(_MemoryStatus)
-        if not ctypes.windll.kernel32.GlobalMemoryStatusEx(ctypes.byref(status)):
-            return None
-        # The commit limit is the memory plus the page file.
-        return max(0.0, (status.ullTotalPageFile - status.ullTotalPhys) / 1024**3)
+        return status if ctypes.windll.kernel32.GlobalMemoryStatusEx(ctypes.byref(status)) else None
     except (AttributeError, OSError, ValueError):
         return None
+
+
+def page_file_gb() -> float | None:
+    """Windows' page file (virtual memory on disk) in GB; None where it cannot be read."""
+    status = _windows_memory()
+    # The commit limit is the memory plus the page file.
+    return None if status is None else max(0.0, (status.ullTotalPageFile - status.ullTotalPhys) / 1024**3)
+
+
+def free_commit_gb() -> float | None:
+    """Memory Windows can still promise programs (RAM and page file) in GB; None elsewhere."""
+    status = _windows_memory()
+    return None if status is None else status.ullAvailPageFile / 1024**3
 
 
 if os.name == "nt":

@@ -648,6 +648,24 @@ def _layout(value: Any) -> str:
     return ", ".join(w for w in words if w)
 
 
+def _computer(value: Any) -> str:
+    """What the pictures are made on (app.py measures it), so a slow computer gets no step
+    nobody asked for. "" when unknown or strong enough."""
+    if not isinstance(value, dict):
+        return ""
+
+    def gb(v: Any) -> float:
+        return float(v) if isinstance(v, (int, float)) and not isinstance(v, bool) and 0 < v < 1000 else 0.0
+
+    ram, vram = gb(value.get("ram_gb")), gb(value.get("vram_gb"))
+    if not (0 < ram < 12 or 0 < vram < 6):
+        return ""
+    has = [f"{ram:.0f} GB RAM" if ram else "", f"{vram:.0f} GB ekran kartı" if vram else ""]
+    speed = {"superfast": "süper hızlı", "fast": "hızlı", "balanced": "dengeli", "quality": "kaliteli"}.get(str(value.get("speed")), "")
+    return ("Bilgisayar: " + ", ".join(h for h in has if h) + (f", hız ayarı {speed}" if speed else "")
+            + "; çizim adımları yavaş. İstenen her adımı yap, istenmeyen netleştirme ya da ek çizim ekleme.")
+
+
 def _facts(context: dict[str, Any]) -> str:
     def count(v: Any) -> int:
         return min(int(v), 99) if isinstance(v, (int, float)) and not isinstance(v, bool) and v > 0 else 0
@@ -666,6 +684,9 @@ def _facts(context: dict[str, Any]) -> str:
         differ = photo_facts.compare(look.get("current"), look.get("face"))
         if differ:
             parts.append(differ)
+    computer = _computer(context.get("computer"))
+    if computer:
+        parts.append(computer)
     results = [r for r in (context.get("results") or []) if isinstance(r, dict)][-MAX_RESULTS:]
     if results:
         parts.append("Son adımlar: " + " ".join(_result(r) for r in results))

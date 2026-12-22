@@ -319,13 +319,17 @@ def state():
     backend.app.state._state.update(before)
 
 
-def test_the_page_gets_the_plan_or_why_not_and_only_from_its_own_origin(env, state):
+def test_the_page_gets_the_plan_or_why_not_and_only_from_its_own_origin(env, state, monkeypatch):
     state.env_path = env
+    monkeypatch.setattr(backend.local_ai, "total_ram_gb", lambda: 7.8)
+    monkeypatch.setattr(backend.local_ai, "describe_without_torch", lambda: {"card_gb": 4.0})
     gemini = Gemini(turn(call("hair", description="blonde hair")), turn({"text": "Tamam."}), (429, None))
     state.brain_post = gemini
     own = TestClient(backend.app, base_url="http://localhost:8787")
-    r = own.post("/api/brain", json={"message": "sarışın yap", "context": {"photos": 1}})
+    r = own.post("/api/brain", json={"message": "sarışın yap", "context": {"photos": 1, "computer": {"ram_gb": 640}}})
     assert r.status_code == 200 and r.json()["steps"] == [{"tool": "hair", "description": "blonde hair"}]
+    sent = json.dumps(gemini.sent[0][2]["contents"], ensure_ascii=False)
+    assert "8 GB RAM, 4 GB ekran kartı" in sent and "640" not in sent  # measured here, not told by the page
     r = own.post("/api/brain", json={"message": "trend meme bul"})
     assert r.status_code == 503 and r.json()["detail"]["kind"] == "limit" and r.json()["detail"]["seconds"] > 0
     assert own.get("/api/brain").json()["paused"]["seconds"] > 0  # the page knows how long the brain waits

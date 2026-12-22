@@ -1419,6 +1419,48 @@ def test_the_face_identity_adapters_attention_is_kept_when_a_controlnet_loads(ca
     assert "disable_attention" in calls
 
 
+def test_a_full_page_file_is_refused_only_when_the_disk_has_no_room_for_it_to_grow(monkeypatch):
+    from types import SimpleNamespace
+
+    gone = []
+    monkeypatch.setattr(local_ai, "unload", lambda: gone.append("models"))
+    monkeypatch.setattr(local_ai, "_unload_helpers", lambda: None)
+    monkeypatch.setattr(local_ai, "_note", lambda line: None)
+    monkeypatch.setattr(local_ai, "free_ram_gb", lambda: 6.0)
+    monkeypatch.setattr(local_ai, "free_commit_gb", lambda: 0.5)
+    disk = {"free": 40 * 1024**3}
+    monkeypatch.setattr(local_ai.shutil, "disk_usage", lambda path: SimpleNamespace(**disk))
+    local_ai.before_request()  # Windows makes the page file bigger by itself
+    assert gone == []
+    disk["free"] = 0.5 * 1024**3
+    with pytest.raises(RuntimeError, match="sanal belleği"):
+        local_ai.before_request()
+    assert gone == ["models"]
+
+
+def test_an_empty_translation_is_not_remembered(monkeypatch):
+    import contextlib
+    import sys
+    from types import SimpleNamespace
+
+    said = ["", "a cat with sunglasses"]
+
+    class Tok:
+        def __call__(self, texts, **_):
+            return {"texts": texts}
+
+        def decode(self, out, **_):
+            return said.pop(0)
+
+    monkeypatch.setattr(local_ai, "_translations", {})
+    monkeypatch.setattr(local_ai, "_load_translator", lambda: (Tok(), SimpleNamespace(generate=lambda texts, **_: texts)))
+    monkeypatch.setattr(local_ai, "_note", lambda line: None)
+    monkeypatch.setitem(sys.modules, "torch", SimpleNamespace(no_grad=contextlib.nullcontext))
+    prompt = "güneş gözlüklü bir kedi"
+    assert local_ai.english(prompt) == prompt
+    assert local_ai.english(prompt) == "a cat with sunglasses" == local_ai.english(prompt)
+
+
 def test_low_memory_is_cleaned_before_a_request_and_too_little_is_refused(monkeypatch):
     gone = []
     monkeypatch.setattr(local_ai, "unload", lambda: gone.append("models"))

@@ -127,17 +127,19 @@ function watchProgress(el) {
 	cancel.addEventListener('click', () => {
 		cancel.disabled = true;
 		text.textContent = 'İptal ediliyor…';
-		cancelLocal();
+		cancelLocal(requestId);
 	});
 	el.append(bar, text, cancel);
 	let stopped = false;
 	let firstStep = null;
+	let requestId = null;  // the request shown here: a late "İptal" must not stop the next one
 	const tick = async () => {
 		if (stopped) return;
 		let s = null;
 		try { s = await (await fetch(backendUrl() + '/api/progress')).json(); } catch (e) { s = null; }
 		if (stopped) return;
 		cancel.hidden = !(s && s.busy);
+		if (s && s.busy && !cancel.disabled) requestId = s.request_id || null;
 		if (s && s.busy && !cancel.disabled) {
 			if (s.stage === 'load') {
 				text.textContent = 'Model yükleniyor… (' + Math.round(s.seconds) + ' sn)';
@@ -159,10 +161,13 @@ function watchProgress(el) {
 	return () => { stopped = true; cancel.remove(); };
 }
 
-/** Asks the backend to stop what this computer is drawing or training. */
-async function cancelLocal() {
+/** Asks the backend to stop what this computer is drawing or training: only the request
+ * named, when one is. */
+async function cancelLocal(requestId = null) {
+	const body = new FormData();
+	if (requestId) body.append('request_id', requestId);
 	try {
-		await fetch(backendUrl() + '/api/cancel', { method: 'POST' });
+		await fetch(backendUrl() + '/api/cancel', requestId ? { method: 'POST', body } : { method: 'POST' });
 	} catch (e) {
 		/* the request itself reports how it ended */
 	}
@@ -893,14 +898,17 @@ async function submit(chosen = null, planned = null) {
 		}
 		if (asked.tool === 'adjust') {
 			prompt.value = '';
-			const how = asked.way === 'less' ? 'daha hafif' : 'daha güçlü';
 			const base = lastRun && (lastRun.tool || lastRun.mode);
-			const next = adjusted(base, asked.way);
+			// "Biraz daha" after "daha hafif" is lighter still.
+			const way = (asked.same && base && base.way) || asked.way;
+			const how = way === 'less' ? 'daha hafif' : 'daha güçlü';
+			const next = adjusted(base, way);
+			if (next) next.way = way;
 			if (!next) {
 				userMessage(text, null);
 				const knob = base && (typeof base.strength === 'number' || base.tool === 'expression' || base.tool === 'effect' || base.area === 'expression');
 				say(!lastRun ? 'Önce bir değişiklik iste; sonra “' + how + '” ile ayarlarım.'
-					: knob ? 'Son değişiklik zaten en ' + (asked.way === 'less' ? 'hafif' : 'güçlü') + ' hâlinde.'
+					: knob ? 'Son değişiklik zaten en ' + (way === 'less' ? 'hafif' : 'güçlü') + ' hâlinde.'
 						: 'Son işlemin gücü ayarlanamıyor (yüz değiştirme, karakter ve bütün fotoğraf düzenlemesinde yok); “bir daha” ile yeniden deneyebilirsin.');
 				return true;
 			}
@@ -912,7 +920,23 @@ async function submit(chosen = null, planned = null) {
 		}
 		if (asked.tool === 'noop') {
 			userMessage(text, current);
+			prompt.value = '';
+			autoGrow();
 			say(asked.label);
+			return true;
+		}
+		// Not guessed: asked, with the request back in the box and the unclear part selected. A
+		// painted part already says where, so there only missing words are asked for; the words of
+		// one step of several are the brain's to find, when it can be asked.
+		const brainFinds = asked.several && brainOn && !paintMask && !skipBrain && Date.now() >= brainPausedUntil;
+		if (asked.tool === 'clarify' && !brainFinds && !(paintMask && asked.about === 'person')) {
+			if (!skipBrain) userMessage(text, current);
+			skipBrain = false;
+			say(asked.question);
+			prompt.value = asked.draft;
+			autoGrow();
+			prompt.focus();
+			prompt.setSelectionRange(asked.select[0], asked.select[1]);
 			return true;
 		}
 		if (asked.tool === 'undo') {

@@ -183,6 +183,47 @@ test('negative Turkish commands never become positive actions', () => {
 	assert.match(route('kaslı yapma, zayıf yap').prompt, /^slim/);
 	assert.equal(route('yazıyı silme, üstüne tatil yaz').tool, 'caption');
 	assert.equal(wantsErase('bunu silme'), false);
+	for (const text of ['geri alma', 'sakın kaslı yap', 'Sakın kaslı yapma', 'kaslı yapmaktan vazgeç', 'ne kaslı yap ne de yazı ekle',
+		'ne kaslı ne zayıf yap', 'ne kaslı yap, ne yazı ekle', 'vazgeç', 'boş ver', 'vazgeçtim reis']) {
+		assert.equal(route(text).tool, 'noop', text);
+		assert.equal(wantsBrain(text, route(text)), false, text);
+	}
+	// What only looks like a refusal is done.
+	assert.notEqual(route('sakin bir arka plan yap').tool, 'noop');  // calm, not "don't"
+	assert.notEqual(route('kaslı yapmaktan vazgeçme').tool, 'noop');
+	assert.equal(route('sakın yüzü bozma, kaslı yap').tool, 'body');
+	assert.equal(route('kaslı yap sakın yüzü değiştirme').tool, 'body');
+	assert.equal(route('ne kaslı ne zayıf yap, saçı sarı yap').tool, 'hair');
+});
+
+test('a caption that says "don\'t" is still a caption', () => {
+	assert.equal(route('üstüne sakın yapma yaz').caption, 'sakın yapma');
+	assert.equal(route('yaz: yapma').caption, 'yapma');
+	assert.equal(route('üstüne "bunu yapma ve ekle" yaz').caption, 'bunu yapma ve ekle');
+	assert.equal(route('kaslı yapma, üstüne "dur, yapma" yaz').caption, 'dur, yapma');
+});
+
+test('what is unclear is asked, with the request ready to be completed', () => {
+	for (const [text, chosen] of [['diğerini kaslı yap', 'diğerini'], ['öbürünü zayıf yap', 'öbürünü'], ['onu da', 'onu da'],
+		['sağdan ikinci kişiyi kaslı yap', 'sağdan ikinci'], ['yüzümü sağdan 2. kişiye koy', 'sağdan 2.']]) {
+		const asked = route(text);
+		assert.equal(asked.tool, 'clarify', text);
+		assert.equal(asked.draft.slice(...asked.select), chosen, text);
+		assert.equal(wantsBrain(text, asked), false, text);
+	}
+	for (const text of ['üstüne yaz', 'alta yazı ekle', 'kaslı yap ve üstüne yaz']) {
+		const asked = route(text);
+		assert.equal(asked.tool, 'clarify', text);
+		assert.equal(localPlan(text), null, text);
+		assert.equal(wantsBrain(text, asked), text.includes(' ve '), text);  // the brain may find a step's words
+		// The words typed where the cursor waits make it a caption.
+		const full = asked.draft.slice(0, asked.select[0]) + 'Merhaba' + asked.draft.slice(asked.select[1]);
+		assert.match(full, /"Merhaba" yaz$/, text);
+	}
+	assert.equal(route('alta "Merhaba" yaz').caption, ' | Merhaba');
+	assert.equal(route('soldan ikinci kişiyi kaslı yap').tool, 'body');
+	assert.equal(route('üstüne diğeri yaz').tool, 'caption');
+	assert.equal(route('diğer fotoğraftaki yüzü koy').tool, 'swap');
 });
 
 test('captions do not need quotes and keep the users exact words', () => {
@@ -190,7 +231,7 @@ test('captions do not need quotes and keep the users exact words', () => {
 	assert.equal(route('alta GÜÇ BENDE yazsana').caption, ' | GÜÇ BENDE');
 	assert.equal(route('üstüne yaz: İşte böyle').caption, 'İşte böyle');
 	assert.equal(route('yaz: Küçük harfleri koru').caption, 'Küçük harfleri koru');
-	assert.equal(route('üstüne yaz').tool, 'edit');  // missing words: not an empty caption
+	assert.equal(route('üstüne yaz').tool, 'clarify');  // missing words: asked, not an empty caption
 });
 
 test('known multi-step Turkish commands become a local plan in the right order', () => {
@@ -225,6 +266,10 @@ test('"daha hafif" and "daha güçlü" on their own redo the last change lighter
 		assert.deepEqual([route(text).tool, route(text).way], ['adjust', 'less'], text);
 	}
 	assert.deepEqual([route('daha güçlü olsun').tool, route('daha güçlü olsun').way], ['adjust', 'more']);
+	assert.deepEqual([route('biraz daha').tool, route('biraz daha').same], ['adjust', true]);
+	assert.equal(route('biraz daha kaslı yap').tool, 'body');
+	assert.equal(route('aynısını yap').tool, 'repeat');
+	assert.notEqual(route('aynısını sağdakine de yap').tool, 'repeat');  // someone else
 	assert.equal(route('daha az kaslı yap').tool, 'body');  // names its own change
 	assert.equal(route('bir daha').tool, 'repeat');
 	assert.equal(localPlan('kaslı yap sonra daha hafif'), null);  // not a step of its own

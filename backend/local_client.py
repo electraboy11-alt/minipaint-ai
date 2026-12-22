@@ -12,6 +12,7 @@ import base64
 import io
 import json
 import os
+import signal
 import subprocess
 import sys
 import threading
@@ -38,6 +39,8 @@ _log_file: Any = None
 STALL_SECONDS = 15 * 60
 _ended: dict[str, str] = {}  # why the running request's worker was ended: "cancel" or "stall"
 _heard = [0.0]  # when the running request's worker last said something
+_requests = 0  # requests made so far, for each one's id
+
 
 
 class Cancelled(RuntimeError):
@@ -51,15 +54,53 @@ def stall_seconds() -> float:
         return STALL_SECONDS
 
 
-def cancel() -> bool:
+def _kill(proc: subprocess.Popen) -> None:
+    """Ends the worker with anything it started (on Windows the venv's python.exe starts the
+    real one), without a console window."""
+    if proc.poll() is not None:
+        return
+    try:
+        if os.name == "nt":
+            subprocess.run(["taskkill", "/PID", str(proc.pid), "/T", "/F"], stdin=subprocess.DEVNULL,
+                           stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, timeout=10, check=False,
+                           creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0))
+        elif os.getpgid(proc.pid) == proc.pid:  # its own group (_start), never the app's
+            os.killpg(proc.pid, signal.SIGKILL)
+    except (OSError, subprocess.SubprocessError):
+        pass
+    try:
+        proc.kill()  # when the above could not
+    except OSError:
+        pass
+
+
+def _drop(proc: subprocess.Popen) -> int:
+    """Ends the worker, closes the app's ends of its pipes and forgets it; its exit code."""
+    global _proc
+    _kill(proc)
+    code = proc.wait(timeout=30)
+    for stream in (proc.stdin, proc.stdout):
+        try:
+            if stream is not None:
+                stream.close()
+        except OSError:
+            pass
+    if _proc is proc:
+        _proc = None
+    return code
+
+
+def cancel(request_id: str | None = None) -> bool:
     """Stops the running request by ending its worker (the next request starts a new one);
-    False when nothing was running."""
+    False when nothing was running, or when it is not the one named by request_id."""
     proc = _proc
     if not _status["busy"] or proc is None or proc.poll() is not None:
         return False
+    if request_id and request_id != _status.get("request_id"):
+        return False
     _ended["why"] = "cancel"
     local_ai._note("request cancelled by the user: ending the worker")
-    proc.kill()
+    _kill(proc)
     return True
 
 
@@ -70,7 +111,7 @@ def _watch(proc: subprocess.Popen) -> None:
         if time.time() - _heard[0] > limit:
             _ended["why"] = "stall"
             local_ai._note(f"worker silent for {limit / 60:.0f} minutes: ending it")
-            proc.kill()
+            _kill(proc)
             return
         time.sleep(min(5.0, limit / 10))
 
@@ -150,6 +191,7 @@ def _start() -> subprocess.Popen:
         stderr=_log_file,
         creationflags=flags,
         env=env,
+        start_new_session=os.name != "nt",  # its own group, ended whole (_kill)
     )
 
 
@@ -171,7 +213,7 @@ def exit_reason(code: int) -> str:
     return f"çıkış kodu {code} (0x{unsigned:08X}{', ' + name if name else ''})"
 
 
-_status: dict[str, Any] = {"busy": False, "stage": None, "phase": None, "step": 0, "steps": 0, "since": 0.0}
+_status: dict[str, Any] = {"busy": False, "stage": None, "phase": None, "step": 0, "steps": 0, "since": 0.0, "request_id": None}
 
 
 def _report(line: bytes) -> bool:
@@ -211,16 +253,20 @@ def _ask(request: dict[str, Any]) -> tuple[bytes, str]:
 
 def _answer(request: dict[str, Any]) -> dict[str, Any]:
     """The worker's answer to request (an error raised when it failed)."""
-    global _proc
+    global _proc, _requests
     with _lock:
         if _proc is None or _proc.poll() is not None:
+            if _proc is not None:
+                _drop(_proc)
             _proc = _start()
         proc = _proc
         try:
             assert proc.stdin is not None and proc.stdout is not None
             _ended.clear()
+            _requests += 1
             _heard[0] = time.time()
-            _status.update(busy=True, stage="start", phase=None, step=0, steps=0, trial=0, of=0, best=0.0, since=time.time())
+            _status.update(busy=True, stage="start", phase=None, step=0, steps=0, trial=0, of=0, best=0.0,
+                           since=time.time(), request_id=f"{os.getpid()}-{_requests}")
             threading.Thread(target=_watch, args=(proc,), daemon=True).start()
             proc.stdin.write((json.dumps(request) + "\n").encode())
             proc.stdin.flush()
@@ -234,8 +280,11 @@ def _answer(request: dict[str, Any]) -> dict[str, Any]:
         finally:
             _status.update(busy=False, stage=None)
         if not line:
-            code = proc.wait(timeout=30)
-            _proc = None
+            try:
+                proc.wait(timeout=30)  # its own exit code, when it is ending by itself
+            except subprocess.TimeoutExpired:
+                pass
+            code = _drop(proc)
             why = _ended.pop("why", None)
             if why == "cancel":
                 local_ai._note("request ended: cancelled by the user (not a model error)")
@@ -246,7 +295,14 @@ def _answer(request: dict[str, Any]) -> dict[str, Any]:
                                    f"bir daha dene. Son kayıt: {_tail() or '-'}")
             local_ai._note(f"worker died, {exit_reason(code)}")
             raise RuntimeError(f"yapay zekâ işlemi çöktü, {exit_reason(code)}. Son kayıt: {_tail() or '-'}")
-    answer = json.loads(line)
+        try:
+            answer = json.loads(line)
+            if not isinstance(answer, dict):
+                raise ValueError("not an object")
+        except ValueError as e:
+            _drop(proc)  # what it says next would be taken for the next request's answer
+            local_ai._note("the worker's answer could not be read: ending it")
+            raise RuntimeError("yapay zekâ işleminin cevabı okunamadı; bir daha dene (unreadable worker answer)") from e
     if not answer.get("ok"):
         raise RuntimeError(answer.get("error") or "unknown error")
     return answer
@@ -267,11 +323,9 @@ def generate(prompt: str, api_size: str) -> tuple[bytes, str]:
 
 def stop() -> None:
     """Ends the worker (after an update, so the next request starts the new code)."""
-    global _proc
     with _lock:
-        if _proc is not None and _proc.poll() is None:
-            _proc.kill()
-        _proc = None
+        if _proc is not None:
+            _drop(_proc)
 
 
 def sharpen(image: Image.Image) -> tuple[bytes, str]:
