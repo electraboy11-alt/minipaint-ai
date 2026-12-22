@@ -17,7 +17,7 @@ yazı tipi alınmadı; renkler ve yazı tipleri bu uygulamanın kendi değerleri
   sakin kalır.
 - **İmza:** kâğıt kenarlı baskı. Boş ekrandaki eğik örnek meme ve sohbetteki sonuçlar aynı kâğıt
   kenarını taşır; fotoğraf eklenince örneğin yerine geçen büyük fotoğraf ve yanındaki gelecek yüz de
-  taşır; efektin üstüne gelince çıkan küçük önizleme de taşır; başka hiçbir öğe taşımaz. Sonuçlar ve eklenen fotoğraflar düz durur (yalnız örnek eğiktir).
+  taşır; efektin üstüne gelince çıkan küçük önizleme ve Görünüm düğmelerinin aynı kutudaki açıklaması da taşır; başka hiçbir öğe taşımaz. Sonuçlar ve eklenen fotoğraflar düz durur (yalnız örnek eğiktir).
 
 ## Renkler
 

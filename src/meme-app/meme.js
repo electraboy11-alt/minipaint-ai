@@ -1778,15 +1778,10 @@ function renderEffects() {
 		b.className = 'chip-btn';
 		b.textContent = name;
 		b.addEventListener('click', () => {
-			hidePeek();
 			const tool = fromBrain(step);
 			if (tool) submit(null, { ...tool, text: name + ' → ' + tool.label });
 		});
-		b.addEventListener('pointerenter', (e) => { if (e.pointerType === 'mouse') showPeek(b, fromBrain(step), name); });
-		b.addEventListener('pointerleave', hidePeek);
-		b.addEventListener('focus', () => { if (b.matches(':focus-visible')) showPeek(b, fromBrain(step), name); });
-		b.addEventListener('blur', hidePeek);
-		b.addEventListener('keydown', (e) => { if (e.key === 'Escape') hidePeek(); });
+		onPoint(b, () => showPeek(b, fromBrain(step), name));
 		list.appendChild(b);
 	}
 	foldGroup(list);
@@ -2588,21 +2583,21 @@ function allModes() {
  * and roughly the pose). 'muscles' repaints the bare skin and the outline only, so the
  * t-shirt keeps its print and nothing is invented on it. */
 const LOOKS = [
-	{ name: 'Kaslı yap', area: 'muscles', strength: 0.8, chest: 0.55, prompt: 'photo of a very muscular person, big muscular arms, huge biceps, broad shoulders, smooth clean skin, same t-shirt, photorealistic, natural lighting, sharp focus' },
-	{ name: 'Hafif fit', area: 'muscles', strength: 0.6, chest: 0.4, prompt: 'photo of a fit athletic toned body, defined arms, photorealistic, natural lighting, sharp focus' },
-	{ name: 'Doğal yap', area: 'muscles', strength: 0.35, prompt: 'high quality photo, natural skin texture, correct anatomy, natural proportions, photorealistic, natural lighting, sharp focus' },
-	{ name: 'Netleştir', area: 'sharpen', prompt: '' },
-	{ name: 'Yüzü uyarla', area: 'swap', mode: 'swap', prompt: '' },
+	{ name: 'Kaslı yap', hint: 'Kolları, omuzları ve göğsü kaslandırır; yüz, kıyafet ve arka plan kalır', area: 'muscles', strength: 0.8, chest: 0.55, prompt: 'photo of a very muscular person, big muscular arms, huge biceps, broad shoulders, smooth clean skin, same t-shirt, photorealistic, natural lighting, sharp focus' },
+	{ name: 'Hafif fit', hint: "Kaslı yap'ın hafifi: kollar ve göğüs biraz belirginleşir", area: 'muscles', strength: 0.6, chest: 0.4, prompt: 'photo of a fit athletic toned body, defined arms, photorealistic, natural lighting, sharp focus' },
+	{ name: 'Doğal yap', hint: 'Kolları, boynu ve vücudun kenarını hafifçe toparlar; yüz ve arka plan kalır', area: 'muscles', strength: 0.35, prompt: 'high quality photo, natural skin texture, correct anatomy, natural proportions, photorealistic, natural lighting, sharp focus' },
+	{ name: 'Netleştir', hint: 'Bulanıklığı temizler; küçük fotoğrafı en çok 2 kat büyütür', area: 'sharpen', prompt: '' },
+	{ name: 'Yüzü uyarla', hint: 'Yüzünü ve saçını koyar, fotoğrafın ışığına ve ifadesine uydurur', area: 'swap', mode: 'swap', prompt: '' },
 	// The photo's own hair stays, only the face is the person's ("saçım kalsın").
-	{ name: 'Yüzü uyarla, saç kalsın', area: 'swap', mode: 'swap', keep_hair: true, prompt: '' },
-	{ name: 'Yüzü olduğu gibi koy', area: 'swap', mode: 'paste', prompt: '' },
-	{ name: 'Kafayı değiştir', area: 'swap', mode: 'head', prompt: '' },
-	{ name: 'Yakışıklı', area: 'face', strength: 0.3, prompt: 'handsome face, sharp jawline, clear skin, photorealistic, natural lighting' },
+	{ name: 'Yüzü uyarla, saç kalsın', hint: 'Yalnız yüzünü koyar; fotoğraftaki saç, alın ve kaşlar kalır', area: 'swap', mode: 'swap', keep_hair: true, prompt: '' },
+	{ name: 'Yüzü olduğu gibi koy', hint: 'Yüzünü yeniden çizmeden yapıştırır; ifaden ve ten dokun aynı kalır', area: 'swap', mode: 'paste', prompt: '' },
+	{ name: 'Kafayı değiştir', hint: 'Kafanı saçınla birlikte koyar; kafanın duruşu senin fotoğrafından gelir', area: 'swap', mode: 'head', prompt: '' },
+	{ name: 'Yakışıklı', hint: 'Yüzü hafifçe yeniden çizer: belirgin çene, pürüzsüz cilt', area: 'face', strength: 0.3, prompt: 'handsome face, sharp jawline, clear skin, photorealistic, natural lighting' },
 	// A new expression, the person kept (backend /api/expression; more by typing: "korkmuş yap").
-	{ name: 'Uykulu', area: 'expression', expression: 'sleepy', prompt: '' },
-	{ name: 'Şaşkın', area: 'expression', expression: 'surprised', prompt: '' },
-	{ name: 'Sinirli', area: 'expression', expression: 'angry', prompt: '' },
-	{ name: 'Gülen', area: 'expression', expression: 'happy', prompt: '' },
+	{ name: 'Uykulu', hint: 'Yalnız ifade değişir: yarı kapalı gözler', area: 'expression', expression: 'sleepy', prompt: '' },
+	{ name: 'Şaşkın', hint: 'Yalnız ifade değişir: şaşırmış yüz', area: 'expression', expression: 'surprised', prompt: '' },
+	{ name: 'Sinirli', hint: 'Yalnız ifade değişir: kızgın yüz', area: 'expression', expression: 'angry', prompt: '' },
+	{ name: 'Gülen', hint: 'Yalnız ifade değişir: gülen yüz', area: 'expression', expression: 'happy', prompt: '' },
 ];
 
 /** The body: the person (from the backend's mask) below the chin, never the face. */
@@ -2717,6 +2712,7 @@ const PEEK_SIDE = 320;
 const PEEK_WAIT = 120; // ms pointed at before it is asked for: passing over buttons asks nothing
 /** @type {WeakMap<HTMLCanvasElement, { small: HTMLCanvasElement, seen: Map<string, string> }>} */
 const peeks = new WeakMap();
+const HINT_WAIT = 300;
 let peekAsked = 0;
 let peekTimer = 0;
 
@@ -2739,8 +2735,11 @@ function placePeek(button) {
 	const r = button.getBoundingClientRect();
 	const w = peek.offsetWidth;
 	const h = peek.offsetHeight;
-	const right = r.right + 12 + w <= window.innerWidth;
-	const left = right ? r.right + 12 : Math.max(8, Math.min(r.left, window.innerWidth - w - 8));
+	// Beside the toolbox, so the choices next to this one stay in sight.
+	const box = button.closest('aside');
+	const edge = box ? Math.max(r.right, box.getBoundingClientRect().right) : r.right;
+	const right = edge + 12 + w <= window.innerWidth;
+	const left = right ? edge + 12 : Math.max(8, Math.min(r.left, window.innerWidth - w - 8));
 	const top = right ? Math.min(Math.max(8, r.top + r.height / 2 - h / 2), window.innerHeight - h - 8)
 		: (r.top - h - 8 >= 8 ? r.top - h - 8 : r.bottom + 8);
 	peek.style.left = Math.round(left) + 'px';
@@ -2779,6 +2778,35 @@ function showPeek(button, tool, name) {
 			show('', 'Önizleme alınamadı; tıklayınca yine uygulanır');
 		}
 	}, PEEK_WAIT);
+}
+
+/** What a choice does, in the same small box: no picture, these are slow to make. */
+function showHint(button, text) {
+	hidePeek();
+	const asked = peekAsked;
+	peekTimer = window.setTimeout(() => {
+		if (asked !== peekAsked || !button.isConnected) return;
+		$('effect-peek-img').hidden = true;
+		$('effect-peek-note').textContent = text;
+		$('effect-peek').hidden = false;
+		placePeek(button);
+	}, HINT_WAIT);
+}
+
+/** `show` runs while the mouse is on the button or the keyboard reaches it; Esc closes it. */
+function onPoint(button, show) {
+	button.addEventListener('pointerenter', (e) => { if (e.pointerType === 'mouse') show(); });
+	button.addEventListener('pointerleave', hidePeek);
+	button.addEventListener('focus', () => { if (button.matches(':focus-visible')) show(); });
+	button.addEventListener('blur', hidePeek);
+	button.addEventListener('click', hidePeek);
+	button.addEventListener('keydown', (e) => { if (e.key === 'Escape') hidePeek(); });
+}
+
+/** The same words are read out by a screen reader. */
+function addHint(button, text) {
+	button.setAttribute('aria-description', text);
+	onPoint(button, () => showHint(button, text));
 }
 
 function hidePeek() {
@@ -3328,6 +3356,8 @@ function renderFavourites() {
 		b.type = 'button';
 		b.className = 'chip-btn';
 		b.textContent = name;
+		const look = LOOKS.find((l) => l.name === name);
+		if (look) addHint(b, look.hint);
 		b.addEventListener('click', () => { const other = same(); if (other) other.click(); });
 		list.appendChild(b);
 	}
@@ -3341,6 +3371,7 @@ function renderLooks() {
 		b.type = 'button';
 		b.className = 'chip-btn';
 		b.textContent = look.name;
+		addHint(b, look.hint);
 		b.addEventListener('click', () => (look.area === 'swap' ? (facePhoto ? submit({ ...look, face: facePhoto }) : pickFace(false, look.mode, !!look.keep_hair)) : submit(look)));
 		list.appendChild(b);
 		// Right after the face and head swaps: the rough edge their hair can leave, cleaned.
@@ -3349,7 +3380,7 @@ function renderLooks() {
 			fix.type = 'button';
 			fix.className = 'chip-btn';
 			fix.textContent = 'Saçı düzelt';
-			fix.title = 'Saçın kenarındaki açık çizgiyi ve kopuk parçaları siler; yeni bir şey çizmez';
+			addHint(fix, 'Saçın kenarındaki açık çizgiyi ve kopuk parçaları siler; yeni bir şey çizmez');
 			fix.addEventListener('click', () => {
 				const tool = fromBrain({ tool: 'hair_fix' });
 				if (tool) submit(null, { ...tool, text: 'Saçı düzelt → ' + tool.label });
