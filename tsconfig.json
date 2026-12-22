@@ -1,0 +1,27 @@
+{
+  "//": "Type checking only (npm run typecheck, also part of npm test): the app runs the .js files as they are, nothing is built. Files are added here as their types are written (meme.js is not yet).",
+  "compilerOptions": {
+    "allowJs": true,
+    "checkJs": true,
+    "noEmit": true,
+    "strict": true,
+    "target": "ES2022",
+    "module": "ES2022",
+    "moduleResolution": "bundler",
+    "lib": ["ES2022", "DOM"],
+    "skipLibCheck": true
+  },
+  "files": [
+    "src/meme-app/ended.js",
+    "src/meme-app/guide.js",
+    "src/meme-app/more.js",
+    "src/meme-app/batch.js",
+    "src/meme-app/kept.js",
+    "src/meme-app/facetips.js",
+    "src/meme-app/pack.js",
+    "src/meme-app/past.js",
+    "src/meme-app/reference.js",
+    "src/meme-app/router.js",
+    "src/meme-app/theme.js"
+  ]
+}

@@ -1,7 +1,7 @@
 import Effects_common_class from '../abstract/css.js';
 import Base_layers_class from './../../../core/base-layers.js';
 import config from "../../../config";
-import alertify from './../../../../../node_modules/alertifyjs/build/alertify.min.js';
+import alertify from '../../../libs/notify.js';
 
 class Effects_contrast_class extends Effects_common_class {
 

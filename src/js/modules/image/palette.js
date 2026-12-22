@@ -1,7 +1,7 @@
 import config from './../../config.js';
 import Base_layers_class from './../../core/base-layers.js';
 import colorThief_class from './../../libs/color-thief.js';
-import alertify from './../../../../node_modules/alertifyjs/build/alertify.min.js';
+import alertify from '../../libs/notify.js';
 import Dialog_class from './../../libs/popup.js';
 import Helper_class from './../../libs/helpers.js';
 
@@ -9,7 +9,7 @@ class Image_color_class {
 
 	constructor() {
 		this.Base_layers = new Base_layers_class();
-		this.alertify = new colorThief_class();
+		this.colorThief = new colorThief_class();
 		this.POP = new Dialog_class();
 		this.Helper = new Helper_class();
 	}
@@ -19,8 +19,8 @@ class Image_color_class {
 			alertify.error('This layer must contain an image. Please convert it to raster to apply this tool.');
 			return;
 		}
-		var palette = this.alertify.getPalette(config.layer.link);
-		var dominant = this.alertify.getColor(config.layer.link);
+		var palette = this.colorThief.getPalette(config.layer.link);
+		var dominant = this.colorThief.getColor(config.layer.link);
 		dominant = this.Helper.rgbToHex(dominant[0], dominant[1], dominant[2]);
 
 		var settings = {

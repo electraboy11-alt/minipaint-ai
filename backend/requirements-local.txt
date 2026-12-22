@@ -1,0 +1,6 @@
+# For AI_PROVIDER=local (image models on this computer). torch is installed by
+# setup_local_ai.py, which picks the build for the graphics card.
+diffusers>=0.43
+transformers>=4.45
+accelerate>=1.0
+safetensors>=0.4

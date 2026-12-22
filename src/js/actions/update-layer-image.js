@@ -1,7 +1,7 @@
 import app from './../app.js';
 import config from './../config.js';
 import Helper_class from './../libs/helpers.js';
-import alertify from './../../../node_modules/alertifyjs/build/alertify.min.js';
+import alertify from '../libs/notify.js';
 import image_store from './store/image-store.js';
 import { Base_action } from './base.js';
 
