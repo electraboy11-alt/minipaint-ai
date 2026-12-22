@@ -391,9 +391,9 @@ FP32_RAM_GB = 12.0
 
 
 def fp32_affordable() -> bool:
-    """Whether this computer has the memory to switch to fp32 by itself (0: memory unknown)."""
-    total = total_ram_gb()
-    return total == 0 or total >= FP32_RAM_GB
+    """Whether this computer has the memory to switch to fp32 by itself: memory that cannot be read
+    (0) is not taken for enough. LOCAL_FP32=1 still switches to it."""
+    return total_ram_gb() >= FP32_RAM_GB
 
 
 def needs_cudnn_benchmark(name: str) -> bool:

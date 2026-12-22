@@ -93,7 +93,21 @@ export function heard(text) {
 // Turkish negation is grammatical, not another action keyword. Split clauses only when at
 // least one is negative, remove those clauses and keep the positive ones in their order.
 const NEGATIVE_SPLIT = /\s+(?:sonra|ardından|sonrasında|ayrıca|ve|hem|ama|fakat|ancak)\s+|\s+(?=sakın\s)|[,;]/iu;
-const NEGATIVE_END = /(?:yapma|yapmayin|etme|etmeyin|ekleme|eklemeyin|silme|silmeyin|kaldirma|kaldirmayin|degistirme|degistirmeyin|koyma|koymayin|giydirme|giydirmeyin|netlestirme|netlestirmeyin|boyama|boyamayin|uzatma|uzatmayin|kisaltma|kisaltmayin|yazma|yazmayin|cizme|cizmeyin|geri alma|geri almayin)(?:\s+(?:lutfen|tamam|abi|kanka))*\s*[.!?]*\s*$/;
+const NEGATIVE_END = /(?:yapma|yapmayin|etme|etmeyin|ekleme|eklemeyin|silme|silmeyin|kaldirma|kaldirmayin|degistirme|degistirmeyin|koyma|koymayin|giydirme|giydirmeyin|netlestirme|netlestirmeyin|boyama|boyamayin|uzatma|uzatmayin|kisaltma|kisaltmayin|yazma|yazmayin|cizme|cizmeyin|dokunma|dokunmayin|elleme|ellemeyin|bozma|bozmayin|geri alma|geri almayin)(?:\s+(?:lutfen|tamam|abi|kanka))*\s*[.!?]*\s*$/;
+
+// Two commands run together without a comma or "ama" ("yüzümü koy saçına dokunma", "arka planı
+// bozma kaslı yap"): a comma put between them, so each is read on its own.
+const LEFT_ALONE = 'dokunma|elleme|bozma|değiştirme|degistirme|(?:aynı|aynen|sabit)\\s+kalsın';
+const ALONE_THEN = new RegExp('((?:^|\\s)(?:' + LEFT_ALONE + '))\\s+(?!(?:lütfen|tamam|abi|kanka|reis|sakın|yeter)(?:\\s|$))(?=\\p{L})', 'giu');
+const THEN_ALONE = new RegExp('((?:^|\\s)(?:koy|yap|ekle|tak|giydir|uyarla|yerleştir|yapıştır|netleştir|boya|güldür|sil))\\s+(?=\\p{L}+(?:\\s+\\p{L}+)?\\s+(?:' + LEFT_ALONE + ')(?:\\s|[.!]|$))', 'giu');
+
+/**
+ * @param {string} text
+ * @returns {string}
+ */
+function apart(text) {
+	return captionRequest(text) || QUOTED.test(text) ? text : text.replace(ALONE_THEN, '$1, ').replace(THEN_ALONE, '$1, ');
+}
 
 // "Kaslı yapmaktan vazgeç" (not "vazgeçme": that asks to go on).
 const GIVE_UP = /[a-z]{2,}m[ae]kt[ae]n\s+vazgec(?!me)/;
@@ -126,7 +140,7 @@ function positiveCommand(text) {
 	// Quoted words stay whole ('üstüne "yapma ve git" yaz'), and so does "ne ..., ne ...".
 	/** @type {string[]} */
 	const quoted = [];
-	const parts = original
+	const parts = apart(original)
 		.replace(QUOTED_PART, (part) => '\u0001' + (quoted.push(part) - 1) + '\u0002')
 		.replace(/((?:^|\s)ne\s[^,;]*),\s*(?=ne\s)/giu, '$1 ')
 		.split(NEGATIVE_SPLIT)
@@ -177,10 +191,10 @@ export const EXPRESSIONS = [
 	['smug', 'kendini beğenmiş', has(['kendini begenmis', 'sirit', 'smug', 'smirk'])],
 	['confused', 'kafası karışmış', has(['kafasi karis', 'anlamamis', 'anlamaz', 'confused', 'puzzled'])],
 ];
-const BODY = has(['gogus', 'chest', 'kasl', 'kas\\b', 'fit\\b', 'zayif', 'sisman', 'gobek', 'karin', 'omuz', 'pazu', 'dovme', 'muscular', 'muscle', 'abs\\b', 'biceps', 'shoulder', 'tattoo', 'slim', 'fat\\b']);
+const BODY = has(['gogus', 'chest', 'kasl', 'kas\\b', 'fit\\b', 'zayif', 'sisman', 'gobek', 'karin', 'omuz', 'pazu', 'gobeg', 'vucu[td]', 'kilo (?:al|ver)', 'dovme', 'muscular', 'muscle', 'abs\\b', 'biceps', 'shoulder', 'tattoo', 'slim', 'fat\\b']);
 // A muscles change: the chest gets its own step after the arms (see meme.js chestRequest).
-const MUSCLES = has(['gogus', 'chest', 'pec', 'kasl', 'kas\\b', 'fit\\b', 'pazu', 'muscular', 'muscle', 'abs\\b', 'biceps']);
-const SWAP = has(['surat ?degis', 'suratini', 'suratimi', 'suratlari', 'yuz ?degis', 'yuzleri ?degis', 'yuzunu ?degis', 'yuzumu', 'yuzunu koy', 'yuzunu yapistir', 'yuzu uyarla', 'yuzu oldugu gibi', 'kafasini koy', 'kafami koy', 'yuz ?takas', 'kafa ?degis', 'kafa ?takas', 'kafami', 'kafasini', 'sacimla birlikte', 'head ?swap', 'face ?swap', 'swap (the )?face']);
+const MUSCLES = has(['gogus', 'chest', 'pec', 'vucut (?:yap|gelistir)', 'vucud[a-z]* gelistir', 'kasl', 'kas\\b', 'fit\\b', 'pazu', 'muscular', 'muscle', 'abs\\b', 'biceps']);
+const SWAP = has(['surat ?degis', 'suratini', 'suratimi', 'suratlari', 'yuz ?degis', 'yuzleri ?degis', 'yuzunu ?degis', 'yuzumu', '(?:yuzum|kafam|suratim) (?:yap|olsun)', 'yuzunu koy', 'yuzunu yapistir', 'yuzu uyarla', 'yuzu oldugu gibi', 'kafasini koy', 'kafami koy', 'yuz ?takas', 'kafa ?degis', 'kafa ?takas', 'kafami', 'kafasini', 'sacimla birlikte', 'head ?swap', 'face ?swap', 'swap (the )?face']);
 // "X'in yüzünü/suratını ... koy/yapıştır/yerleştir": a face put somewhere.
 const PUT_FACE = /(yuzunu|yuzumu|yuzu|suratini|suratimi|surati|kafasini|kafami|kafayi|basini|basimi|kellesini|kellemi)[^!?]*(koy|yapistir|yerlestir|gecir|tak|degistir|aktar)|\bput (the |his |her |my )?\S* ?(face|head)/;
 // Which photo is which, by its place in the order they were added (shown left to right).
@@ -283,12 +297,12 @@ const PASTE = has(['oldugu gibi', 'komple', 'aynen', 'yapistir', 'as it is', 'pa
 // (not "başına şapka": the dative is a hat, see HAIR).
 const HEAD = has(['kafa', 'basimi', 'basini', 'kelle', 'sacimla', 'sac dahil', 'saciyla', 'head ?swap', 'with (my )?hair']);
 const EVERYONE = has(['herkes', 'hepsi', 'tum yuz', 'butun yuz', 'every', 'all faces']);
-const SHARPEN = has(['netlestir', 'keskinlestir', 'net yap', 'daha net', 'netlik', 'hd yap', 'hd\\b', 'kaliteli yap', 'kaliteyi artir', 'cozunurluk', 'upscale', 'sharpen', 'sharper', 'enhance']);
+const SHARPEN = has(['netlestir', 'keskinlestir', 'net yap', 'daha net', 'netlik', 'hd yap', 'hd\\b', '4k\\b', 'kaliteli yap', 'kalite(?:yi|sini)? (?:artt?ir|yukselt)', 'bulanikli(?:k|gi|gini) (?:gider|kaldir|al\\b|duzelt|sil|temizle)', 'cozunurluk', 'cozunurlug', 'upscale', 'sharpen', 'sharper', 'enhance']);
 const FIX = has(['duzelt', 'rotus', 'gercekci', 'dogal yap', 'fix', 'retouch']);
 // Fixed looks for the whole photo (backend effects.LOOKS): [key, Turkish name, words].
 /** @type {[string, string, RegExp][]} */
 export const EFFECTS = [
-	['deep_fried', 'kızarmış meme', has(['deep ?fried', 'kizart', 'kizarmis', 'yanmis meme'])],
+	['deep_fried', 'kızarmış meme', has(['deep ?fr(?:ied|y)', 'kizart', 'kizarmis', 'yanmis meme'])],
 	['vhs', 'VHS kaset', has(['vhs', 'video ?kaset', 'eski video', 'kaset gibi'])],
 	['glitch', 'bozuk görüntü', has(['glitch', 'bozuk goruntu', 'goruntu boz', 'parazit'])],
 	['newspaper', 'eski gazete', has(['gazete', 'newspaper'])],
@@ -307,7 +321,7 @@ const RATIO_WORDS = [
 	['1:1', has(['1:1', 'kare yap', 'kare boyut', 'kare olsun', 'square'])],
 ];
 const SHAPE = has(['boyut', 'oran', 'kare yap', 'kare olsun', '9:16', '4:5', '16:9', '1:1', 'format', 'size', 'ratio', 'square']);
-const TOGETHER = has(['yan yana', 'alt alta', 'onceki hali', 'eski hali', 'side by side']);
+const TOGETHER = has(['yan yana', 'alt alta', 'onceki hali(?!ne)', 'eski hali(?!ne)', 'side by side']);
 /** strength 1-10 of a fixed look, by "biraz" (3) and "çok" (9). */
 const effectStrength = (/** @type {string | undefined} */ level) => (/** @type {Record<string, number>} */ ({ less: 3, more: 9 }))[level || ''] || 6;
 
@@ -390,8 +404,8 @@ const BOTH = has(['yuzlerini ?(degis|takas)', 'yuzleri ?(degis|takas)', 'kafalar
 const LESS = has(['biraz', 'birazcik', 'hafif', 'hafifce', 'azicik', 'az\\b', 'cok az', 'a little', 'slightly', 'a bit']);
 const MORE = has(['cok\\b', 'cok fazla', 'fazla\\b', 'asiri', 'iyice', 'daha da', 'epey', 'baya', 'very', 'extremely', 'much more']);
 // Said on its own: take the last change back, or make it again (another try).
-const UNDO = /^\W*(?:(?:bunu|sunu|son yaptigini|az oncekini)\s+)?(geri al|geri don|geriye al|eski hal|oncekine don|onceki haline getir|iptal|undo)\b/;
-const REPEAT = /^\W*(aynisi(?:ni)?(?:\s+(?:yap|olsun|lutfen))*\W*$|bir daha|bi daha|tekrar|yeniden|farkli yap|baska turlu|baska (bir )?(versiyon|tane|deneme|sonuc)|again|one more|try again|retry)\b/;
+const UNDO = /^\W*(?:(?:olmadi|begenmedim|yok|hayir|bunu|sunu|son yaptigini|az oncekini)\W+){0,2}(geri al(?:sana|ir misin|abilir misin)?|geri don|geriye al|eski hal|oncekine don|(?:bir\s+)?(?:eski|onceki) haline (?:getir|don|dondur)|iptal|undo)\b/;
+const REPEAT = /^\W*(aynisi(?:ni)?(?:\s+(?:yap|olsun|lutfen))*\W*$|bir (?:tane|versiyon|kere|kez) daha|bir daha|bi daha|tekrar|yeniden|farkli yap|baska turlu|baska (bir )?(versiyon|tane|deneme|sonuc)|again|one more|try again|retry)\b/;
 
 // Said on its own after a change: the same change again, lighter or stronger ("daha hafif",
 // "bir daha ama daha güçlü"). "daha az kaslı yap" names its change and is not this.
@@ -400,6 +414,16 @@ const ADJUST = /^\W*(?:(?:bunu|sunu|onu)\s+)?(?:(?:bir daha|bi daha|tekrar|yenid
 const SAME_WAY = /^\W*(?:(?:bunu|sunu|onu)\s+)?(?:biraz|bir tik|azicik)\s+daha(?:\s+(?:olsun|yap|dene|degistir|degissin|lutfen))*\W*$/;
 // "Vazgeç", "boş ver" on its own: nothing is done (taking a change back is "geri al").
 const NEVER_MIND = /^\W*(?:vazgec(?:tim|iyorum)?|bos\s?ver|gerek yok|bosver(?:dim)?)(?:\s+(?:lutfen|tamam|abi|kanka|reis))*\W*$/;
+// How the last change came out, or only the direction: "çok abartmışsın", "fazla olmuş, azalt";
+// "az olmuş", "biraz daha abart".
+const TOO_MUCH = /^\W*(?=[a-z])(?:(?:(?:cok|fazla|asiri|biraz)\s+)*(?:abart(?:mis|ti)[a-z]*|abartili (?:oldu|olmus))|(?:(?:cok|asiri)\s+)?fazla (?:oldu|olmus)|(?:cok|asiri) (?:oldu|olmus))?\W*(?:(?:biraz|daha)\s+)*(?:azalt|hafiflet)?\W*$/;
+const TOO_LITTLE = /^\W*(?=[a-z])(?:(?:cok\s+)?az (?:oldu|olmus))?\W*(?:(?:biraz|daha da|daha)\s+)*(?:abart|artt?ir|guclendir)?\W*$/;
+// Words about the result, not a request: praise, thanks, "kalsın", or that it did not turn out.
+// Read as a request they changed the face ("çok güzel olmuş") or the whole photo.
+const FILLER = '(?:\\W+(?:reis|kanka|abi|panpa|hocam|ya|be|valla|bence|cok|eline saglik|ellerine saglik|tesekkurler|sagol))*\\W*$';
+const PRAISE = new RegExp('^\\W*(?:(?:cok|baya|bu|boyle|simdi)\\s+)*(?:(?:guzel|iyi|super|harika|efsane|mukemmel|muq|mis gibi)(?:\\s+(?:oldu|olmus|is|boyle))?|bayildim|begendim|sagol|sag ol|saol|eyvallah|tesekkur[a-z]*(?: eder[a-z]*)?|eline saglik|ellerine saglik|kalsin(?: boyle)?)' + FILLER);
+const BAD = new RegExp('^\\W*(?:bunu\\s+)?(?:begenmedim|(?:hic\\s+)?(?:olmadi|olmamis)|(?:cok\\s+)?(?:kotu|berbat|sacma)(?:\\s+(?:oldu|olmus))?)' + FILLER);
+const SAVE = /^\W*(?:bunu\s+|fotografi\s+)?(?:kaydet|indir)(?:sene|ir misin)?\W*$/;
 const LIGHTER_WORDS = ['hafif', 'hafifce', 'az', 'yumusak', 'sade', 'dogal'];
 // "Korumayı bırak": what was kept (keepsIn) may change again.
 const UNKEEP = /^\W*(?:(?:korumayi|korumalari|korunanlari)\s+(?:birak|kaldir|kapat|sil|iptal)|artik\s+koruma\b|her sey degisebilir)/;
@@ -430,9 +454,9 @@ function levelFor(t) {
 // What the model is told, in English words it knows (the user's own words follow).
 /** @type {[RegExp, string][]} */
 const STYLE = [
-	[has(['kasl', 'kas\\b', 'iri\\b', 'bodybuilder', 'pazu', 'muscular', 'muscle', 'biceps']), 'muscular man, bodybuilder physique, broad shoulders, big arms, '],
+	[has(['kasl', 'kas\\b', 'vucut yap', 'vucu[td][a-z]* gelistir', 'iri\\b', 'bodybuilder', 'pazu', 'muscular', 'muscle', 'biceps']), 'muscular man, bodybuilder physique, broad shoulders, big arms, '],
 	[has(['fit\\b', 'sportif', 'atletik', 'athletic']), 'fit athletic man, toned body, lean muscles, '],
-	[has(['zayif', 'ince\\b', 'slim']), 'slim man, slender body, lean, '],
+	[has(['zayif', 'ince\\b', 'kilo ver', 'gobe[gk][a-z]* (?:erit|kucult|yok et)', 'slim']), 'slim man, slender body, lean, '],
 	[has(['yakisikli', 'havali', 'model gibi', 'handsome']), 'handsome man, sharp jawline, clear skin, well groomed, '],
 ];
 
@@ -463,7 +487,9 @@ function captionRequest(text) {
 	const verb = '(?:yaz|yazsana|yazar\\s+mısın|yazabilir\\s+misin)';
 	// Without quotes the place is needed ("üstüne Merhaba yaz"): "komik bir şey yaz" asks for an
 	// idea, not for those words.
-	let m = text.match(new RegExp('^\\s*(üstüne|üste|üst|altına|alta|alt|yukarıya|aşağıya)\\s+(.+?)\\s+' + verb + '\\s*[.!?]?\\s*$', 'iu'));
+	// "Ekle" is a caption only in capitals: "üstüne ceket ekle" is clothes.
+	let m = text.match(/^\s*(üstüne|üste|üst|altına|alta|alt)\s+([^\p{Ll}]*\p{Lu}{2}[^\p{Ll}]*?)\s+ekle\s*[.!?]?\s*$/u);
+	if (!m) m = text.match(new RegExp('^\\s*(üstüne|üste|üst|altına|alta|alt|yukarıya|aşağıya)\\s+(.+?)\\s+' + verb + '\\s*[.!?]?\\s*$', 'iu'));
 	if (!m) m = text.match(/^\s*(üstüne|üste|üst|altına|alta|alt|yukarıya|aşağıya)\s+yaz\s*[:\-]?\s+(.+?)\s*$/iu);
 	if (!m) m = text.match(/^\s*(yaz)\s*[:\-]\s+(.+?)\s*$/iu);
 	if (!m) return null;
@@ -556,7 +582,15 @@ export function route(text) {
 	const command = positiveCommand(text);
 	if (command.noop) return { tool: 'noop', label: 'Olumsuz komut: fotoğrafta bir değişiklik yapılmadı' };
 	text = command.text;
+	// "Güzel ama daha doğal olsun": the request is what comes after the "ama".
+	const but = /^(.+?)\s+(?:ama|fakat|ancak)\s+(.+)$/iu.exec(text);
+	if (but && (PRAISE.test(heard(but[1])) || BAD.test(heard(but[1])))) text = but[2];
 	const t = heard(text);
+	if (PRAISE.test(t)) return { tool: 'noop', label: 'Eyvallah, olduğu gibi kaldı.' };
+	if (BAD.test(t)) return { tool: 'noop', label: 'Fotoğrafa dokunmadım. “geri al” eski hâline döndürür, “bir daha” yeniden dener, “daha hafif” azaltır.' };
+	if (SAVE.test(t)) return { tool: 'noop', label: 'Sonucun altındaki “İndir” düğmesi fotoğrafı bilgisayarına kaydeder.' };
+	if (TOO_MUCH.test(t)) return { tool: 'adjust', way: 'less', label: 'Son değişiklik daha hafif yapılıyor' };
+	if (TOO_LITTLE.test(t)) return { tool: 'adjust', way: 'more', label: 'Son değişiklik daha güçlü yapılıyor' };
 	if (NEVER_MIND.test(t)) return { tool: 'noop', label: 'Tamam, bir şey yapmadım. Son değişikliği geri almak için “geri al” yaz.' };
 	if (t.length < 40 && UNDO.test(t)) return { tool: 'undo', label: 'Geri alındı' };
 	if (SAME_WAY.test(t)) return { tool: 'adjust', way: 'more', same: true, label: 'Son değişiklik biraz daha yapılıyor' };
@@ -597,7 +631,7 @@ export function route(text) {
 	if (HAIR_FIX.test(t)) {
 		return { tool: 'hairfix', label: 'Saçın kenarı temizleniyor (yeni bir şey çizilmez)' };
 	}
-	if (SHARPEN.test(t)) {
+	if (SHARPEN.test(t) && !/(^|[^a-z])cene/.test(t)) {  // "çenemi keskinleştir" is the jaw
 		return { tool: 'sharpen', label: 'Netleştiriliyor: yapay zekâ eksik pikselleri çiziyor' };
 	}
 	const level = levelFor(t);
@@ -743,7 +777,7 @@ const KEEP_PARTS = [
 	['hair', has(['sac\\b', 'saci', 'sacim', 'saclar', 'hair'])],
 	['background', has(['arka ?plan', 'arkasi\\b', 'background'])],
 ];
-const KEEP_VERB = /(?:\bkoru|ayni kal|aynen kal|ayni olsun|oldugu gibi kal|degismesin|degistirme|dokunma|elleme|sabit kal|\bkeep\b)/;
+const KEEP_VERB = /(?:\bkoru|ayni kal|aynen kal|ayni olsun|oldugu gibi kal|degismesin|degistirme|dokunma|elleme|bozma|sabit kal|\bkeep\b)/;
 const KEEP_SPLIT = /\s+(?:ama|fakat|ancak|ve|sonra)\s+|[,;]/iu;
 
 /** The parts of the photo `text` asks to keep ('face', 'hair', 'background') and the rest of
@@ -756,11 +790,16 @@ export function keepsIn(text) {
 	const keep = [];
 	/** @type {string[]} */
 	const rest = [];
-	for (const clause of String(text || '').split(KEEP_SPLIT).map((c) => c.trim()).filter(Boolean)) {
+	for (const clause of apart(String(text || '')).split(KEEP_SPLIT).map((c) => c.trim()).filter(Boolean)) {
 		const t = heard(clause);
 		const parts = KEEP_VERB.test(t) ? KEEP_PARTS.filter(([, words]) => words.test(t)).map(([name]) => name) : [];
 		if (parts.length) keep.push(...parts.filter((p) => !keep.includes(p)));
 		else rest.push(clause);
+	}
+	// Hair kept in a face swap is the swap's own setting (keep_hair), not put back over it after.
+	if (keep.join() === 'hair' && rest.length) {
+		const asked = route(rest.join(', '));
+		if (asked.tool === 'swap' && asked.mode === 'swap' && !asked.both) return { keep: [], rest: String(text || '') };
 	}
 	return keep.length ? { keep, rest: rest.join(', ') } : { keep: [], rest: String(text || '') };
 }

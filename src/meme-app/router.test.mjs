@@ -196,6 +196,32 @@ test('negative Turkish commands never become positive actions', () => {
 	assert.equal(route('ne kaslı ne zayıf yap, saçı sarı yap').tool, 'hair');
 });
 
+test('everyday sentences reach the tool they mean', () => {
+	const said = {
+		noop: ['çok güzel olmuş', 'sağol', 'süper olmuş eline sağlık', 'kalsın böyle', 'beğenmedim', 'kaydet'],
+		undo: ['geri alsana', 'olmadı geri al', 'eski haline getir', 'bir önceki haline dön'],
+		repeat: ['bir tane daha yap', 'bir kere daha dene'],
+		swap: ['bu adamı benim kafam yap', 'benim yüzüm olsun bu adamda', 'yüzümü koy saçına dokunma'],
+		body: ['vücut yap bana', 'kilo aldır', 'göbeğimi küçült', 'arka planı bozma kaslı yap'],
+		face: ['çenemi keskinleştir', 'güzel yap'],
+		sharpen: ['kaliteyi arttır', 'kalitesini yükselt', 'bulanıklığı gider', '4k yap'],
+		effect: ['deep fry yap'],
+		background: ['arka planı bulanıklaştır', 'çok güzel bir arka plan yap'],
+		clothes: ['üstüne ceket ekle', 'harika bir takım elbise giydir'],
+		caption: ['üste GÜÇ BENDE ekle', 'üstüne kalsın yaz', 'altına teşekkürler yaz'],
+		combine: ['önceki haliyle yan yana koy'],
+	};
+	for (const [tool, texts] of Object.entries(said)) for (const text of texts) assert.equal(route(text).tool, tool, text);
+	for (const [text, way] of [['çok abartmışsın', 'less'], ['fazla olmuş azalt', 'less'], ['güzel ama daha doğal olsun', 'less'],
+		['az olmuş', 'more'], ['biraz daha abart', 'more']]) {
+		assert.deepEqual([route(text).tool, route(text).way], ['adjust', way], text);
+	}
+	// Two commands without a comma: both are read. A swap keeps the hair by its own setting.
+	assert.deepEqual(keepsIn('yüzü elleme arka planı değiştir'), { keep: ['face'], rest: 'arka planı değiştir' });
+	assert.equal(keepsIn('yüzümü koy saçına dokunma').keep.length, 0);
+	assert.equal(route('yüzümü koy saçına dokunma').keep_hair, true);
+});
+
 test('a caption that says "don\'t" is still a caption', () => {
 	assert.equal(route('üstüne sakın yapma yaz').caption, 'sakın yapma');
 	assert.equal(route('yaz: yapma').caption, 'yapma');

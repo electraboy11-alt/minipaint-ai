@@ -64,6 +64,14 @@ def test_a_computer_short_of_memory_is_not_switched_to_full_precision(card, monk
     assert local_ai.full_precision()
 
 
+def test_memory_that_cannot_be_read_is_not_enough_for_fp32(card, monkeypatch):
+    card("NVIDIA GeForce GTX 1650", 4.0)
+    monkeypatch.setattr(local_ai, "total_ram_gb", lambda: 0.0)
+    assert not local_ai.fp32_affordable()
+    monkeypatch.setenv("LOCAL_FP32", "1")  # asked for by hand
+    assert local_ai.full_precision()
+
+
 def test_a_black_picture_is_drawn_again_smaller_before_anything_else(card, monkeypatch):
     # 8 GB of memory: no fp32. The retry is the safe way: smaller, and in one pass.
     card("NVIDIA GeForce GTX 1650", 4.0)
