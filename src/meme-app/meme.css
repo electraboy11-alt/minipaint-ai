@@ -460,8 +460,9 @@ textarea:focus { outline: none; }
 .speed { display: inline-flex; align-items: center; gap: 8px; color: var(--text-2); font-size: var(--fs-sm); }
 .speed[hidden] { display: none; }
 .speed select {
+	font: inherit; font-size: var(--fs-sm);
 	border: 1px solid var(--line-strong); border-radius: var(--r-md); padding: 4px 8px; min-height: 32px;
-	background: var(--surface); color: var(--text); font-size: var(--fs-sm);
+	background: var(--surface); color: var(--text);
 }
 .update-btn {
 	position: relative; display: inline-flex; align-items: baseline; gap: 4px;
@@ -686,8 +687,11 @@ textarea:focus { outline: none; }
 /* A finger, not a mouse (DESIGN.md: 44 px on touch): on a phone, or any touch screen, every
    control is at least 44 px tall (and the square ones as wide). */
 @media (pointer: coarse), (max-width: 600px) {
-	.chip-btn, .update-btn, .tools-item, .theme-btn, .speed select, .mode select,
+	.chip-btn, .update-btn, .tools-item, .theme-btn, .speed select, .mode select, .field input, .field select, #tune-dialog select,
 	.msg.bot .actions button, .msg.bot .actions a, .msg .cancel-btn,
 	.painter-tools button, .mode-chip .mode-del, .guide-open, #prompt { min-height: 44px; }
 	.icon-btn, .send, .chip-x, .tray-photo .chip-x { width: 44px; height: 44px; }
+	.field input[type="file"]::file-selector-button { min-height: 34px; }  /* fills the 44 px box */
+	/* The start button stays in sight under a long form. */
+	#tune-dialog .painter-tools:last-of-type { position: sticky; bottom: -20px; margin-bottom: -20px; padding: 12px 0 20px; background: var(--surface); }
 }
