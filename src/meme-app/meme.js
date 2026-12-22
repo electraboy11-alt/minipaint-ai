@@ -556,10 +556,22 @@ function setCaptionMode(on) {
 	updatePlaceholder();
 }
 
+/** A phone-wide window: the composer's buttons and hints say it shorter, so they fit one line. */
+const narrow = window.matchMedia('(max-width: 600px)');
+function paintLabel(painted) {
+	return painted ? (narrow.matches ? 'Boyayı düzenle' : 'Boyanan yeri düzenle') : (narrow.matches ? 'Boya' : 'Değişecek yeri boya');
+}
+function sayCompact() {
+	$('paint-open-label').textContent = paintLabel($('paint-open').dataset.painted === 'true');
+	$('face-add-label').textContent = narrow.matches ? '+ Yüz' : '+ Yüz fotoğrafı';
+	updatePlaceholder();
+}
+narrow.addEventListener('change', sayCompact);
+
 function updatePlaceholder() {
 	if (captionMode) prompt.placeholder = 'Üst yazı | Alt yazı';
-	else if (current && paintMask) prompt.placeholder = 'Boyadığın yere ne gelsin? (ör. kaslı kollar)';
-	else if (current) prompt.placeholder = 'Fotoğrafta neyi değiştireyim?';
+	else if (current && paintMask) prompt.placeholder = narrow.matches ? 'Boyanan yere ne gelsin?' : 'Boyadığın yere ne gelsin? (ör. kaslı kollar)';
+	else if (current) prompt.placeholder = narrow.matches ? 'Ne değişsin?' : 'Fotoğrafta neyi değiştireyim?';
 	else prompt.placeholder = 'Ne istediğini yaz…';
 }
 
@@ -2201,7 +2213,7 @@ $('settings').addEventListener('click', () => {
 		window.alert('Ayar bu tarayıcıda kaydedilemedi.');
 	}
 });
-updatePlaceholder();
+sayCompact();
 
 /** What each speed does, said when it is chosen. */
 const SPEED_NOTES = {
@@ -2356,7 +2368,7 @@ function setPaintMask(mask) {
 	paintMask = mask;
 	const open = $('paint-open');
 	open.dataset.painted = mask ? 'true' : 'false';
-	$('paint-open-label').textContent = mask ? 'Boyanan yeri düzenle' : 'Değişecek yeri boya';
+	$('paint-open-label').textContent = paintLabel(!!mask);
 	if (current) $('attachment-label').textContent = mask ? 'Sadece boyanan yer değişecek' : $('attachment-label').textContent.replace('Sadece boyanan yer değişecek', 'Bu fotoğraf düzenlenecek');
 	updatePlaceholder();
 }

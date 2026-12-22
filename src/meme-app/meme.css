@@ -295,6 +295,18 @@ main > .msg { margin-left: max(0px, calc((100% - var(--column)) / 2)); margin-ri
 .face-chip { display: inline-flex; align-items: center; gap: 8px; color: var(--text); }
 .face-chip[hidden], .attachment [hidden] { display: none; }
 .face-chip { padding-left: 8px; border-left: 1px solid var(--line); flex-wrap: wrap; }
+/* A phone: the photo and the face each a picture with its buttons, on one line; the words
+   beside the pictures are read out but not shown, and the hair choices take the line below. */
+@media (max-width: 600px) {
+	.attachment { flex-wrap: wrap; row-gap: 4px; }
+	#attachment-label, .face-chip-label {
+		position: absolute; width: 1px; height: 1px; overflow: hidden; clip: rect(0 0 0 0); white-space: nowrap;
+	}
+	.face-chip { display: contents; }
+	.face-chip > img { margin-left: 8px; }
+	.hair-pick { flex: 1 1 40%; padding: 0 4px; }
+	.hair-pick select { min-width: 0; flex: 1 1 auto; }
+}
 .hair-pick { display: inline-flex; align-items: center; gap: 4px; font-size: var(--fs-sm); color: var(--text-2); }
 .hair-pick select {
 	background: var(--surface-2); color: var(--text); border: 1px solid var(--line-strong);
